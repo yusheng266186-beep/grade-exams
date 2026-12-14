@@ -1,0 +1,38 @@
+{
+  "name": "grade-exams",
+  "version": "3.0.0",
+  "description": "Zero-dependency pure Node.js automated exam grading & stratified blind audit suite powered by single-primary multimodal CLI agents (Doubao CLI / WorkBuddy CodeBuddy CLI / subagent exchange).",
+  "license": "MIT",
+  "main": "grade.cjs",
+  "bin": {
+    "grade-exams": "./commander.cjs",
+    "grade-exams-engine": "./grade.cjs"
+  },
+  "scripts": {
+    "test": "node test/run-tests.cjs",
+    "check": "node --check grade.cjs && node --check commander.cjs",
+    "browser": "node commander.cjs --mode browser"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "exam-grading",
+    "ai-agent",
+    "multimodal",
+    "double-blind-review",
+    "education",
+    "automation",
+    "doubao-cli",
+    "codebuddy-cli",
+    "istudyway"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yusheng266186-beep/grade-exams.git"
+  },
+  "homepage": "https://github.com/yusheng266186-beep/grade-exams#readme",
+  "bugs": {
+    "url": "https://github.com/yusheng266186-beep/grade-exams/issues"
+  }
+}

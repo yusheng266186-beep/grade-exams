@@ -1,0 +1,27 @@
+# Bundled portable runtime binaries (attached separately in GitHub Releases)
+runtime/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local grading jobs, student answer images, logs & temp files (NEVER commit student data!)
+records/
+papers/
+calibration/
+exchange/
+commander_logs/
+job.json
+*-approval.json
+*-confirmed.json
+*-audit.json
+*-eval-cache.json
+*-local.json
+*-scores.csv
+*.log
+*.tmp
+node_modules/
