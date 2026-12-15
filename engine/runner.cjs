@@ -175,6 +175,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
   check();
   legacy(dir, info, records, policy);
   if (fs.existsSync(path.join(dir, scope + '-revision.json'))) throw Error('细则变更尚未处理完，输入 M 继续');
+  const pendingAuditRow = r => ['未开始', '已送评'].includes(r.status);
   if (limit === -2) {
     const previous = path.join(dir, scope + '-audit.json');
     let needChannel = true;
@@ -185,7 +186,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
         return;
       }
       const curDigest = hash(JSON.stringify(info.marks.map(r => [r.id, r.score]).sort()));
-      if (st.policy === policy.id && st.digest === curDigest && st.rows?.every(r => !['未开始', '已送评'].includes(r.status))) {
+      if (st.policy === policy.id && st.digest === curDigest && st.rows && !st.rows.some(pendingAuditRow)) {
         needChannel = false;
       }
     }
@@ -209,7 +210,8 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
   const evalCache = formal ? loadEvalCache(policy) : new Map();
   if (info.total <= count) {
     const audFile = path.join(dir, scope + '-audit.json');
-    if (formal && !fs.existsSync(audFile)) {
+    const previous = fs.existsSync(audFile) ? JSON.parse(fs.readFileSync(audFile, 'utf8')) : null;
+    if (formal && (!previous || (limit === Infinity && previous.rows.some(pendingAuditRow)))) {
       log('全部答卷已批完但尚未完成结卷抽查，自动进入抽查。');
       if (prepare) await prepare();
       return post(info);

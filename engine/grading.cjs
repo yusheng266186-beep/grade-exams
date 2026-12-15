@@ -95,7 +95,7 @@ async function grade(rows, agent, progress = () => {}, limits, step = 1, opts = 
       if (tolerate) {
         return { id, a, b, c, score: null, hold: true, errorReason: e.message + '（' + a.total + '/' + b.total + '/' + (c?.total ?? '—') + '）', maxItemDiff, sentinelFlag, needThird, thirdReason };
       }
-      throw e;
+      throw Object.assign(e, { paperId: id });
     }
   });
 }
