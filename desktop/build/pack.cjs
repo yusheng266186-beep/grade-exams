@@ -93,6 +93,15 @@ async function pack(){
     for(const file of ['node_modules','doubao',win?'node.exe':'bin','LICENSE','package.json','package-lock.json']){
       copy(path.join(runtime,file),path.join(embedded,file),f=>!['.bin','.DS_Store'].includes(path.basename(f))&&!f.endsWith('.pdb'));
     }
+    if(!win){
+      // macOS registers each Doubao service and client as a foreground app
+      // using the enclosing directory's icon. Keep the vendor binary intact
+      // and set the activation policy before signing. The bundled CLI's
+      // existing resources directory takes precedence over a sibling plist.
+      const info=path.join(embedded,'doubao','resources','Info.plist');
+      fs.copyFileSync(path.join(__dirname,'doubao-mac.plist'),info,fs.constants.COPYFILE_EXCL);
+      run('plutil',['-lint',info]);
+    }
     const rootNode=path.join(embedded,win?'node.exe':'bin/node');
     const entry=path.join(res,'app/desktop/main.cjs');
     for(const f of [rootNode,entry,path.join(embedded,'doubao',win?'doubao.exe':'doubao'),path.join(embedded,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')]){

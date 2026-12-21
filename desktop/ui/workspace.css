@@ -183,7 +183,56 @@ body .welcome-art img{transition-duration:.48s}
 .table-wrap :is(td,th){line-height:1.68}
 tbody tr{transition:background-color .13s ease-out}
 tbody tr:is(:hover,:focus-within){background-color:#e5f1f9a6}
-#live,.dialog-main,.criteria-list,.guide-wrap section,.paper-view,.table-wrap{overscroll-behavior:contain}
+/* Let native scroll chaining carry wheel and touch momentum to the page.
+   Isolate top-level surfaces and the two independent sides of the reader. */
+.dialog-main,.guide-wrap section,.sheet-grid .paper-view{overscroll-behavior:contain}
+html,body:has(>#dock:not([hidden])) #stage{overscroll-behavior-y:contain}
+html:has(dialog[open]){overflow:hidden}
+body:has(>#dock:not([hidden])) #stage{
+  max-width:none;
+  padding-inline:calc(var(--page-gutter) - 9px + max(0px, (100% - var(--page-width)) / 2));
+  scrollbar-gutter:stable both-edges
+}
+/* A sticky table header uses the scroll container's content edge. Keep the
+   top inset in the scrolling content so rows cannot peek over the header. */
+body:has(>#dock:not([hidden])) #stage:has(.records-tools),
+.dialog-main:has(.history-roll){padding-block-start:0;scroll-padding-block-start:54px}
+#stage:has(.records-tools)::before,.dialog-main:has(.history-roll)::before{content:"";display:block;height:20px}
+@media(max-height:776px){#stage:has(.records-tools)::before{height:14px}}
+.records-tools{gap:12px;flex-wrap:wrap}
+.records-tools .search-box{flex:0 1 236px;min-width:178px}
+.records-tools .tabs{max-width:100%;overflow-x:auto}
+.records-tools button{flex:none}
+.records-tools .search-box:has(#search:placeholder-shown:not(:focus)) kbd{display:inline-flex}
+.records-tools .search-box:has(#search:placeholder-shown:not(:focus)) #search{padding-inline-end:58px}
+.table-wrap.roll{max-height:none;overflow:clip;scrollbar-gutter:auto}
+.table-wrap.roll table{width:100%;table-layout:fixed}
+.roll :is(th,td){padding-inline:clamp(8px,1.05vw,14px);max-width:none}
+.roll th{box-shadow:0 1px 0 var(--line)}
+.roll th:first-child{width:17%}
+.roll th:last-child{width:110px}
+.roll td:last-child,.roll th:last-child{text-align:right}
+.roll td:first-child,.roll td:has(.chip){white-space:normal;overflow-wrap:anywhere}
+.roll :is(td,th):nth-last-child(2){width:20%}
+.roll td .chip{white-space:normal}
+.roll tbody tr{scroll-margin-block:4px}
+.roll :focus-visible{scroll-margin-block:10px}
+.to-top svg{rotate:180deg}
+#recordTable+.gap-sm+.actions .to-top{margin-inline-start:auto}
+@media(max-width:1120px){.records-tools .search-box{flex-basis:196px}}
+@media(max-width:840px){
+  .roll :is(th,td){padding-inline:5px}
+  .roll td:last-child button{padding-inline:7px}
+  .roll th:last-child{width:82px}
+}
+#modal .paper-view:not(.ref-preview){overflow-anchor:none;cursor:grab;outline-offset:2px;touch-action:pan-x pan-y}
+#modal .paper-view.is-panning{cursor:grabbing;user-select:none}
+.paper-view img{-webkit-user-drag:none;user-select:none}
+.zoom-reset{min-width:67px;font-variant-numeric:tabular-nums}
+#sheetImage:focus-visible,#sheetNotes:focus-visible{outline:2px solid #4f83a4;outline-offset:2px}
+::-webkit-scrollbar-thumb:hover{background-color:#65869eb0}
+::-webkit-scrollbar-thumb:active{background-color:#507594}
+
 #live>div:not(.empty-log):nth-child(even){background:#ddeef659}
 #live>div:not(.empty-log){padding:4px 7px;line-height:1.7;border-radius:6px}
 #live>div:not(.empty-log):last-child{color:#224d6b;font-weight:600}
