@@ -99,11 +99,12 @@ function field(name,prop,kind='text',hint='',lock=false,extra=''){
   if(kind==='number')return controls.quantity(name,prop,control,lock||sample()||busy());
   return `<label class="field"><span>${enc(name)}${lock||sample()||busy()?I('lock-keyhole'):''}</span>${control}</label>`;
 }
+const exitFullscreenButton=()=>btn('portal:exitFullscreen','退出全屏','minimize-2','small quiet exit-fullscreen',false,'退出全屏（Esc）');
 function renderBar(){
   const current=d()&&state.page!=='home';
   bar.innerHTML=`<button class="brand" data-cmd="home" aria-label="自动阅卷首页"><img src="assets/mark.svg" alt=""><span>自动阅卷<small>AUTO GRADING</small></span></button>
     ${current?`<div class="location ellipsis">${enc(J().exam||'未命名作业')}${J().question?'　·　'+enc(J().question)+' 题':''}</div>`:''}
-    <div class="bar-tools">${busy()?`<button class="quiet small" data-cmd="go:run"><span class="status busy">${modes[state.active]}中</span></button>`:''}
+    <div class="bar-tools">${exitFullscreenButton()}${busy()?`<button class="quiet small" data-cmd="go:run"><span class="status busy">${modes[state.active]}中</span></button>`:''}
     ${btn('jobs','作业夹','folder-clock') }${btn('settings','账号与设置','sliders-horizontal')}
     ${state.page!=='home'?btn('home','我的阅卷','clipboard-list','primary',busy()):btn('go:cloud','平台功能','layout-grid','',busy())}</div>`;
 }
@@ -267,6 +268,7 @@ function batchConfig(){
   return `<div class="grid three">${levels('batch','每批领取（份）')+levels('chunk','每组上限（份）')+levels('lanes','并发数（路）')}</div>
     ${guide.suggestions()}${sm}<div class="grid">${field('停批方式','settings.limit',[['all','批完剩余'],['until','累计批至'],['leave','保留未阅']])+(c.limit!=='all'?levels('quantity',c.limit==='until'?'累计已阅目标（份）':'保留未阅（份）'):levels('rate','分层抽查（%）'))}</div>
     ${c.limit!=='all'?'<small class="hint">'+(c.limit==='until'?'目标包含已阅的 '+d().count+' 份，到达累计数即停止。':'例如填 10，批至剩下 10 份未阅后停止。')+'</small>':''}
+    ${c.limit!=='all'?`<label class="row sub"><input type="checkbox" id="auditAtLimit" ${c.auditAtLimit?'checked':''} ${busy()?'disabled':''}>连续阅卷到达目标后，分层抽查已阅答卷（不改分）</label>`:''}
     <div id="moreSettings" ${state.options?'':'hidden'}>${sm}
     <div class="grid">${field('总分差 1 至 2 分时','settings.merge',[['balanced','超过 1 分取均值进位'],['high','取较高分']])+
       field('分项差 ≥ 2 分时','settings.sentinel',[['third','触发三评'],['flag','标记为必查']])+(c.limit!=='all'?levels('rate','分层抽查（%）'):'')}</div>
@@ -572,7 +574,7 @@ async function ask(mode){
     probe:(c.lanes>4?'先测 4 路，通过后再测 '+c.lanes+' 路。':'本次测试 '+c.lanes+' 路。')+'每路使用 '+c.chunk+' 张合成图。会消耗模型额度，不领取答卷，也不会自动更改设置。',
     trial:'试评最多 '+c.batch+' 份，保存评审记录，不提交成绩。',
     once:'最多处理 '+c.batch+' 份并'+where+'，逐份查回核对。',
-    full:limitDesc()+'。每批最多 '+c.batch+' 份并'+where+'，逐份查回核对。',
+    full:limitDesc()+'。每批最多 '+c.batch+' 份并'+where+'，逐份查回核对。'+(c.limit!=='all'&&c.auditAtLimit?'达到目标后抽查已阅答卷，不领取新卷、不自动改分。':''),
     audit:'按分段抽查已阅答卷，标记异常并交给教师，不自动改分。',
     revision:'按新细则对旧批次重新评分，生成差异表。需要你另行确认后才会改分。若已有授权的回评中断，将继续未完成的改分。',
     verify:'仅读取已有提交的入账状态，不领卷，不重交。',
@@ -702,6 +704,7 @@ document.addEventListener('input',e=>{
     if($('#batchSummary')&&['settings.batch','settings.quantity'].includes(prop))$('#batchSummary').innerHTML=batchSummary();
     if(prop==='settings.limit'){render();}
   }
+  if(el.id==='auditAtLimit')set('settings.auditAtLimit',el.checked);
   if(el.id==='consent')modal.querySelector('[data-cmd^="start:"]').disabled=!el.checked;
   if(el.id==='taskQuery'||el.id==='undone'){state.taskQuery=$('#taskQuery').value;state.undone=$('#undone').checked;$('#tasksTable').innerHTML=onlineTable();}
   if(el.id==='search'){state.filter=el.value;$('#recordTable').innerHTML=filteredRecords();}
@@ -749,6 +752,7 @@ stage.addEventListener('pointerleave',()=>{
 });
 new ResizeObserver(()=>{if(!dock.hidden)renderDock();}).observe(dock);
 async function onDeskEvent({type,data}){
+  if(type==='windowFullscreen'){document.body.classList.toggle('fullscreen',!!data);return;}
   if(type==='cloud'){integratedCloud.update(data);return;}
   if(type==='showCloud'&&!busy()&&!modal.open&&!$('#writingDesk').open)return command('cloud:resume');
   if(type==='terminal'){term?.write(data);return;}
@@ -826,6 +830,7 @@ async function onDeskEvent({type,data}){
   env=await call('init');state.cloud=await call('online');
   desk.listen(e=>onDeskEvent(e).catch(err=>toast(err.message)));
   document.body.classList.toggle('mac',env.platform==='darwin');
+  document.body.classList.toggle('fullscreen',!!env.fullscreen);
   document.body.classList.toggle('calm',localStorage.getItem('calm')==='1');
   if(env.active){state.activity=env.active.activity;state.active=env.active.mode;state.logs=env.active.logs;state.d=await call('get',{id:env.active.id});state.page='run';}
   render();

@@ -43,6 +43,33 @@ async function run(win){
   assert.ok(view.getVisible());
   assert.ok(await remote.executeJavaScript('!!document.querySelector("input[placeholder=验证码]")'));
   assert.equal(await remote.executeJavaScript('typeof window.desk'),"undefined");
+  // The original failure left macOS fullscreen active when the remote
+  // pane hid. A web request must never expand the host in the first place.
+  async function blocked(target){
+    await target.executeJavaScript('void document.documentElement.requestFullscreen().then(()=>window.outcome="entered",()=>window.outcome="denied")',true);
+    await delay(500);
+    const result=await target.executeJavaScript('[!!document.fullscreenElement,document.fullscreenEnabled,window.outcome]');
+    console.log('Fullscreen state',result,win.isFullScreen());
+    assert.equal(result[0],false);
+    assert.notEqual(result[2],'entered');
+    assert.equal(win.isFullScreen(),false);
+  }
+  await blocked(remote);
+  console.log('OK blocked remote request');
+  assert.equal(win.isFullScreen(),false);
+  assert.ok(await js('!$("#embedded .exit-fullscreen").offsetWidth'));
+  console.log('Testing host fullscreen');
+  win.setFullScreen(true);
+  await until('document.body.classList.contains("fullscreen")&&$("#embedded .exit-fullscreen").offsetWidth');
+  await delay(650);
+  console.log('Testing Escape');
+  remote.focus();
+  remote.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+  remote.sendInputEvent({type:'keyUp',keyCode:'Escape'});
+  await until('!document.body.classList.contains("fullscreen")');
+  assert.ok(!win.isFullScreen()&&view.getVisible());
+  assert.ok(await remote.executeJavaScript('!!document.querySelector("#loginbtn")'));
+  console.log('OK restricted web fullscreen and native Escape from guest');
   const appearances=new Set();
   const original=view.setVisible.bind(view);
   let redirected=false;
@@ -73,6 +100,8 @@ async function run(win){
   assert.equal(await js('document.querySelectorAll(".portal-tabs>div").length'),2);
   const other=win.contentView.children.at(-1).webContents;
   assert.equal(await other.executeJavaScript('typeof window.desk'),"undefined");
+  await blocked(other);
+  assert.equal(win.isFullScreen(),false);
   await js(`document.querySelector('[data-cmd^="portal:dismiss:"]').click()`);
   await delay(500);
   assert.equal(win.contentView.children.length,1);

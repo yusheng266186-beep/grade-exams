@@ -67,6 +67,15 @@ function classifyDispute(a, b, sentinelMode) {
   return { maxItemDiff, sentinelFlag, needThird, thirdReason };
 }
 
+// A timeout can expire before the platform's batch timer. Never let that
+// mask a HOLD, invalid result or rate limit in another parallel rating.
+function ratingTimedOut(error) {
+  return !error?.paperId && !error?.rateLimited && (error?.timedOut === true || error?.name === 'TimeoutError');
+}
+function preferHardFailure(errors) {
+  return errors.find(e => !ratingTimedOut(e) && e?.name !== 'AbortError') || errors[0];
+}
+
 async function grade(rows, agent, progress = () => {}, limits, step = 1, opts = {}) {
   const mergeMode = opts.mergeMode || 'balanced';
   const sentinelMode = opts.sentinelMode || 'third';
@@ -78,7 +87,10 @@ async function grade(rows, agent, progress = () => {}, limits, step = 1, opts = 
     opts.onRole?.(role, group);
     return scores;
   };
-  const [A, B] = await Promise.all([runRole('A', rows), runRole('B', rows)]);
+  const pair = await Promise.allSettled([runRole('A', rows), runRole('B', rows)]);
+  const errors = pair.filter(r => r.status === 'rejected').map(r => r.reason);
+  if (errors.length) throw preferHardFailure(errors);
+  const [A, B] = pair.map(r => r.value);
   const metaById = new Map(rows.map(x => [x.id, classifyDispute(A.get(x.id), B.get(x.id), sentinelMode)]));
   const disputed = rows.filter(x => metaById.get(x.id).needThird);
   const C = disputed.length ? (progress('三评复核 ' + disputed.length + ' 份（含分项偏差哨兵）'), await runRole('C', disputed)) : new Map();
@@ -200,7 +212,7 @@ async function screenAndGrade(rows, agent, log = () => {}, limits, step = 1, spl
           }
         });
       } else {
-        throw firstErrors[0];
+        throw preferHardFailure(firstErrors);
       }
     }
   }
@@ -317,4 +329,4 @@ function modelAgent(channel, signal, policy, logfile) {
   };
 }
 
-module.exports = { screenAndGrade, partitionRows, grade, merge, validate, itemDiff, modelAgent };
+module.exports = { ratingTimedOut, screenAndGrade, partitionRows, grade, merge, validate, itemDiff, modelAgent };

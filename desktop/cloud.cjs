@@ -120,8 +120,19 @@ function trusted(url){
 function configure(){
   if(configured)return;configured=true;
   const ses=session.fromPartition(partition);
-  ses.setPermissionRequestHandler((wc,p,cb)=>cb(p==='fullscreen'));
-  ses.setPermissionCheckHandler((wc,p)=>p==='fullscreen');
+  // A grading pane may request HTML fullscreen on the first click. Leave
+  // native fullscreen under the desktop user's control, including popups.
+  ses.setPermissionRequestHandler((_wc,_permission,reply)=>reply(false));
+  ses.setPermissionCheckHandler(()=>false);
+  // Denying a WebContentsView request at permission time alone can leave
+  // its promise pending. Declare the restriction on the document as well.
+  ses.webRequest.onHeadersReceived({urls:['https://*.istudyway.com.cn/*']},(details,done)=>{
+    if(details.resourceType!=='mainFrame')return done({});
+    const headers={...details.responseHeaders};
+    const key=Object.keys(headers).find(k=>k.toLowerCase()==='permissions-policy')||'Permissions-Policy';
+    headers[key]=[...(headers[key]||[]),'fullscreen=()'];
+    done({responseHeaders:headers});
+  });
   ses.setUserAgent(ses.getUserAgent().replace(/(自动阅卷|AutoGrading|auto-grading|Electron)\/\S+\s*/ig,''));
   ses.on('will-download',(event,item)=>{
     const ext=path.extname(item.getFilename()).toLowerCase();
@@ -217,6 +228,20 @@ function forgetAccount(){
   }
   publish({remembered:false});
 }
+function exitWindow(){
+  if(!host||host.isDestroyed())return;
+  if(host.isFullScreen())host.setFullScreen(false);
+}
+function windowKeys(event,input){
+  if(input.type!=='keyDown'||input.isComposing||!host||host.isDestroyed())return;
+  if(input.key==='Escape'&&!input.alt&&!input.control&&!input.meta&&!input.shift&&host.isFullScreen()){
+    event.preventDefault();exitWindow();return;
+  }
+  const mod=process.platform==='darwin'?input.meta:input.control;
+  if(visible&&mod&&!input.alt&&!input.shift&&input.key==='1'){
+    event.preventDefault();exitWindow();hide();
+  }
+}
 function hide(capture=false){
   const p=panes.get(selected);
   if(p&&['ready','reading'].includes(p.fill?.phase))p.fill=null;
@@ -247,6 +272,13 @@ function createPane(options={},key='more'){
   if(!options.webContents)webPreferences.preload=path.join(__dirname,'cloud-fill.cjs');
   const pane=new WebContentsView({webPreferences,...(options.webContents?{webContents:options.webContents}:{})});
   const c=pane.webContents;
+  c.on('before-input-event',windowKeys);
+  // Some Chromium versions let an opener transfer an already granted
+  // fullscreen state. Release it even if the originating pane just hid.
+  c.on('enter-html-full-screen',()=>{
+    if(!c.isDestroyed())void c.executeJavaScript('document.fullscreenElement ? document.exitFullscreen() : undefined').catch(()=>{});
+    exitWindow();
+  });
   const p={id:++sequence,view:pane,key,loading:true};
   panes.set(c,p);
   pane.setVisible(false);pane.setBackgroundColor('#f9fcff');pane.setBorderRadius?.(16);
@@ -349,6 +381,10 @@ function open(key='resume',background=false,trip=null){
 }
 function register(send,back,isBusy,mainWindow){
   emit=send;goBack=back;busy=isBusy;host=mainWindow;
+  host.webContents.on('before-input-event',windowKeys);
+  const fullscreen=()=>emit('windowFullscreen',host.isFullScreen());
+  host.on('enter-full-screen',fullscreen);
+  host.on('leave-full-screen',fullscreen);
   account=accountStore(app.getPath('userData'),safeStorage);
   desk.remembered=account.has();
   ipcMain.on('cloud:ready',deliverFill);
@@ -361,7 +397,8 @@ function register(send,back,isBusy,mainWindow){
   ipcMain.handle('portal',({sender,senderFrame},key,body={})=>{
     if(!host||host.isDestroyed()||sender!==host.webContents||senderFrame!==sender.mainFrame)return;
     if(key==='layout'){layout(body);return;}
-    if(key==='work'){hide();return;}
+    if(key==='exitFullscreen'){exitWindow();return;}
+    if(key==='work'){exitWindow();hide();return;}
     if(key==='state'){sync();return;}
     if(!selected||!visible||busy())return;
     const c=selected;

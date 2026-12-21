@@ -201,7 +201,7 @@ async function saveAs(name,content){
 async function call(op,b){
   const dir=b.id?resolveDir(b.id):null;
   switch(op){
-    case 'init':return {version,models:ws.models,catalog:cloud.catalog,list:list(),platform:process.platform,
+    case 'init':return {version,fullscreen:main.isFullScreen(),models:ws.models,catalog:cloud.catalog,list:list(),platform:process.platform,
       active:active?{id:active.id,mode:active.mode,logs:active.logs,question:active.question,activity:active.activity}:null,
       components:{node:fs.existsSync(node),codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),doubao:fs.existsSync(path.join(rt,'doubao',isMac?'doubao':'doubao.exe'))}};
     case 'list':return list();
@@ -318,9 +318,11 @@ function start(){
   });
   cloud.register(send,captureNow=>{toFront();if(captureNow)send('capture')},()=>!!active||!!preparation||!!login,main);
   Menu.setApplicationMenu(Menu.buildFromTemplate([...(isMac?[{role:'appMenu'}]:[]),
-    {label:'文件',submenu:[{label:'返回工作台',accelerator:'CmdOrCtrl+1',click:()=>{cloud.hide();toFront();}},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>{if(!login&&!preparation)send('showCloud');}},{type:'separator'},{role:'close',label:'关闭窗口'}]},
+    {label:'文件',submenu:[{label:'返回工作台',accelerator:'CmdOrCtrl+1',click:()=>{if(main.isFullScreen())main.setFullScreen(false);cloud.hide();toFront();}},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>{if(!login&&!preparation)send('showCloud');}},{type:'separator'},{role:'close',label:'关闭窗口'}]},
     {label:'编辑',submenu:['undo','redo','cut','copy','paste','selectAll'].map(role=>({role}))},
-    {label:'视图',submenu:['resetZoom','zoomIn','zoomOut','togglefullscreen'].map(role=>({role}))},{role:'windowMenu'}]));
+    {label:'视图',submenu:[...['resetZoom','zoomIn','zoomOut'].map(role=>({role})),{type:'separator'},
+      {label:'切换全屏',accelerator:isMac?'Control+Command+F':'F11',click:()=>main.setFullScreen(!main.isFullScreen())},
+      {label:'退出全屏',click:()=>{if(main.isFullScreen())main.setFullScreen(false);}}]},{role:'windowMenu'}]));
   main.once('ready-to-show',()=>{main.show();cloud.restore()});
   let closing=false,flushed=false;
   main.on('close',async e=>{

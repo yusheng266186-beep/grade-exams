@@ -7,7 +7,7 @@
 <p align="center">选定智慧教育云考试，上传试卷与答案，核对评分细则后自动双评、提交和查回。</p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.4">v3.2.4 发布说明</a> ·
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.5">v3.2.5 发布说明</a> ·
   <a href="docs/guide.md">九步使用指南</a> ·
   <a href="desktop/README.md">桌面端操作说明</a> ·
   <a href="docs/cli.md">命令行手册</a> ·
@@ -18,18 +18,24 @@
 
 | 系统 | 安装包 | 安装方法 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 367 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.4/grade-exams-v3.2.4-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
-| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 557 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.4/grade-exams-v3.2.4-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
+| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 367 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.5/grade-exams-v3.2.5-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
+| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 557 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.5/grade-exams-v3.2.5-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
 
 两版均已内置浏览器、Node.js 24.22.3、豆包 CLI 2.40.2 和 CodeBuddy CLI 2.191.3。安装时可以离线，线上阅卷和模型评分需要联网并登录对应账号。
 
-Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.4/SHA256SUMS.txt)
+Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.5/SHA256SUMS.txt)
 
 ![“我的阅卷任务”界面，展示题块识别、已阅进度、考试筛选和评阅监控](docs/images/online-tasks.png)
 
 *图中的考试、进度和成绩均为演示数据。*
 
-## v3.2.4 的填写与阅读体验
+## v3.2.5　普通窗口与限量抽查
+
+- **离开全屏。** 进入题块时若智慧教育云询问是否全屏，选「取消」即可继续。手动进入全屏后，按 `Esc`、点顶栏「退出全屏」，或选「视图 → 退出全屏」。在平台内按 Mac 的 `⌘ 1` 或 Windows 的 `Ctrl 1` 可返回工作台，保留当前题块。
+- **先批一部分，再查效果。** 例如平台已阅 6 份，想再提交 10 份，就选「累计批至」并填 16。勾选「连续阅卷到达目标后，分层抽查已阅答卷」，再点「连续阅卷」。程序查回成绩后，从这 16 份中抽查。抽查不会领取新卷或改分。
+- **看哪些答卷。** 零分卷、触发三评和标记分项异常的答卷全部纳入，其他分段按设置补足样本，默认每段至少 25%。在「成绩与复核」查看原图、分项和差异，争议留给教师裁定。
+
+## 填写与阅读体验
 
 - **放大编辑。** 在「试卷与答案」或「评分细则」点文字框右上角的放大按钮。题干、答案和给分依据可以在独立窗口中分段填写。点「应用修改」回填，点「取消」保留原文。
 - **当场核分。** 分项合计旁会显示「还差」「超出」或「分值已齐」。点「校验并继续」，光标会跳到第一处需要核对的内容。
@@ -63,7 +69,7 @@ Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发�
 
 ## 进度条怎么看
 
-开始批阅后，工作台显示 **本次任务**。每组的一评、二评通过校验后都会推动进度，出现分歧时会显示三评复核。提交后还要查回核对，结卷时还会显示分层抽查。等待模型响应时，进度条会停留在最近完成的步骤。
+开始批阅后，工作台显示 **本次任务**。每组的一评、二评通过校验后都会推动进度，出现分歧时会显示三评复核。提交后还要查回核对，结卷或勾选到达目标后抽查时，还会显示分层抽查。等待模型响应时，进度条会停留在最近完成的步骤。
 
 **本题已阅** 单独显示当前题块的累计份数。试评跑到 100% 也不会增加已阅数。例如从 76 / 128 份开始试评 2 份，试评完成后仍应是 76 / 128 份。[查看进度计算和异常处理](desktop/README.md#任务进度和已阅份数)
 
@@ -118,7 +124,7 @@ npm test --prefix desktop
 
 [从源码构建桌面安装包](desktop/README.md#从源码复现) · [持续集成](https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml)
 
-v3.2.4 在 Apple 芯片 Mac 上验证了三种窗口尺寸的卡片与控件对齐、字体载入、键盘搜索、放大编辑和分值校验。公开登录页仅检查布局。用独立配置与模拟账号跨四次启动验证保存、空列表恢复、过期回填和清除。使用合成试卷、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交与查回流程。Windows 安装包已解包逐文件比对，未在 Windows 实机安装。
+在 Apple 芯片 Mac 上验证了平台窗口与子页的全屏限制、手动全屏后按 `Esc` 退出，以及题块识别和考试名称补全。用打包版、模拟服务和 5 份合成答卷做限量测试，提交并查回 4 份后自动抽查，第 5 份保持未领取。Windows 安装包已解包逐文件比对，未在 Windows 实机安装。
 
 ## 许可
 

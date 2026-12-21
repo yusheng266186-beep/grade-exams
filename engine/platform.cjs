@@ -110,7 +110,8 @@ async function onPaper(op, arg = {}) {
     }
     if (preview) {
       const { meta } = await history();
-      const exam = [d.examName, d.examinationName, d.paperName].find(s => typeof s === 'string' && s.trim());
+      const routeTitle = new URLSearchParams((location.hash || '').split('?')[1] || '').get('pageName');
+      const exam = [d.examName, d.examinationName, d.paperName, routeTitle].find(s => typeof s === 'string' && s.trim());
       const features = Object.keys(routes).filter(k => { try { route(k); return true; } catch { return false; } });
       return {
         exam: exam?.trim().slice(0,120) || '',

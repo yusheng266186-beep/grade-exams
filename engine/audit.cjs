@@ -21,10 +21,10 @@ function choose(all, seed, max, auditRate = 0.25) {
   const rank = r => hash(seed + '|' + r.id);
   const picked = new Map();
   const counts = [];
-  for (const r of all.filter(x => x.sentinelFlag)) picked.set(r.id, r);
+  for (const r of all.filter(x => x.sentinelFlag || x.thirdRated)) picked.set(r.id, r);
   for (let i = 0; i < strataNames.length; i++) {
     const pool = all.filter(r => band(r.score, max) === i);
-    const bandRate = i === 0 && pool.length <= 15 ? 1 : rate;
+    const bandRate = i === 0 ? 1 : rate;
     const target = Math.ceil(bandRate * pool.length);
     const already = pool.filter(r => picked.has(r.id));
     const remainEligible = pool.filter(r => !picked.has(r.id)).sort((a, b) => rank(a).localeCompare(rank(b)));

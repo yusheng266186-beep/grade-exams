@@ -54,7 +54,7 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
 
     if (remBudget !== null) {
       if (remBudget < 12) {
-        writeReply(packetDir, { ticket, ok: false, error: 'batch deadline nearly reached', retryable: false });
+        writeReply(packetDir, { ticket, ok: false, error: 'batch deadline nearly reached', retryable: false, timedOut: true });
         return;
       }
       primaryTimeout = Math.min(primaryTimeout, Math.max(15, remBudget - 2));
@@ -67,7 +67,8 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
     let winner = null;
     let parsedWin = null;
     let primaryDone = false;
-    let primaryRl = false;
+    let rateLimited = false;
+    let timedOut = false, otherFailure = false;
     let hedged = false;
     let hedgeWon = false;
     let lastErr = '';
@@ -81,7 +82,9 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
           priority: lanePrio,
           idleOnly,
         });
-        if (name === 'primary' && r.rateLimited) primaryRl = true;
+        if (r.rateLimited) rateLimited = true;
+        if (r.timedOut) timedOut = true;
+        else if (!idleOnly || !r.errors?.includes('skipped or cancelled waiting slot')) otherFailure = true;
         if (r.rc !== 0 || !r.sessionId || (op !== 'probe' && r.missing.length)) {
           lastErr = (r.errors || []).map(String).join('; ') || `rc=${r.rc} missing=${JSON.stringify(r.missing)}`;
           return;
@@ -122,7 +125,7 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
 
     let pHedge = null;
     if (!winner && !stop?.aborted && fs.existsSync(packetDir)) {
-      if (primaryRl || inRateLimitBackoff()) {
+      if (rateLimited || inRateLimitBackoff()) {
         log(`[${tag}] 🛑 检测到限流退避期，严格禁止补发对冲。`);
       } else {
         let effHTo = hedgeTimeout;
@@ -154,8 +157,9 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
         ticket,
         ok: false,
         error: lastErr || 'timeout or failed',
-        retryable: !primaryRl && op !== 'probe',
-        rateLimited: primaryRl,
+        retryable: !rateLimited && op !== 'probe',
+        rateLimited,
+        timedOut: timedOut && !otherFailure && !rateLimited,
       });
       return;
     }
@@ -294,7 +298,7 @@ async function runGradeSession(args, engine, modelCliId) {
     if (args.mode === 'full' && state.lastPauseTimeout && !state.lastPauseHold && state.timeoutRecoveries < 3) {
       state.timeoutRecoveries++;
       state.lastPauseTimeout = false;
-      log(`>>> 偶发纯超时（已完成分片已缓存，仅重评超时卷），3秒后自动续跑 (${state.timeoutRecoveries}/3)...`);
+      log(`>>> 本批评分超时（续批时仅复用图像和评分条件均匹配的结果），3秒后自动续跑 (${state.timeoutRecoveries}/3)...`);
       await sleep(3000);
       sendInput('3');
       return;

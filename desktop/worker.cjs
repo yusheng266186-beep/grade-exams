@@ -111,11 +111,11 @@ async function execute({dir:home,mode,ack},rpc,stop,notify=()=>{}) {
   const sessionState={n,consecutiveTimeouts:0,trialImages:new Set()};
   for(let attempt=0;;attempt++){
     try{
-      await run({...common,score,prepare,...limits,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
+      await run({...common,score,prepare,...limits,auditAtLimit:mode==='full'&&cfg.limit!=='all'&&cfg.auditAtLimit===true,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
       return;
     } catch(e){
-      if(mode!=='full'||!e.message.startsWith('本批评分超时，未提交')||attempt>=3)throw e;
-      console.log('评分超时，保留已完成分片，稍后重试。');
+      if(mode!=='full'||e.code!=='RATING_TIMEOUT'||stop.aborted||attempt>=3)throw e;
+      console.log('本批评分超时，未提交。3 秒后按原停批目标核对进度并重试（'+(attempt+1)+'/3）。');
       await require('node:timers/promises').setTimeout(3000,null,{signal:stop});
     }
   }

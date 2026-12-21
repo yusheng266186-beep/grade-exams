@@ -187,6 +187,24 @@ async function run(win,c){
     assert.equal(platform.marks.length,0);
     await click('go:rubric');
   }
+  if(!live&&process.env.JW_TEST_LIMIT){
+    await click('go:run');
+    await set('[data-bind="settings.limit"]','until');
+    await set('[data-bind="settings.quantity"]','4');
+    await js('$("#auditAtLimit").click()');
+    assert.equal(await js('C().auditAtLimit'),true);
+    await click('run:full');
+    assert.match(await js('modal.innerText'),/达到目标后抽查/);
+    await js('$("#consent").click()');await click('start:full');
+    await until('!busy()&&d().lastRun?.mode==="full"',120000);
+    if(!await js('d().lastRun.ok'))throw Error(await js('d().lastRun.error'));
+    assert.equal(await js('d().checked'),4);
+    assert.equal(platform.marks.length,4);
+    assert.ok(await js('d().audit?.total===4&&d().audit.rows.length>0'));
+    assert.equal(platform.events.filter(x=>x==='uploadManyResult').length,1);
+    assert.equal(platform.events.at(-1),'hasReadList');
+    console.log('OK partial: 4/5, last paper untouched, only verified answers audited');return;
+  }
   await click('run:full');
   await js('$("#consent").click()');await click('start:full');
   await until('!busy()&&d().lastRun?.mode==="full"',360000);

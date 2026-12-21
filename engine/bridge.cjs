@@ -93,7 +93,7 @@ async function request(channel, dir, signal, body) {
     throw Object.assign(Error('评分回执不是有效 JSON'), { empty: true });
   }
   if (r?.ok === false) {
-    throw Object.assign(Error(r.error || '独立评分任务执行失败'), { empty: Boolean(r.retryable), retryable: Boolean(r.retryable), rateLimited: Boolean(r.rateLimited) });
+    throw Object.assign(Error(r.error || '独立评分任务执行失败'), { empty: Boolean(r.retryable), retryable: Boolean(r.retryable), rateLimited: Boolean(r.rateLimited), timedOut: r.timedOut === true });
   }
   if (r?.session === reply.example.session || r?.engine === reply.example.engine || r?.ticket !== ticket || r.isolated !== true || !label(r.session) || !label(r.engine)) {
     throw Error('评分任务编号、独立性声明、会话代号或评分来源不完整');

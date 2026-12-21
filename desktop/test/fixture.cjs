@@ -57,7 +57,7 @@ function site(){
       }}),toDataURL:()=>'data:image/png;base64,'+png};
     }
   };
-  const call=vm.runInNewContext('('+onPaper.toString()+')',{crypto:require('node:crypto').webcrypto,URL,TextEncoder,document,Image,location});
+  const call=vm.runInNewContext('('+onPaper.toString()+')',{crypto:require('node:crypto').webcrypto,URL,URLSearchParams,TextEncoder,document,Image,location});
   return {call,marks,events,owner,state,config,location};
 }
 module.exports={site};

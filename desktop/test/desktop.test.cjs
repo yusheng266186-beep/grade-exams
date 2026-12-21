@@ -17,7 +17,7 @@ function temp(t){
   return dir;
 }
 const cfg={...ws.defaults,batch:2,chunk:2,engine:'codebuddy',model:'DeepSeek V4.1 Flash',effort:'high',lanes:2};
-async function session(t){
+async function session(t,execArgv=[]){
   const s=site(),root=temp(t);
   const preview=await s.call('preview');
   assert.equal(preview.exam,'测试学期');
@@ -46,7 +46,7 @@ async function session(t){
   const activity=[];
   const run=(mode,ack)=>new Promise((resolve,reject)=>{
     activity.length=0;
-    const child=fork(path.join(__dirname,'../worker.cjs'),[],{cwd:dir,execArgv:[],env:{...process.env,JW_CLI_ROOT:root},silent:true,timeout:18000});
+    const child=fork(path.join(__dirname,'../worker.cjs'),[],{cwd:dir,execArgv,env:{...process.env,JW_CLI_ROOT:root},silent:true,timeout:18000});
     let out='',result;
     child.on('error',reject);
     for(const stream of [child.stdout,child.stderr])stream.on('data',buf=>{out+=buf;});
@@ -77,6 +77,21 @@ test('Only the official grading view is accepted, and preview reads history with
   assert.deepEqual(s.events,['hasReadList']);
   s.state.multiPerson=true;
   assert.match((await s.call('preview')).error,/普通单份/);
+});
+test('The page title fills an empty exam name without overriding a teacher edit',async t=>{
+  const s=site();
+  s.state.examName='';
+  s.location.hash='#/?version=3&pageName='+encodeURIComponent('示例测验 12 月');
+  const preview=await s.call('preview');
+  assert.equal(preview.exam,'示例测验 12 月');
+  const dir=ws.init(temp(t),'istudyway',{...preview,exam:''});
+  ws.bindOnline(dir,preview);
+  assert.equal(ws.metaFor(dir).job.exam,preview.exam);
+  const job={...ws.metaFor(dir).job,exam:'自定义考试'};
+  ws.saveJob(dir,job,cfg);
+  ws.bindOnline(dir,preview);
+  assert.equal(ws.metaFor(dir).job.exam,job.exam);
+  assert.deepEqual(s.events,['hasReadList']);
 });
 test('Wrong teacher, changed exam or missing confirmation stops before any claim',async t=>{
   const s=await session(t);
@@ -124,6 +139,51 @@ test('Two online papers, trial then batch, lost receipt reconciled with history 
   assert.equal(s.marks.length,3);
 });
 
+
+test('A lane expiring before the batch deadline retries the original stop point without duplicate submission', async t=>{
+  const preload=path.join(temp(t),'slow-lane.cjs');
+  fs.writeFileSync(preload,`
+    const cli=require(${JSON.stringify(require.resolve('../../orchestrator/cli-runner.cjs'))});
+    const real=cli.runCliLane;
+    let remaining=4;
+    cli.runCliLane=async(...args)=>{
+      const req=require('node:fs').readFileSync(args[1]+'/request.json','utf8');
+      if(JSON.parse(req).role==='A' && args[3].length && remaining-- > 0){
+        return {rc:-1,timedOut:true,errors:['timeout after 85s']};
+      }
+      return real(...args);
+    };
+  `);
+  const s=await session(t,['--require',preload]);
+  ws.saveJob(s.dir,ws.metaFor(s.dir).job,{...cfg,limit:'until',quantity:2,auditAtLimit:true},true);
+  const output=await s.run('full');
+  assert.match(output,/核对进度并重试（1\/3）/);
+  assert.equal(s.events.filter(x=>x==='getManyContent').length,2);
+  assert.equal(s.events.filter(x=>x==='uploadManyResult').length,1);
+  assert.equal(ws.snapshot(s.dir).checked,2);
+  assert.equal(s.marks.length,2);
+  assert.ok(ws.snapshot(s.dir).audit.rows.length>0);
+});
+
+test('A timeout cannot mask a HOLD, invalid score, rate limit or teacher stop',async()=>{
+  const {screenAndGrade,ratingTimedOut}=require('../../engine/grading.cjs');
+  const err=()=>Object.assign(Error('timeout after 85s'),{timedOut:true});
+  assert.equal(ratingTimedOut(err()),true);
+  assert.equal(ratingTimedOut(Object.assign(err(),{rateLimited:true})),false);
+  assert.equal(ratingTimedOut(Object.assign(err(),{paperId:'01'})),false);
+  assert.equal(ratingTimedOut(Error('timeout after 85s')),false);
+  assert.equal(ratingTimedOut(new DOMException('stop','AbortError')),false);
+  const one={id:'01',png:'one'},two={id:'02',png:'two'};
+  const hold={papers:[{id:'01',status:'HOLD',note:'笔迹无法判读'}]};
+  for(const together of [true,false]){
+    const judge=async(role,group)=>{
+      if(together?role==='A':group[0].png==='one')throw err();
+      return hold;
+    };
+    await assert.rejects(screenAndGrade(together?[one]:[one,two],judge,()=>{},[5],1,true),
+      e=>!!e.paperId&&!ratingTimedOut(e));
+  }
+});
 
 test('Continuous marking honors the stop point, then handles a one-paper tail and performs the audit', async t=>{
   const s=await session(t);

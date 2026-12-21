@@ -2,7 +2,7 @@
 // Formal grading batch loop, 165s budget control, incremental evalCache reuse, and O(N) post-submit verification.
 const fs = require('node:fs');
 const path = require('node:path');
-const { screenAndGrade } = require('./grading.cjs');
+const { screenAndGrade, ratingTimedOut } = require('./grading.cjs');
 const { approved, hash } = require('./policy.cjs');
 const { ledger, legacy, pending: isPending, done: isDone, nextSize, target, save: atomicSave } = require('./records.cjs');
 const { audit, representativeRater } = require('./audit.cjs');
@@ -26,7 +26,7 @@ function readCachedPages(cache, rec) {
   return out;
 }
 
-async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, sessionState = null, activity }) {
+async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, sessionState = null, activity, auditAtLimit = false }) {
   const info = await page('info');
   const scope = info.scope;
   const call = (op, arg = {}) => page(op, { ...arg, scope, binding: info.binding });
@@ -76,13 +76,13 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
       for (const [k, p] of b.plan.entries()) {
         const resItem = b.result?.[k];
         const origPoints = representativeRater(resItem)?.points ?? null;
-        index.set(p.id, { ...p, label: '第' + (j + 1) + '批–' + String(k + 1).padStart(2, '0'), origPoints, sentinelFlag: Boolean(resItem?.sentinelFlag) });
+        index.set(p.id, { ...p, label: '第' + (j + 1) + '批–' + String(k + 1).padStart(2, '0'), origPoints, sentinelFlag: Boolean(resItem?.sentinelFlag), thirdRated: Boolean(resItem?.c) });
       }
     }
     const all = his.marks.map((m, i) => {
       const local = index.get(m.id);
       if (local && local.score === m.score) {
-        return { ...m, label: local.label + '（平台#' + (i + 1) + '）', sha: local.sha, ext: local.ext, pages: local.pages || null, origPoints: local.origPoints, sentinelFlag: local.sentinelFlag };
+        return { ...m, label: local.label + '（平台#' + (i + 1) + '）', sha: local.sha, ext: local.ext, pages: local.pages || null, origPoints: local.origPoints, sentinelFlag: local.sentinelFlag, thirdRated: local.thirdRated };
       }
       return { ...m, label: '平台已阅#' + (i + 1), sha: null, ext: null, pages: null, origPoints: null, sentinelFlag: false };
     });
@@ -224,7 +224,8 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
     return;
   }
   const planned = Math.min(goal - count, limit === Infinity ? Infinity : curBatch);
-  activity?.begin('grading', planned, formal && count + planned === info.total);
+  const partialAudit = auditAtLimit === true && limit === Infinity && goal < info.total;
+  activity?.begin('grading', planned, formal && (count + planned === info.total || partialAudit));
   if (prepare) await prepare();
   const max = formal ? limit : 1;
 
@@ -284,19 +285,20 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
               fs.writeFileSync(file, data, { mode: 0o600 });
               saved.push(file);
             }
-            log('本批尚未提交，原始卷号 ' + row.id + '，请核实 ' + saved.join(' , ') + '（其余已完成分片已缓存，重领可零耗时复用）');
+            log('本批尚未提交，原始卷号 ' + row.id + '，请核实 ' + saved.join(' , ') + '（重领时仅复用评分条件与图像都匹配的结果）');
           }
         }
-        if (controller.signal.aborted && !stop.aborted) {
+        const expired = controller.signal.aborted && (e === controller.signal.reason || e.name === 'AbortError');
+        if (!stop.aborted && (expired || ratingTimedOut(e))) {
           runtime.consecutiveTimeouts = (runtime.consecutiveTimeouts || 0) + 1;
-          if (runtime.consecutiveTimeouts >= 2 && curBatch > 4) {
-            const nextN = Math.max(4, curBatch - 2);
+          if (runtime.consecutiveTimeouts >= 2 && curBatch > 2) {
+            const nextN = Math.max(2, curBatch - 2);
             log('连续 2 批评分超时，温和调整后续批量：' + curBatch + ' → ' + nextN + ' 份');
             curBatch = nextN;
             runtime.n = nextN;
             runtime.consecutiveTimeouts = 0;
           }
-          throw Error('本批评分超时，未提交（已完成分片已自动缓存，重领将零耗时复用，仅对超时卷重评）。');
+          throw Object.assign(Error('本批评分超时，未提交。重新核对进度后，仅复用同一评分设置下图像完全匹配的结果。'), { code: 'RATING_TIMEOUT', cause: e });
         }
         throw e;
       } finally {
@@ -329,7 +331,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
         log(r.id + '　' + r.a.total + ' / ' + r.b.total + ' / ' + (r.c?.total ?? '—') + ' → ' + r.score + tag);
       }
       if (stop.aborted) break;
-      requireOk(Date.now() < deadline, '评分超时，本批未提交');
+      if (Date.now() >= deadline) throw Object.assign(Error('本批评分超时，未提交。请先核对进度。'), { code: 'RATING_TIMEOUT' });
       check();
       const record = { jobHash: info.jobHash, binding: info.binding, policy: policy.id, model: policy.model, effort: policy.effort, mergeMode, sentinelMode, before: prior, time: new Date().toISOString(), state: formal ? '已发起待核' : '试评', start: count, plan, result, seconds };
       records.push(record);
@@ -373,6 +375,10 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
       }
       if (count >= goal) {
         log('已按目标停在 ' + count + ' 份，保留 ' + (info.total - count) + ' 份未阅。');
+        if (partialAudit) {
+          log('开始抽查已查回的答卷，不领取新卷，不改分。');
+          await post(verified);
+        }
         break;
       }
     } finally {

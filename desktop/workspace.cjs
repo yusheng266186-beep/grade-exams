@@ -59,10 +59,10 @@ function bindOnline(dir,pv) {
   ensure(!meta.binding || (meta.binding===pv.binding && meta.scope===pv.scope),'已切换教师、考试或题块，请回到原题，或新建作业。');
   const job=meta.job;
   if (!meta.binding) {
-    if(!job.exam&&typeof pv.exam==='string')job.exam=pv.exam.trim().slice(0,120);
     Object.assign(job,{question:pv.question,block:pv.block,maxScore:pv.maxScore,step:pv.hasHalfScores||pv.maxScore%1 ? 0.5:job.step});
     if (job.criteria.length===1 && !job.criteria[0].rule) job.criteria[0].points=pv.maxScore;
   } else ensure(job.question===pv.question && job.maxScore===pv.maxScore && job.block===pv.block,'题号、题块或满分不匹配。');
+  if(!meta.validated&&!job.exam.trim()&&typeof pv.exam==='string')job.exam=pv.exam.trim().slice(0,120);
   update(dir,{job,scope:pv.scope,binding:pv.binding,examKey:hex(pv.examKey)?pv.examKey:undefined,progress:{count:pv.count,total:pv.total}});
 }
 function saveJob(dir, job, settings, final=false) {

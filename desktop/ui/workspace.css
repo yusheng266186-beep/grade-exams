@@ -211,3 +211,14 @@ body.calm dialog[open]::backdrop,body.calm select::picker(select),body.calm sele
   body :is(input,textarea)::placeholder{color:#425f75}
   :is(button,select,textarea,input):disabled{opacity:.8}
 }
+/* This button stays in the native app's own row above every remote view. */
+body:not(.fullscreen) .exit-fullscreen{display:none}
+body.fullscreen :is(#bar,.platform-bar){padding-left:20px}
+body.fullscreen.mac #bar::before{display:none}
+body.fullscreen .exit-fullscreen{background:#e0eef8;border:1px solid #bdd5e6;color:#214966}
+body.fullscreen .exit-fullscreen:hover:enabled{background:#fff;border-color:#7da6c3}
+body.fullscreen :is(#bar,.platform-bar) .location{min-width:0;flex-shrink:1}
+@media(max-width:1140px){
+  body.fullscreen :is(#bar,.platform-bar) .location{display:none}
+  body.fullscreen .platform-bar .brand{margin-right:auto}
+}

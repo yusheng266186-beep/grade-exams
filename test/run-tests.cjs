@@ -116,6 +116,12 @@ async function runAll() {
     console.log('PASS [engine/bridge]: O(N) session dedup & structured error reply');
 
     // 5. audit helpers & report sections
+    const checkedSample = auditMod.choose([
+      ...Array.from({length:18},(_,i)=>({id:String(i),score:0})),
+      ...Array.from({length:6},(_,i)=>({id:'top'+i,score:14,thirdRated:i<2}))
+    ],'fixed',15,0.25);
+    assert.equal(checkedSample.sample.filter(r=>!r.score).length,18);
+    assert.equal(checkedSample.sample.filter(r=>r.thirdRated).length,2);
     const rep = auditMod.representativeRater({
       score: 4,
       a: { total: 2, points: [2, 0], note: 'A' },

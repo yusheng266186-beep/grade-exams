@@ -363,7 +363,9 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
       if (cancelSignal.aborted) killProcessTree(child);
       else cancelSignal.addEventListener('abort', onAbort, { once: true });
     }
+    let timedOut = false;
     const timeoutTimer = setTimeout(() => {
+      timedOut = true;
       errors.push(`timeout after ${timeoutSec.toFixed(0)}s`);
       killProcessTree(child);
     }, Math.max(1000, timeoutSec * 1000));
@@ -400,6 +402,7 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
       const rc = resultIsError ? (exitCode || 1) : (exitCode ?? -1);
       resolve({
         rc,
+        timedOut,
         elapsed,
         sessionId,
         text: finalText,
