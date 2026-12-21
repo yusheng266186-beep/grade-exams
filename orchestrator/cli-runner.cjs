@@ -440,11 +440,15 @@ async function runCliLane(engine, workDir, prompt, expectedFiles, modelCliId, ef
     if (remSec < 15 || cancelSignal?.aborted) break;
     const gotSlot = await acquireSlot(priority, deadlineMs - 10000, cancelSignal, workDir, idleOnly);
     if (!gotSlot) {
-      return lastRes || emptyErrorResult((Date.now() - tOverall) / 1000, expectedFiles, 'skipped or cancelled waiting slot');
+      const missed = !idleOnly && !cancelSignal?.aborted && Date.now() >= deadlineMs - 10000;
+      return lastRes || { ...emptyErrorResult((Date.now() - tOverall) / 1000, expectedFiles, 'skipped or cancelled waiting slot'), timedOut: missed };
     }
     let res;
     try {
-      const effTimeout = Math.max(15, (deadlineMs - Date.now()) / 1000);
+      const effTimeout = (deadlineMs - Date.now()) / 1000;
+      if (effTimeout < 10 || cancelSignal?.aborted) {
+        return lastRes || { ...emptyErrorResult((Date.now() - tOverall) / 1000, expectedFiles, 'timeout waiting for a free slot'), timedOut: !cancelSignal?.aborted };
+      }
       res = await runCliLaneOnce(
         engine, workDir, prompt, expectedFiles, modelCliId, effort,
         effTimeout, attempt ? `${tag}_a${attempt}` : tag, logDir, cancelSignal

@@ -11,15 +11,15 @@ const materials=(()=>{
   const blocked=()=>!editable()||busy();
   const match=(a,b)=>a.trim().normalize('NFKC')===b.trim().normalize('NFKC');
   const title=(p)=>p.task?p.task.slice(0,3).join('　·　'):[J().exam||'请填写考试名称','第 '+J().question+' 题','题块 '+J().block,'满分 '+J().maxScore+' 分'].join('　·　');
-  const modeLabel=mode=>mode==='original'?'沿用答案标准':'Agent 拟定';
+  const modeLabel=mode=>mode==='original'?'沿用答案标准':'请模型拟定';
   function banner(){
     return `<section class="ref-bar"><span class="tile-icon">${I('book-open')}</span><div class="grow"><h3>${J().prompt?'题目与参考答案已保存':'用试卷与答案准备评分细则'}</h3>
-      <small>${editable()?'上传原题和参考答案，核对每个给分点。学生答卷从智慧教育云获取。':'已有正式记录，修改标准请使用变更回评。'}</small></div>
+      <small>${editable()?'上传原题和参考答案，核对每个给分点。学生答卷从智慧教育云获取。':'已有正式成绩。只想改怎么算分，请到「批阅工作台 → 给分规则」。'}</small></div>
       ${editable()?btn('ref:open','试卷与答案','upload','primary',busy()):btn('go:rubric','核对细则','file-text')}</section>`;
   }
   function reviewBar(){
     const finished=busy()||d().count>=d().total||!!d().pendingCount;
-    return `<section class="ref-bar"><div class="grow"><h3>第 ${enc(J().question)} 题　·　${J().maxScore} 分</h3><small>${C().model?enc(C().model)+' · '+enc(C().effort)+'　·　每批 '+C().batch+' 份 · 并发 '+C().lanes+' 路 · '+enc(limitDesc()):'先到「批阅设置」选择服务、模型和并发数。'}</small></div>
+    return `<section class="ref-bar"><div class="grow"><h3>第 ${enc(J().question)} 题　·　${J().maxScore} 分</h3><small>${C().model?enc(C().model)+' · '+enc(C().effort)+'　·　每批最多 '+advice.batchSize(C())+' 份 · '+enc(limitDesc()):'先到「批阅设置」选择已登录的服务和模型。'}</small></div>
       ${actions(editable()?btn('ref:open','试卷与答案','upload','',busy()):'',btn('go:run','批阅设置','sliders-horizontal'),btn('run:trial','先试评','flask-conical','',finished),btn('run:full','确认并开评','play','primary',finished))}</section>`;
   }
   function reset(){
@@ -85,8 +85,8 @@ const materials=(()=>{
     return `<div class="ref-models">
       ${select('engine','评分服务',[['','选择服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}
       ${select('model','模型',[['','选择模型'],...models])}
-      ${select('effort','思考强度',[['','选择强度'],...levels.map(k=>[k,k])])}
-      ${select('step','给分步长',[[1,'1 分'],[0.5,'0.5 分']])}
+      ${select('effort','思考强度',[['','选择强度'],...levels.map(k=>[k,advice.effortLabel(k)])])}
+      ${select('step','每档分值',[[1,'1 分'],[0.5,'0.5 分']])}
       ${btn('settings','登录服务','circle-user-round','quiet')}</div>${guide.modelHelp(c,true)}`;
   }
   function refresh(){
@@ -122,8 +122,8 @@ const materials=(()=>{
       (p.origin?`<p class="sub ref-tip">材料来自 ${enc(p.origin)}，请核对是否对应当前题块。</p>`:'')+
       (!p.task&&!J().exam?`<label class="field">考试名称<input data-refexam placeholder="平台未提供名称，请补充考试名称"></label>`:'')+
       `<div class="grid ref-cols">${sides.map(key=>uploadBox(key,p[key])).join('')}</div>
-      <div class="ref-limits"><small>单文件 ≤ 40 MB，合计 ≤ 16 张图片。PDF 可先填页码再选文件。</small></div>
-      <div class="grid ref-cols">${option('original','file-check-2','保留原给分点与分值，逐项附原文')+option('draft','pen-line','依据题干与答案，建议分步评分方案')}</div>
+      <div class="ref-limits"><small>每个文件最多 40 MB，两栏合计最多 16 张图。只选部分页时，请先填页码。</small></div>
+      <div class="grid ref-cols">${option('original','file-check-2','答案已写明每一步给几分')+option('draft','pen-line','答案没写分值，请模型建议')}</div>
       ${p.task?'<p class="sub ref-tip">材料暂存在本次窗口中。进入智慧教育云，选择对应题块后再生成细则。</p>':
         picker({...C(),step:J().step})+`<label class="row ref-agree"><input type="checkbox" id="ref-allow"><span>我已核对考试与材料，允许将以上内容发送给${enc(names[C().engine]||'所选服务')}生成草稿。仅上传教师材料，学生答卷由平台提供。</span></label>`}
       <div role="alert" class="warn" id="ref-error">${enc(p.error)}</div>`;
@@ -203,7 +203,7 @@ const materials=(()=>{
         s.names.push(file.name);
       }
       if(!p.cancelled)p[key]=s;
-    }catch(e){p.error=e.message;}
+    }catch(e){p.error=teacherText.problem(e.message);}
     finally{p.working=null;p.cancelled=false;if(editor===p){draw();if(p.error)$('#ref-error')?.scrollIntoView({block:'nearest'});}}
   }
 
@@ -221,9 +221,9 @@ const materials=(()=>{
       ${job.notes?'<h3>补充说明</h3><p>'+enc(job.notes)+'</p>':''}
       ${sides.map(k=>p[k].images.map((v,i)=>btn('ref:view:'+k+':'+i,(k==='question'?'试卷':'答案')+'图 '+(i+1),'eye','small')).join(' ')).join(' ')}
       </div><div>${job.criteria.map((x,i)=>`<article><div class="spread"><h3>${enc(x.key)}</h3>${chip(x.points+' 分')}</div><p>${enc(x.rule)}</p>${quote(evidence[i])}</article>`).join('')}</div></div>
-      <p class="sub ref-tip">${mode==='original'?'请对照参考答案复核引文、步骤和分数，尤其是扫描件。':'以上分值由模型建议，请核对等价解法和分步给分。'}采用后会替换本题草稿。正式提交前还需确认。</p>`,
+      <p class="sub ref-tip">${mode==='original'?'请对照原答案逐项核对分数，注意累计分。':'请检查其他正确解法能否得分，以及每一步给几分。'}采用后会替换本题草稿。正式提交前还需确认。</p>`,
       btn('ref:again','调整材料','arrow-left')+btn('ref:apply','采用并编辑','pen-line')+
-      (d().count<d().total?btn('ref:trial','采用并试评 '+Math.min(2,C().batch)+' 份','flask-conical')+btn('ref:confirm','采用并核对开评','arrow-right','primary'):''));
+      (d().count<d().total?btn('ref:trial','采用并试评 '+Math.min(2,advice.batchSize(C()),Math.max(0,advice.scope(C(),d().count,d().total).remaining))+' 份','flask-conical')+btn('ref:confirm','采用并准备开评','arrow-right','primary'):''));
     typeset(modal.querySelector('.ref-review'));
   }
   async function generate(p){
@@ -247,7 +247,7 @@ const materials=(()=>{
         p.result=result;p.stamp=JSON.stringify(J());
         lastSet={id:p.id,examKey:d().examKey,material:structuredClone({question:p.question,answer:p.answer,mode:p.mode})};
       }
-    }catch(e){p.error=e.message;}
+    }catch(e){p.error=teacherText.problem(e.message);}
     finally{
       p.working=null;p.cancelled=false;
       if(editor===p){draw();if(p.error)$('#ref-error')?.scrollIntoView({block:'nearest'});}
@@ -282,7 +282,7 @@ const materials=(()=>{
       case 'apply':case 'trial':case 'confirm':{
         if(!p.result||p.id!==d()?.id||blocked()||p.stamp!==JSON.stringify(J()))throw Error('关联题块已变化，请重新核对。');
         state.d.job=p.result.job;
-        if(op==='trial'&&C().batch>2){C().batch=2;C().chunk=1;C().lanes=2;}
+        if(op==='trial'&&C().batch>2)C().batch=2;
         dirty();
         await save();
         p.result=null;await go('rubric');

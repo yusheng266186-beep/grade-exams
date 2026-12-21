@@ -41,6 +41,11 @@ async function run(win){
   await js('close();command("cloud:login")');await delay(750);
   const view=win.contentView.children.at(-1),remote=view.webContents;
   assert.ok(view.getVisible());
+  assert.ok(await js('!dock.hidden&&!dock.inert&&dock.querySelector("[aria-current]").dataset.cmd==="go:cloud"'));
+  assert.ok(await js('$("#remote-slot").getBoundingClientRect().bottom<=dock.getBoundingClientRect().top'));
+  assert.match(await js('$(".platform-bar").innerText'),/返回我的阅卷/);
+  await js('command("go:home")');await until('$("#embedded").hidden&&!dock.inert');
+  await js('command("cloud:login")');await until('!$("#embedded").hidden&&!!$("#remote-slot")');
   assert.ok(await remote.executeJavaScript('!!document.querySelector("input[placeholder=验证码]")'));
   assert.equal(await remote.executeJavaScript('typeof window.desk'),"undefined");
   // The original failure left macOS fullscreen active when the remote
@@ -106,7 +111,21 @@ async function run(win){
   await delay(500);
   assert.equal(win.contentView.children.length,1);
   assert.ok(view.getVisible());
-  await js('window.portalRoute("work")');await delay(150);
+  const saved=await js('integratedCloud.bookmark()');
+  assert.ok(saved?.id);
+  await js('command("go:cloud")');
+  await until('$("#embedded").hidden&&state.page==="cloud"');
+  assert.equal(await js('$(".crumbs button").textContent'),saved.title);
+  assert.ok(!view.getVisible());
+  await js('command("back")');
+  await until('!$("#embedded").hidden&&!!$("#remote-slot")');
+  assert.deepEqual(await js('integratedCloud.bookmark()'),saved);
+  await js('command("forward")');
+  await until('$("#embedded").hidden&&state.page==="cloud"');
+  await js('command("back")');await until('!$("#embedded").hidden');
+  await js('command("portal:work")');await delay(150);
+  assert.ok(await js('state.page==="home"&&$("#embedded").hidden'));
+  console.log('OK switching from cloud to Dock and restoring the same tab, forward and back');
   // Explicitly opening the task selector must still work. A login that uses
   // window.open must use the same invisible handoff as a normal redirect.
   await js('command("cloud:tasks")');await delay(440);

@@ -53,11 +53,11 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
     }
 
     if (remBudget !== null) {
-      if (remBudget < 12) {
+      if (remBudget < 18) {
         writeReply(packetDir, { ticket, ok: false, error: 'batch deadline nearly reached', retryable: false, timedOut: true });
         return;
       }
-      primaryTimeout = Math.min(primaryTimeout, Math.max(15, remBudget - 2));
+      primaryTimeout = Math.min(primaryTimeout, remBudget - 2);
       hedgeDelay = Math.min(hedgeDelay, Math.max(12, primaryTimeout * 0.55));
     }
 
@@ -129,8 +129,8 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
         log(`[${tag}] 🛑 检测到限流退避期，严格禁止补发对冲。`);
       } else {
         let effHTo = hedgeTimeout;
-        if (deadlineMs !== null) effHTo = Math.min(effHTo, Math.max(15, (deadlineMs - Date.now()) / 1000 - 2));
-        if (effHTo >= 15) {
+        if (deadlineMs !== null) effHTo = Math.min(effHTo, (deadlineMs - Date.now()) / 1000 - 2);
+        if (effHTo >= 16) {
           hedged = true;
           const idleOnly = !primaryDone; // Slow primary still alive -> hedge uses idle slots only
           const elapsedS = ((Date.now() - tStart) / 1000).toFixed(1);

@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const scoring = require('./scoring.js');
 const { hash } = require('./policy.cjs');
 const { save: writeJson } = require('./records.cjs');
 const { screenAndGrade } = require('./grading.cjs');
@@ -60,64 +61,34 @@ function compareGraded(original, graded, origPoints = null, origSentinel = false
   const review = { total: revScore, points: revPoints, note };
   const gap = Math.abs(original - revScore);
   const itemGap = origPoints && revPoints ? maxItemGap(origPoints, revPoints) : 0;
-  let status = gap === 0 ? '一致' : '差异在2分内';
-  if (gap > 2) status = '实锤分差超过2分，请人工核实';
-  else if (original === 0 && revScore > 0) status = '零分复核非零，请人工核实';
-  else if (itemGap >= 2) status = '分项偏差≥2，请人工核实';
-  else if (origSentinel && !graded.needThird) status = '正批分项哨兵标黄，请人工核实';
+  let status = gap === 0 ? '一致' : '相差不超过 2 分';
+  if (gap > 2) status = '相差超过 2 分，请老师核实';
+  else if (original === 0 && revScore > 0) status = '原来是 0 分，抽查有分，请老师核实';
+  else if (itemGap >= 2) status = '同一步相差至少 2 分，请老师核实';
+  else if (origSentinel && !graded.needThird) status = '正式评分时同一步给分差距较大，请老师核实';
   return { graded, review, gap, itemGap, status };
 }
 
 function report(state) {
   const rows = state.rows;
-  const pct = state.totalPool ? ((rows.length / state.totalPool) * 100).toFixed(1) + '%' : '—';
-  const doneRows = rows.filter(r => r.graded || r.review);
-  const batches = state.batches || [];
+  const waiting = r => ['未开始', '已送评'].includes(r.status);
+  const flagged = r => !r.teacher && r.status.includes('核实');
+  const pending = rows.filter(waiting).length;
+  const checks = rows.filter(flagged).length;
   const list = [
-    '# ' + state.question + ' · 批后分层随机抽查与正批流程同口径回评报告（满分 ' + state.max + '）',
+    '# ' + state.question + ' · 抽查报告（满分 ' + state.max + ' 分）',
     '',
-    '抽查总量：**' + rows.length + ' / ' + (state.totalPool || rows.length) + '**（占比 **' + pct + '**）。本次回评**完整复用正批评审流程**（尾数均分并发 A 正序一评 + B 倒序二评 + 总分差>2 或分项偏差≥2 哨兵自动三评 C + `' + (state.mergeMode || 'balanced') + '` 合分；极少数超时复杂卷自动单卷放宽至 300s 独立慢审），**绝不自动改分**，异常卷已导出原图交教师裁定。',
+    '已阅 ' + (state.totalPool ?? rows.length) + ' 份，选出 ' + rows.length + ' 份抽查。已完成 ' + (rows.length - pending) + ' 份，' + checks + ' 份需要老师核实。',
+    '',
+    '抽查不会自动改分。' + (checks ? '请先对照原图、评分细则和下方的差异，再决定是否需要改分。' : '也可以到「成绩与复核」逐份查看原图和评分依据。'),
   ];
-  if (batches.length) {
-    const secs = batches.map(b => b.seconds).sort((a, b) => a - b);
-    const avgSec = (secs.reduce((s, x) => s + x, 0) / secs.length).toFixed(1);
-    const p95Sec = secs[Math.min(secs.length - 1, Math.floor(secs.length * 0.95))].toFixed(1);
-    const maxSec = secs[secs.length - 1].toFixed(1);
-    const ok165 = batches.filter(b => b.within165s).length;
-    const totalThird = doneRows.filter(r => r.graded?.needThird).length;
-    const thirdByTot = doneRows.filter(r => r.graded?.thirdReason === 'totGap').length;
-    const thirdBySent = doneRows.filter(r => r.graded?.thirdReason === 'sentinel').length;
-    const exactCnt = doneRows.filter(r => r.gap === 0 && !r.status.includes('核实')).length;
-    const le1Cnt = doneRows.filter(r => r.gap != null && r.gap <= 1 && !r.status.includes('核实')).length;
-    const le2Cnt = doneRows.filter(r => r.gap != null && r.gap <= 2 && !r.status.includes('核实')).length;
-    const flagCnt = rows.filter(r => r.status.includes('核实')).length;
-    list.push(
-      '',
-      '## 一、正批同口径压测与质量看板',
-      '',
-      '- **并发规格**：每批 `' + state.auditBatch + '` 份 / 常规每片 `' + state.chunkSize + '` 份并行双评（共 ' + batches.length + ' 批）',
-      '- **纯评分耗时**：均值 **' + avgSec + 's** / P95 **' + p95Sec + 's** / 最慢 **' + maxSec + 's**；满足正批 165s 红线 **' + ok165 + ' / ' + batches.length + ' 批**',
-      '- **双评三评统计**：已评 ' + doneRows.length + ' 份，三评触发 **' + totalThird + ' 份**（总分差>2 触发 ' + thirdByTot + ' 份，分项哨兵≥2 触发 ' + thirdBySent + ' 份）',
-      '- **与平台原分一致性**：完全一致 **' + exactCnt + '** 份（' + (doneRows.length ? ((exactCnt * 100) / doneRows.length).toFixed(1) : '0') + '%）、分差 ≤1 分 **' + le1Cnt + '** 份（' + (doneRows.length ? ((le1Cnt * 100) / doneRows.length).toFixed(1) : '0') + '%）、分差 ≤2 分 **' + le2Cnt + '** 份（' + (doneRows.length ? ((le2Cnt * 100) / doneRows.length).toFixed(1) : '0') + '%）、需人工审核 **' + flagCnt + '** 份',
-      '',
-      '| 批次 | 份数 | 纯评分耗时 | 165s红线 | 三评触发 | 哨兵命中 | 需人工核实 |',
-      '|---:|---:|---:|:---:|---:|---:|---:|',
-      ...batches.map(b => '| 第' + b.batchNo + '批 | ' + b.count + ' | ' + b.seconds.toFixed(1) + 's | ' + (b.within165s ? '✅ 达标' : '⚠️ 超时') + ' | ' + b.thirdCount + ' | ' + b.sentinelCount + ' | ' + b.flaggedCount + ' |')
-    );
-  }
-  list.push(
-    '',
-    '## 二、分层随机抽样覆盖',
-    '',
-    '| 分组 | 总卷数 | 目标比例 | 实际抽查 |',
-    '|---|---:|---:|---:|',
-    ...state.counts.map(o => '| ' + [o.name, o.total, Math.round(o.rate * 100) + '%', o.selected].join(' | ') + ' |')
-  );
-  if (state.policy) list.push('', '确认细则版本 `' + state.policy.slice(0, 12) + '`');
+  if (pending) list.push('', '还有 ' + pending + ' 份未评完。回到原题点「开始或继续抽查」。');
+  if (state.step) list.push('', '本题给分规则　' + scoring.describe(state.mergeMode, state.step));
+  list.push('', '分差是原分和抽查分的差值，表中只显示相差多少分。第三次为空表示没有加评。');
   const clean = t => String(t ?? '').replace(/[\r\n|<>]/g, ' ').slice(0, 220);
   const isFinishedRow = x => !['未开始', '已送评'].includes(x.status) && !x.teacher;
   const sections = [
-    ['需教师人工审核（分差>2 / 零分非零 / 分项偏差≥2 / 哨兵待审 / 回评异常）', x => !x.teacher && x.status.includes('核实')],
+    ['需教师人工审核', flagged],
     ['教师裁定记录', x => Boolean(x.teacher)],
     ['待评或中断记录', x => ['未开始', '已送评'].includes(x.status)],
     ['零分卷抽查记录（复核一致）', x => isFinishedRow(x) && x.score === 0 && !x.status.includes('核实')],
@@ -130,24 +101,25 @@ function report(state) {
       list.push('无。');
       continue;
     }
-    list.push('| 位置 | 原分 | 一评(A) | 二评(B) | 三评(C) | 回评合分 | 分差 | 结论 | 分项与依据 |', '|---|---:|---:|---:|---:|---:|---:|---|---|');
+    list.push('| 答卷 | 原分 | 第一次 | 第二次 | 第三次 | 抽查分 | 分差 | 结论 | 各步得分和依据 |', '|---|---:|---:|---:|---:|---:|---:|---|---|');
     for (const x of group) {
       const g = x.graded;
-      const aStr = g?.a ? (g.a.hold ? 'HOLD' : String(g.a.total)) : '—';
-      const bStr = g?.b ? (g.b.hold ? 'HOLD' : String(g.b.total)) : '—';
-      const cStr = g?.c ? (g.c.hold ? 'HOLD' : String(g.c.total)) : '—';
-      const revTot = x.review?.total ?? '—';
-      const ptsInfo = [
-        x.origPoints ? '原分项' + JSON.stringify(x.origPoints) : '',
-        g?.a?.points ? 'A' + JSON.stringify(g.a.points) : '',
-        g?.b?.points ? 'B' + JSON.stringify(g.b.points) : '',
-        g?.c?.points ? 'C' + JSON.stringify(g.c.points) : '',
-        x.review?.note ?? x.reason ?? '',
-        x.savedImage ? '原图:' + path.basename(x.savedImage) : '',
-      ].filter(Boolean).join(' | ');
-      list.push('| ' + [x.label, x.score, aStr, bStr, cStr, revTot, x.gap ?? '—', x.status, ptsInfo].map(clean).join(' | ') + ' |');
+      const results = [g?.a, g?.b, g?.c];
+      const totals = results.map(r => r?.hold ? '未能判分' : r?.total ?? '—');
+      const detail = [
+        x.origPoints && '原来各步得分 ' + x.origPoints.join('、'),
+        ...results.map((r, i) => r?.points && '第 ' + (i + 1) + ' 次 ' + r.points.join('、')),
+        x.review?.note ?? x.reason,
+        x.savedImage && '原图 ' + path.basename(x.savedImage),
+      ].filter(Boolean).join('。');
+      const status = x.teacher ? '老师定分 ' + x.teacher.score + ' 分' + (x.teacher.pending ? '，待核对' : '，已核对') : scoring.status(x.status);
+      list.push('| ' + [x.label, x.score, ...totals, x.review?.total ?? '—', x.gap ?? '—', status, detail].map(clean).join(' | ') + ' |');
     }
   }
+  list.push('', '## 每个分数段抽了多少份', '', '| 分数段 | 已阅份数 | 计划抽查比例 | 选中份数 |', '|---|---:|---:|---:|',
+    ...state.counts.map(o => '| ' + [o.name, o.total, Math.round(o.rate * 100) + '%', o.selected].join(' | ') + ' |'));
+  if (state.batches?.length) list.push('', '## 抽查用时', '', '| 批次 | 份数 | 评分秒数 | 评了三次 | 当时需要老师核实 |', '|---:|---:|---:|---:|---:|',
+    ...state.batches.map(b => '| ' + [b.batchNo, b.count, b.seconds.toFixed(1), b.thirdCount, b.flaggedCount].join(' | ') + ' |'));
   return list.join('\n') + '\n';
 }
 
@@ -194,6 +166,7 @@ async function audit({ dir, scope, all, activity, load, loadBatch, score, stop, 
       })),
     };
   }
+  state.step = policy.step;
   // Read-only audit: safely reset interrupted in-flight rows back to pending instead of permanently failing them.
   let resumed = 0;
   for (const x of state.rows) {
@@ -310,7 +283,7 @@ async function audit({ dir, scope, all, activity, load, loadBatch, score, stop, 
     save();
     batch?.saved();
   }
-  log('回评抽查完成 ' + state.rows.length + ' / ' + all.length + ' 份，实锤需人工审核 ' + state.rows.filter(x => x.status.includes('核实')).length + ' 份。报告 ' + output);
+  log('回评抽查完成 ' + state.rows.length + ' / ' + all.length + ' 份，请老师核实 ' + state.rows.filter(x => x.status.includes('核实')).length + ' 份。报告 ' + output);
   return state;
 }
 

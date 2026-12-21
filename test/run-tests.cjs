@@ -73,7 +73,7 @@ async function runAll() {
     assert.equal(gradingMod.merge(2, 4, undefined, 1, 'high'), 4);
     assert.equal(gradingMod.merge(5, 5, 5, 1, 'force_third'), 5);
     assert.equal(gradingMod.merge(2, 5, 4, 1, 'force_third'), 5);
-    assert.throws(() => gradingMod.merge(2, 4, 3, 1, 'force_third'), /等距/);
+    assert.throws(() => gradingMod.merge(2, 4, 3, 1, 'force_third'), /间隔相同/);
     assert.throws(() => gradingMod.merge(2, 5, undefined, 1, 'balanced'), /缺少三评/);
     console.log('PASS [engine/grading]: merge half-step & equidistant guard');
 
@@ -135,14 +135,14 @@ async function runAll() {
       [5, 2],
       true
     );
-    assert.match(cmp1.status, /正批分项哨兵标黄/);
+    assert.match(cmp1.status, /同一步给分差距较大/);
     const cmp2 = auditMod.compareGraded(
       0,
       { score: 1, needThird: false, hold: false, a: { total: 1, points: [1, 0], note: '有步骤' }, b: { total: 1, points: [1, 0], note: '有步骤' } },
       [0, 0],
       false
     );
-    assert.match(cmp2.status, /零分复核非零/);
+    assert.match(cmp2.status, /原来是 0 分，抽查有分/);
     const md = auditMod.report({
       question: '第18题',
       max: 17,

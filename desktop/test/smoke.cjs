@@ -37,7 +37,7 @@ async function test(win) {
     await delay(600);
     await js('document.fonts.ready.then(()=>true)');
     fs.writeFileSync(path.join(out,name+'.png'),(await c.capturePage()).toPNG());
-    await require('./layout.cjs')(win,name,['first-guide','cloud','online','materials','linked','online-run','rubric','run','scores','settings','model-options','writing','editing'].includes(name));
+    await require('./layout.cjs')(win,name,['first-guide','cloud','online','materials','linked','online-run','rules','rules-default','rubric','run','scores','settings','model-options','writing','editing'].includes(name));
   };
   await until('!!document.querySelector(".welcome")');
   await until('modal.open&&modal.classList.contains("guide")');
@@ -56,7 +56,9 @@ async function test(win) {
   assert.ok(fonts[0]>=2&&fonts[1]>fonts[0]&&fonts[2]>fonts[1]&&fonts[3]);
   await click('guide:2');await screen('model-guide');
   await click('guide:5');await screen('concurrency-guide');await click('close');
-  await click('settings');await click('guide:0');await click('close');
+  await click('settings');await click('guide:0');await click('guide:6');await click('settings');
+  assert.ok(await js('modal.open&&!!modal.querySelector(".account-settings")'));
+  await click('cloudAccount:settings');await screen('remember-account');await click('close');
   await js('location.reload()');await delay(1200);
   await until('!!document.querySelector(".welcome")');
   assert.ok(!await js('modal.open'));
@@ -67,7 +69,11 @@ async function test(win) {
   await until('document.querySelector(".about img")?.naturalWidth===1254');
   await click('close');
   assert.ok(await js('typeof Terminal==="function"'));
+  assert.ok(await js('!dock.hidden&&dock.querySelectorAll("button").length===6'));
+  await click('go:records');await until('modal.open');assert.match(await js('modal.innerText'),/先选一道题/);await click('close');
   await click('go:cloud');await screen('cloud');
+  await click('back');assert.equal(await js('state.page'),'home');
+  await click('forward');assert.equal(await js('state.page'),'cloud');
   await click('home');
   // Exercise the same IPC boundary used by the authenticated platform, without opening its site.
   const tasks=[
@@ -145,7 +151,7 @@ async function test(win) {
   await until('$("#toast").hidden');
   await screen('editing');
   await click('validate');await until('state.page==="run"');
-  assert.deepEqual(await js('[C().batch,C().chunk,C().lanes]'),[2,1,2]);
+  assert.deepEqual(await js('[C().batch,C().chunk,C().lanes]'),[1,1,2]);
   assert.equal(await js('getComputedStyle($(".service-config select")).appearance'),'base-select');
   assert.ok(await js('[...document.querySelectorAll("body, h1, h2, input, select, button, textarea, option")].every(el=>getComputedStyle(el).fontFamily.includes("Rongxian Songti"))'));
   assert.equal(await js('$("#value-settings-chunk").parentElement.querySelector("[data-step=\\"-1\\"]").disabled'),true);
@@ -163,19 +169,33 @@ async function test(win) {
   await click('modelHelp');await click('recommend:max');
   assert.deepEqual(await js('[C().model,C().effort]'),['DeepSeek V4.1 Flash','max']);
   await click('modelHelp');await click('recommend:high');
+  await click('quality');
   await change('settings.lanes','25');
   assert.match(await js('$("#laneHelp").innerText'),/1 到 24/);
   await change('settings.lanes','1');
-  await click('run:probe');assert.ok(await js('!modal.open&&$("#toast").innerText.includes("顺序双评")'));
+  await click('run:probe');assert.ok(await js('!modal.open&&$("#toast").innerText.includes("依次评分")'));
   await click('preset:2');
-  assert.match(await js('$("#laneHelp").innerText'),/4 组双评，共 8 个/);
+  assert.match(await js('$("#laneHelp").innerText'),/每批最多 4 份/);
   await click('preset:0');
   assert.equal(await js('C().lanes'),2);assert.equal(await js('C().chunk'),1);
   await change('settings.batch','2');
-  assert.match(await js('document.getElementById("batchSummary").innerText'),/^2 份/);
+  assert.match(await js('document.getElementById("batchSummary").innerText'),/^1 份/);
   await until('document.getElementById("toast").hidden');
-  assert.match(await js('$("#laneHelp").innerText'),/另有 2 个排队/);
-  await screen('online-run');
+  assert.match(await js('$("#laneHelp").innerText'),/只领 1 份/);
+  await click('preset:3');
+  assert.match(await js('$("#laneHelp").innerText'),/其余 4 个名额/);
+  await click('quality');await js('dismissToast()');await screen('online-run');
+  await click('rules');await screen('rules-default');
+  const ruleSet=async(k,v)=>js(`(()=>{const e=document.querySelector('[data-rule="${k}"]');e.value='${v}';e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await ruleSet('merge','weighted');await ruleSet('highShare',70);await ruleSet('rounding','down');
+  assert.equal(await js('$("#exampleScore").innerText'),'8 分');
+  await screen('rules');await ruleSet('highShare',101);
+  assert.ok(await js('document.querySelector("[data-cmd=saveRule]").disabled'));
+  await ruleSet('highShare',70);await click('saveRule');
+  assert.deepEqual(await js('[C().merge,C().highShare,C().rounding]'),['weighted',70,'down']);
+  await click('rules');await click('resetRule');await click('close');
+  assert.equal(await js('C().merge'),'weighted');
+  await click('go:rubric');await click('back');assert.equal(await js('state.page'),'run');
   const selector='document.querySelector(\'[data-bind="settings.model"]\')';
   const [px,py]=await js(`(()=>{const r=${selector}.getBoundingClientRect();return [Math.floor(r.right-15),Math.floor(r.top+r.height/2)];})()`);
   for(const type of ['mouseDown','mouseUp'])c.sendInputEvent({type,x:px,y:py,button:'left',clickCount:1});
@@ -189,7 +209,7 @@ async function test(win) {
   await click('quality');assert.equal(await js('$("#moreSettings").hidden'),false);
   await click('quality');
   await change('settings.limit','until');await change('settings.quantity','70');await click('run:full');
-  assert.ok(await js('!modal.open&&$("#toast").innerText.includes("调整停批")'));
+  assert.ok(await js('!modal.open&&$("#toast").innerText.includes("已达到目标")'));
   await change('settings.limit','all');
   await click('run:once');await until('!!document.querySelector("#consent")');
   assert.ok(await js(`modal.querySelector('[data-cmd="start:once"]').disabled`));
@@ -243,6 +263,17 @@ async function test(win) {
   const text=await js('modal.innerText');await answer(text.match(/「(核定 [a-f0-9]+ 8)」/)[1]);
   await until('state.page==="records"&&!state.active');
   assert.equal(await js('d().issueCount'),0);
+  // Switching exams keeps the destination. Back restores the original job and tab.
+  const previous=await js('d().id');
+  await click('jobs:records');
+  assert.equal(await js('modal.querySelectorAll("[data-cmd^=trash]").length'),0);
+  const other=await js('env.list.find(x=>x.id!==d().id).id');
+  await click('resumeJob:'+other+':records');
+  assert.deepEqual(await js('[d().id,state.page]'),[other,'records']);
+  await click('back');assert.deepEqual(await js('[d().id,state.page,state.tab]'),[previous,'records','review']);
+  await click('forward');assert.equal(await js('d().id'),other);
+  await click('back');assert.equal(await js('d().id'),previous);
+  console.log('OK cross-exam navigation, origin and tab');
   await click('settings');await screen('settings');
   await js('$("#calm").click()');
   assert.ok(await js('document.body.classList.contains("calm")&&$("#calm").checked'));

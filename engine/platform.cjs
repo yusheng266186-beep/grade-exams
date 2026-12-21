@@ -317,7 +317,7 @@ async function onPaper(op, arg = {}) {
       requireOk(!items.some(x => meta.marks.some(y => y.id === x.id)), '已阅答卷重复出现');
       const lease = crypto.randomUUID();
       v[slot] = { lease, binding, owner: arg.owner, start, n, single, meta, items: items.map(({ pngs, ...x }) => x) };
-      return { lease, count: meta.count, time: 180 - Math.ceil((Date.now() - start) / 1000), rows: items.map(({ c, ...row }) => row) };
+      return { lease, count: meta.count, expiresAt: start + 180000, time: 180 - Math.ceil((Date.now() - start) / 1000), rows: items.map(({ c, ...row }) => row) };
     }
 
     if (op === 'submit') {

@@ -14,7 +14,8 @@ const integratedCloud=(()=>{
     observer?.disconnect();
     cloudView=data;
     panel.hidden=!data.visible;
-    for(const node of [bar,stage,dock])node.inert=data.visible;
+    for(const node of [bar,stage])node.inert=data.visible;
+    renderDock();
     document.documentElement.classList.toggle('with-cloud',data.visible);
     if(!data.visible){panel.innerHTML='';return;}
     if(modal.open)close();
@@ -27,7 +28,7 @@ const integratedCloud=(()=>{
       const note=failed?'请检查网络后重试，也可以进入平台核对登录状态。':tasks?'正在读取本学期的考试与进度。同步完成后将自动返回工作台。':'正在准备你选择的功能，请稍候。';
       panel.innerHTML=`<header class="platform-bar">
         <div class="brand"><img src="assets/mark.svg" alt="">自动阅卷</div>
-        <div class="grow location">智慧教育云</div>${exitFullscreenButton()}${btn('portal:work','返回工作台','arrow-left','quiet')}
+        <div class="grow location">智慧教育云</div>${exitFullscreenButton()}${btn('portal:work','返回'+deskNav.label(state.page),'arrow-left','quiet')}
         </header>
         <div class="handoff" data-status="${status}"><section>
         <img src="assets/folio.svg" alt=""><div role="status" aria-live="polite">
@@ -42,11 +43,12 @@ const integratedCloud=(()=>{
     const tabs=data.tabs.length<2?'':`<div class="portal-tabs">${data.tabs.map((t,i)=>`<div class="row">${btn('portal:select:'+t.id,t.title,'',t.active?'small chosen':'small quiet')}
       ${i?btn('portal:dismiss:'+t.id,'','x','small icon quiet',false,'关闭'+t.title):''}</div>`).join('')}</div>`;
     const slot=`<div id="remote-slot">${data.error?blank('circle-alert','连接中断','检查网络后可重新加载。',btn('portal:reload','重试','refresh-cw')):data.loading?'<span class="status busy">正在连接智慧教育云</span>':''}</div>`;
-    const control=exitFullscreenButton()+btn('portal:work','返回工作台','arrow-left','quiet');
+    const control=exitFullscreenButton()+btn('portal:work','返回'+deskNav.label(state.page),'arrow-left','quiet');
     panel.innerHTML=`<header class="platform-bar">
       <div class="brand"><img src="assets/mark.svg" alt="">自动阅卷</div>
       <div class="grow location ellipsis">智慧教育云　/　${enc(label)}</div>
-      ${data.canBack?btn('portal:back','返回上级','chevron-left','small quiet'):''}
+      ${data.canBack?btn('portal:back','平台上一页','chevron-left','small quiet'):''}
+      ${data.canForward?btn('portal:forward','平台下一页','chevron-right','small quiet'):''}
       ${btn('portal:reload','刷新','refresh-cw','small quiet')}
       ${data.ready?btn('portal:link','关联题目','scan-line','primary'):''}${control}
       </header>${tabs}
@@ -68,5 +70,10 @@ const integratedCloud=(()=>{
     observer.observe(panel.querySelector('#remote-slot'));
     adjust();
   }
-  return {update};
+  function bookmark(){
+    if(panel.hidden||cloudView?.handoff||cloudView?.login||cloudView?.error||cloudView?.loading)return null;
+    const tab=cloudView?.tabs.find(t=>t.active);
+    return tab&&cloudView.visit?{id:tab.id,visit:cloudView.visit,title:tab.title}:null;
+  }
+  return {update,bookmark};
 })();

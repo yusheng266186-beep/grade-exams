@@ -108,11 +108,11 @@ function auth(engine,terminal=false,switching=false){
   proc.stderr.on('data',()=>{});
   proc.on('close',code=>{proc.cleanup();if(proc===login){login=null;send('authEnd',code);}});
 }
-function run(dir,mode,ok,review){
+function run(dir,mode,ok,review,proposal){
   ws.ensure(!active&&!login&&operations.includes(mode),'请先结束进行中的任务。');
   const data=ws.metaFor(dir);
   if(rating.includes(mode)||['check','probe'].includes(mode)){
-    ws.ensure(ok===true&&review===identity({id:data.id,mode,stamp:fingerprint(data)}),'当前任务或细则已变，请重新核对后确认。');
+    ws.ensure(ok===true&&review===identity({id:data.id,mode,stamp:fingerprint(data),proposal}),'当前任务或细则已变，请重新核对后确认。');
     ws.validateOptions(data.settings,data.kind!=='demo');
   }
   const proc=launch('worker.cjs',[],dir);
@@ -135,7 +135,7 @@ function run(dir,mode,ok,review){
     if(type==='page'){
       try{
         const write=data.op==='submit'||data.op==='correct';
-        ws.ensure(!write||data.op==='submit'&&['once','full'].includes(mode)||data.op==='correct'&&['teacher','revision'].includes(mode),'当前操作范围不允许写入。');
+        ws.ensure(!write||data.op==='submit'&&['once','full'].includes(mode)||data.op==='correct'&&['teacher','revision','recalculate'].includes(mode),'当前操作范围不允许写入。');
         const value=await cloud.page(data.op,data.arg);
         if(proc.connected)proc.send({type:'reply',id:data.id,value});
       }catch(e){
@@ -157,9 +157,9 @@ function run(dir,mode,ok,review){
     send('finished',{...result,mode,id:data.id});
     if(quitting)app.quit();
   });
-  const ack=identity({job:data.job,cfg:data.settings,mode});
+  const ack=identity({job:data.job,cfg:data.settings,mode,proposal});
   task.binding=data.binding;
-  proc.send({type:'start',data:{dir,mode,ack}});
+  proc.send({type:'start',data:{dir,mode,ack,proposal}});
 }
 function stop(){
   if(!active?.proc.connected)return;
@@ -217,7 +217,9 @@ async function call(op,b){
       if(b.kind==='rubric')return saveAs('评分细则.json',JSON.stringify(m.job,null,2));
       if(b.kind==='report'){
         const scope=ws.currentScope(dir,m);ws.ensure(/^[a-f0-9]{64}$/.test(scope),'题目无效。');
-        return saveAs('分层抽查报告.md',fs.readFileSync(path.join(dir,'records',scope+'-抽查.md')));
+        const audit=ws.json(path.join(dir,'records',scope+'-audit.json'));
+        ws.ensure(audit,'还没有抽查记录。');
+        return saveAs('抽查报告.md',require('../engine/audit.cjs').report(audit));
       }
       return saveAs(b.kind==='trial'?'试评记录.csv':'阅卷成绩.csv',ws.csv(dir,b.kind==='trial'));
     }
@@ -235,8 +237,8 @@ async function call(op,b){
     case 'cancelMaterials':cancelMaterials();return;
     case 'review':{
       const meta=ws.metaFor(dir);
-      ws.ensure(identity({job:['probe','check','calibrate'].includes(b.mode)?meta.job:b.job,settings:b.settings})===identity({job:meta.job,settings:meta.settings}),'当前设置与已保存的细则不一致，请重新核对。');
-      return identity({id:meta.id,mode:b.mode,stamp:fingerprint(meta)});
+      ws.ensure(identity({job:['probe','check','calibrate'].includes(b.mode)?meta.job:b.job,settings:b.settings})===identity({job:meta.job,settings:{...require('../engine/scoring.js').defaults,...meta.settings}}),'当前设置与已保存的细则不一致，请重新核对。');
+      return identity({id:meta.id,mode:b.mode,stamp:fingerprint(meta),proposal:b.proposal});
     }
   }
   ws.ensure(!active&&!changing,'当前任务进行中，请稍候。');
@@ -298,7 +300,7 @@ async function call(op,b){
         const resp=await cloud.page('fetchImage',{binding,scope,id:b.paper,target:{question,block,maxScore,step}});
         return resp.pngs;
       }
-      case 'start':run(dir,b.mode,b.ok,b.review);return;
+      case 'start':run(dir,b.mode,b.ok,b.review,b.proposal);return;
       default:throw Error('不支持的操作。');
     }
   }finally{changing=false;}
@@ -318,11 +320,13 @@ function start(){
   });
   cloud.register(send,captureNow=>{toFront();if(captureNow)send('capture')},()=>!!active||!!preparation||!!login,main);
   Menu.setApplicationMenu(Menu.buildFromTemplate([...(isMac?[{role:'appMenu'}]:[]),
-    {label:'文件',submenu:[{label:'返回工作台',accelerator:'CmdOrCtrl+1',click:()=>{if(main.isFullScreen())main.setFullScreen(false);cloud.hide();toFront();}},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>{if(!login&&!preparation)send('showCloud');}},{type:'separator'},{role:'close',label:'关闭窗口'}]},
+    {label:'文件',submenu:[{label:'返回刚才的页面',accelerator:'CmdOrCtrl+1',click:()=>{if(main.isFullScreen())main.setFullScreen(false);cloud.hide();toFront();}},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>{if(!login&&!preparation)send('showCloud');}},{type:'separator'},{role:'close',label:'关闭窗口'}]},
     {label:'编辑',submenu:['undo','redo','cut','copy','paste','selectAll'].map(role=>({role}))},
     {label:'视图',submenu:[...['resetZoom','zoomIn','zoomOut'].map(role=>({role})),{type:'separator'},
       {label:'切换全屏',accelerator:isMac?'Control+Command+F':'F11',click:()=>main.setFullScreen(!main.isFullScreen())},
       {label:'退出全屏',click:()=>{if(main.isFullScreen())main.setFullScreen(false);}}]},{role:'windowMenu'}]));
+  main.on('app-command',(_,key)=>{if(key==='browser-backward'||key==='browser-forward')send('navigateHistory',key==='browser-forward'?'forward':'back');});
+  main.on('swipe',(_,dir)=>{if(dir==='left'||dir==='right')send('navigateHistory',dir==='right'?'forward':'back');});
   main.once('ready-to-show',()=>{main.show();cloud.restore()});
   let closing=false,flushed=false;
   main.on('close',async e=>{

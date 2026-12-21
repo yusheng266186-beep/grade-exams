@@ -2,19 +2,22 @@
 // Shared by the renderer, workspace validation and the offline handbook.
 const advice=(()=>{
   const recommended='DeepSeek V4.1 Flash';
+  // One paper per reader for long answers. A spare slot never starts another paper.
   const presets=[
-    ['初次试评',2,1,2],['稳妥起步',4,2,4],['常规批阅',12,3,8],['复杂多图',2,1,4]
+    ['先试一份',1,1,2],['长解答',2,1,4],['短答案',4,2,4],['预留重试',2,1,8]
   ];
-  const limits={batch:['每批份数',1,30],chunk:['每组份数',1,4],lanes:['并发数',1,24],rate:['分层抽查比例',5,100],quantity:['目标份数',0,1000000]};
+  const limits={batch:['每批最多领几份',1,30],chunk:['每次最多看几份',1,4],lanes:['并发数',1,24],rate:['抽查比例',5,100],quantity:['份数',0,1000000]};
   const modelNotes={
-    'DeepSeek V4.1 Flash':'日常起步，先用 high 核对分项。',
-    'GLM 5.3 Flash':'可用相同样卷对比读图和给分。',
-    'GLM 5.3 FlashX':'可与 Flash 用同一批样卷对比。',
-    'GLM 5.4':'可用于复查长解答和等价解法。',
-    'DeepSeek V4 Pro':'可用于复查多步计算或证明题。',
-    'Qwen 4 Max':'可用于对照图表、公式和文字混排题。',
-    'Hy4':'仅提供 high。先做识图预检。'
+    'DeepSeek V4.1 Flash':'推荐先用它试评一份，看看公式和步骤分是否正确。',
+    'GLM 5.3 Flash':'可试读手写答案，检查数字和符号。',
+    'GLM 5.3 FlashX':'可用样卷比较它和 Flash 的读图效果。',
+    'GLM 5.4':'可试评长解答，检查不同解法是否都得到了分数。',
+    'DeepSeek V4 Pro':'可试评多步计算或证明题。',
+    'Qwen 4 Max':'可试评带图表和公式的题。',
+    'Hy4':'只支持 high。先点「测试识图」确认能看图。'
   };
+  const effortNames={high:'常用',xhigh:'较深入',max:'最深入'};
+  const effortLabel=k=>effortNames[k]?effortNames[k]+' · '+k:k;
   function efforts(engine,model){
     if(!model)return [];
     if(model==='Hy4')return ['high'];
@@ -39,29 +42,46 @@ const advice=(()=>{
     }
     return '';
   }
-  // Full batch before caching, retries and arbitration. Matches engine/grading.cjs.
-  function plan(cfg){
+  // Same upper bound in the preview, consent dialog and online worker.
+  // With a single slot allow one group and explicitly explain the serial ratings.
+  function batchSize({batch,chunk,lanes},online=true){
+    return online?Math.min(batch,Math.max(1,Math.floor(lanes/2))*chunk):batch;
+  }
+  function plan(cfg,online=true){
     const invalid=error(cfg,['batch','chunk','lanes']);
     if(invalid)return {error:invalid};
     const {batch,chunk,lanes}=cfg;
-    const groups=Math.ceil(batch/chunk),sessions=groups*2;
+    const size=batchSize(cfg,online),groups=Math.ceil(size/chunk),sessions=groups*2;
     const parallel=Math.min(lanes,sessions),waiting=sessions-parallel;
-    const summary='满批 '+batch+' 份，分 '+groups+' 组双评，共 '+sessions+' 个初评会话。首轮最多同时运行 '+parallel+' 个'+(waiting?'，另有 '+waiting+' 个排队。':'。');
-    let hint='三评或重试会占用会话。稳定后再逐档增加并发。';
-    if(lanes>sessions)hint='初评最多用到 '+sessions+' 路。继续调高并发对本批初评帮助有限。';
-    else if(lanes>4)hint='建议先做并发探测。若出现 429 或限流，暂停后降到 '+(lanes>8?8:4)+' 路再试。';
-    else if(lanes===1)hint='并发 1 会顺序双评。要测试并发，请先设为 2。';
-    else if(waiting>lanes)hint='排队较多。建议先减少每批份数，或探测后再提高并发。';
-    else if(chunk>1)hint='遇到漏读或多页答卷，先把每组降为 1 份，再小批试评。';
-    else if(waiting)hint='排队属正常现象。试评稳定后可探测 4 路，限流时先降并发。';
-    return {groups,sessions,parallel,waiting,summary,hint};
+    const summary=(online&&size<batch?'为了赶上提交，每批只领 '+size+' 份。':'每批最多 '+size+' 份。')+
+      (lanes===1?'两次评分要依次进行。':chunk===1?'每份单独评两次。':'每次最多看 '+Math.min(size,chunk)+' 份，每份评两次。');
+    let hint='两次评分可以同时开始。';
+    if(lanes===1)hint=online?'限时阅卷容易超时。建议将并发数调到 2。':'并发数设为 2 就能同时评分。';
+    else if(size<batch)hint='当前并发数为 '+lanes+'，多领的答卷需要排队。';
+    else if(waiting)hint='还有 '+waiting+' 次评分要等一等。想减少等待，可以少领几份。';
+    else if(lanes>sessions)hint='开始时只需同时评 '+sessions+' 次。其余 '+(lanes-sessions)+' 个名额可用于重试或再评。';
+    else if(chunk>1)hint='题目较长或有多页时，建议选「长解答」。';
+    else if(size>1)hint='共 '+sessions+' 次评分，可以同时开始。';
+    return {size,groups,sessions,parallel,waiting,summary,hint};
+  }
+  function scope(cfg,count,total){
+    const goal=cfg.limit==='until'?cfg.quantity:cfg.limit==='leave'?total-cfg.quantity:total;
+    const left=Math.max(0,total-count);
+    const invalid=!Number.isInteger(goal)||goal<0||goal>total;
+    const remaining=invalid?0:Math.max(0,goal-count);
+    let message=invalid?'份数超出范围。本题共有 '+total+' 份，还剩 '+left+' 份。':
+      !left?'本题已经批完。':!remaining?'已阅 '+count+' 份，已达到目标。想继续，请先调整份数。':
+      '已阅 '+count+' 份，再批 '+remaining+' 份就停。'+(goal<total?'留 '+(total-goal)+' 份未阅。':'');
+    return {goal,remaining,invalid,message};
   }
   function probeResult(cfg,report){
     if(!report||cfg.engine!==report.engine||cfg.model!==report.model_display||
       cfg.effort!==report.effort||cfg.chunk!==report.chunk_size)return null;
     const values={batch:report.recommended_batch_size,chunk:cfg.chunk,lanes:report.max_safe_concurrency};
-    return error(values,['batch','chunk','lanes'])||values.lanes<2?null:values;
+    if(error(values,['batch','chunk','lanes'])||values.lanes<2)return null;
+    // A synthetic digit test cannot tell how long a real proof will take.
+    return {...values,batch:Math.min(batchSize(values),4)};
   }
-  return {recommended,modelNotes,efforts,selection,presets,limits,error,plan,probeResult};
+  return {recommended,batchSize,scope,effortLabel,modelNotes,efforts,selection,presets,limits,error,plan,probeResult};
 })();
 if(typeof module!=='undefined')module.exports=advice;

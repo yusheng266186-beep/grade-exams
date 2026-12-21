@@ -71,9 +71,19 @@ async function run(win){
     await until('stage.scrollTop+stage.clientHeight>=stage.scrollHeight-1');
     console.log('OK scroll, sticky headers, paging, search, refresh and footer',w,h);
   }
+  const end=await js('stage.scrollTop');
+  await js("command('go:cloud')");await js("command('back')");
+  assert.equal(await js('state.page'),'records');
+  assert.ok(await js('Math.abs(stage.scrollTop-'+end+')<2'));
   await js(`d().rows[0].review.gap=1;d().rows[2].result.b.total=1;command('tab:difference')`);
   assert.deepEqual(await js('rowsView.map(r=>r.number)'),[1,3]);
-  await js("command('tab:formal')");
+  await js(`$('#search').value='第 3 份';$('#search').dispatchEvent(new Event('input',{bubbles:true}))`);
+  await js("command('go:home')");await js("command('go:cloud')");
+  await js("command('back')");await js("command('back')");
+  assert.deepEqual(await js('[state.page,state.tab,state.filter,rowsView.length]'),['records','difference','第 3 份',1]);
+  await js("command('forward')");assert.equal(await js('state.page'),'home');
+  await js("command('back')");await js("command('tab:formal')");
+  assert.equal(await js('rowsView.length'),24);
   await js('stage.scrollTop=stage.scrollHeight');
   await js(`state.hist={rows:d().rows.map(r=>({...r,local:r.score})),progress:{total:50,count:24}};histDialog()`);
   await delay(380);

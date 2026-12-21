@@ -63,18 +63,20 @@ function draft(dir, info) {
     ...criteria.map((x, i) => i + 1 + '. ' + x.key + '　' + x.points + ' 分　' + x.rule),
     notes || '',
   ].join('\n');
-  const mergeMode = info.mergeMode || 'balanced';
+  const scoring = require('./scoring.js');
+  const mergeMode = scoring.mode(info.mergeMode || 'balanced');
   const sentinelMode = info.sentinelMode || 'third';
   const auditRate = info.auditRate || 0.25;
   const mergeDesc = mergeMode === 'high' ? '两评分差 ≤ 2 分取高分，否则三评' : '两评分差 ≤ 1 分取高分，1 < 分差 ≤ 2 取均值，> 2 分三评';
   const sentinelDesc = sentinelMode === 'third' ? '单分项差 ≥ 2 触发三评' : '单分项差 ≥ 2 标黄进必查';
-  const rules =
-    '空白记零。' + mergeDesc + '（' + sentinelDesc + '）。三评最近一对取平均，向上取至 ' + step +
+  const rules = typeof mergeMode==='object'
+    ? '空白记零。'+scoring.describe(mergeMode, step)+' '+sentinelDesc+'。三个分数间隔相同时交给老师。抽查比例 '+Math.round(auditRate*100)+'%。'
+    : '空白记零。' + mergeDesc + '（' + sentinelDesc + '）。三评最近一对取平均，向上取至 ' + step +
     ' 分整数倍，等距交教师。抽查比例 ' + Math.round(auditRate * 100) +
     '%（正批同口径一二三评，超时卷单卷放宽重评），分差超过 2 分交教师。';
   const { scope, binding } = info;
   const engine = info.scoring?.engine;
-  const id = hash(JSON.stringify({ scope, binding, job, rules, model, effort, engine }));
+  const id = hash(JSON.stringify({ scope, binding, job, rules, model, effort, engine, ...(typeof mergeMode==='object'?{mergeMode}:{}) }));
   return {
     file,
     text,
@@ -84,6 +86,7 @@ function draft(dir, info) {
     question,
     source,
     rules,
+    mergeMode, sentinelMode, auditRate,
     id,
     receipt: path.join(dir, scope + '-approval.json'),
     scope,

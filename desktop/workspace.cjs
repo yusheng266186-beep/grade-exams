@@ -10,7 +10,8 @@ const models = Object.fromEntries(Object.entries(ENGINE_DEFAULTS).map(([id, x]) 
   [id, Object.entries(x.modelMap).filter(([name, value]) => name !== value).map(([name]) => name)]));
 const advice=require('./ui/advice.js');
 const [,batch,chunk,lanes]=advice.presets[0];
-const defaults = {engine:'',model:'',effort:'',batch,chunk,lanes,merge:'balanced',sentinel:'third',rate:25,limit:'all',quantity:0};
+const scoring=require('../engine/scoring.js');
+const defaults = {...scoring.defaults,engine:'',model:'',effort:'',batch,chunk,lanes,merge:'balanced',sentinel:'third',rate:25,limit:'all',quantity:0};
 const emptyJob = {source:'local',exam:'',question:'',block:'',maxScore:10,step:1,prompt:'',answer:'',criteria:[{key:'',points:10,rule:''}]};
 const hex = x => /^[0-9a-f]{64}$/.test(x);
 const ensure = (ok, msg) => { if (!ok) throw Error(msg); };
@@ -20,7 +21,8 @@ const papers = dir => fs.readdirSync(path.join(dir,'papers')).filter(x => /^[a-z
 function validateOptions(cfg, requireEngine = true) {
   const issue=advice.error(cfg);
   ensure(!issue,issue);
-  ensure(['balanced','high'].includes(cfg.merge) && ['third','flag'].includes(cfg.sentinel) && ['all','until','leave'].includes(cfg.limit),'请核对合分与停批设置。');
+  scoring.normalize(cfg);
+  ensure(cfg.merge && ['third','flag'].includes(cfg.sentinel) && ['all','until','leave'].includes(cfg.limit),'请核对合分与停批设置。');
   if (!requireEngine) return;
   ensure(models[cfg.engine]?.includes(cfg.model) && ['high','xhigh','max'].includes(cfg.effort),'请先选择评分服务、模型和思考强度。');
   ensure(advice.efforts(cfg.engine,cfg.model).includes(cfg.effort),'当前模型支持的思考强度为 '+advice.efforts(cfg.engine,cfg.model).join('、')+'。');
@@ -152,14 +154,15 @@ function snapshot(dir) {
       if(done(b))present.add(p.id);
       group.push({batch:batch+1,index:index+1,number:b.start+index+1,id:p.id,file,label:m.labels?.[file]||file||'第 '+(b.start+index+1)+' 份',
         score:review?.teacher && !review.teacher.pending?review.teacher.score:p.score,
-        state:b.state, result:b.result?.[index],review,time:b.time,model:b.model,effort:b.effort});
+        state:b.state,mergeMode:b.mergeMode||'balanced', result:b.result?.[index],review,time:b.time,model:b.model,effort:b.effort});
     });
   });
   const external=[...reviews.values()].filter(x=>!present.has(x.id)).map(r=>({id:r.id,review:r,label:r.label,score:r.score,external:true}));
   const cal=json(path.join(dir,'calibration','calibration-summary.json'),null);
-  return {...m,...summary(dir),scope,rows,waiting,trials,external,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows},
+  return {...m,settings:{...scoring.defaults,...m.settings},...summary(dir),scope,rows,waiting,trials,external,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows},
     checked:rows.length,approval,files:files.map(file=>({file,label:m.labels?.[file]||file})),
     calibration:cal&&{avg:cal.avg,count:cal.samples.length},
+    recalculating:!!revision?.recalculate,proposedMode:revision?.mergeMode,
     revision:revision?.items.map(({old,now,changed,posted})=>({old,now,changed,posted})),
     pendingCount:waiting.length,issueCount:(audit?.rows||[]).filter(x=>x.status.includes('核实')&&!x.teacher || x.teacher?.pending).length};
 }
@@ -195,7 +198,7 @@ function csv(dir,trial=false) {
   const rows=trial?s.trials:s.rows;
   ensure(rows.length,trial?'尚无试评记录。':'尚无已核对成绩。');
   const values=rows.map(x=>[x.state,x.batch,x.label,x.file||x.id,x.result?.a?.total,x.result?.b?.total,x.result?.c?.total,x.score,
-    x.review?.review?.total,x.review?.status,x.result?.a?.note,x.result?.b?.note,x.result?.c?.note,x.model,x.effort]);
-  return '\uFEFF'+[['状态','批次','答卷','编号','一评','二评','三评','最终分','抽查分','抽查结论','一评依据','二评依据','三评依据','模型','思考强度'],...values].map(r=>r.map(csvCell).join(',')).join('\r\n')+'\r\n';
+    x.review?.review?.total,require('../engine/scoring.js').status(x.review?.status),x.result?.a?.note,x.result?.b?.note,x.result?.c?.note,x.model,x.effort]);
+  return '\uFEFF'+[['状态','批次','答卷','编号','第一次','第二次','第三次','最终分','抽查分','抽查结论','第一次评分依据','第二次评分依据','第三次评分依据','模型','思考强度'],...values].map(r=>r.map(csvCell).join(',')).join('\r\n')+'\r\n';
 }
 module.exports={models,defaults,emptyJob,ensure,init,saveJob,update,metaFor,summary,snapshot,bindOnline,addPapers,removePaper,validateOptions,imageData,csv,papers,checkJob,currentScope,mkdir,json};

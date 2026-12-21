@@ -29,7 +29,7 @@ if(!live){
       send({type:'assistant',message:{content:[{type:'tool_use',id:f,name:'ViewImage',input:{image_path:f}}]}});
       send({type:'user',message:{content:[{type:'tool_result',tool_use_id:f,is_error:false}]}});
     }
-    const reply=probe?{digits:'739',items:files.map((file,i)=>({file,digits:['739','482','615','904'][i]}))}:req?req.operation==='probe'?{vision:true}:{papers:req.images.map(({id})=>({id,points:[5,5],total:10,note:'仅供离线测试',status:'OK'}))}:
+    const reply=probe?{digits:'739',items:files.map((file,i)=>({file,digits:['739','482','615','904'][i]}))}:req?req.operation==='probe'?{vision:true}:{papers:req.images.map(({id})=>({id,points:[5,req.role==='A'?4:5],total:req.role==='A'?9:10,note:'仅供离线测试',status:'OK'}))}:
       {question:'18',maxScore:10,prompt:'18. 已知 \\\\(f(x)=x^2-4x+3\\\\)，求函数图像的顶点和两个零点。',answer:'配方得 \\\\(f(x)=(x-2)^2-1\\\\)，顶点为 (2, −1)。因式分解得 \\\\(f(x)=(x-1)(x-3)\\\\)，零点为 1 和 3。',criteria:[
         {key:'配方与顶点',points:5,rule:'正确完成配方，写出顶点坐标 (2, −1)，得 5 分。',source:'A1',quote:'配方并得出正确顶点 5 分。'},
         {key:'求根',points:5,rule:'分解为 (x − 1)(x − 3) 并得出两个根 1 和 3，得 5 分。',source:'A1',quote:'分解并求出两个根 5 分。'}]};
@@ -167,13 +167,13 @@ async function run(win,c){
     assert.equal(await js('d().lastRun.probe.max_safe_concurrency'),2);
     await set('[data-bind="settings.batch"]','4');
     await click('preset:probe');
-    assert.equal(await js('C().batch'),2);
+    assert.equal(await js('C().batch'),1);
     await set('[data-bind="settings.effort"]','max');
     assert.equal(await js('!!$(".probe-advice")'),false);
     await set('[data-bind="settings.effort"]','high');
     await click('go:rubric');
     const old=await js('use("review",{mode:"full",job:J(),settings:C()})');
-    await js('set("settings.batch",6);save(true)');
+    await js('set("settings.batch",6);set("settings.chunk",2);set("settings.lanes",6);save(true)');
     const stale=await js('desk.call("start",{id:d().id,review:'+JSON.stringify(old)+',mode:"full",ok:true})');
     assert.match(stale.error,/重新核对/);
     assert.ok(platform.events.every(e=>e==='hasReadList'));
@@ -208,6 +208,7 @@ async function run(win,c){
     assert.equal(await js('$("#sheetCount").textContent'),'1 / 4');
     assert.equal(await js('$("#sheetNotes").querySelectorAll(".grade-note").length'),0);
     assert.ok(await js('$("#sheetNotes").innerText.includes("先独立看卷")'));
+    await screen('blind-review');
     await click('sheet:toggle');await click('grow');
     assert.ok(await js('$("#sheetNotes").querySelectorAll(".grade-note").length>=2'));
     assert.equal(await js('$("#sheetImage img").style.width'),'125%');
@@ -227,6 +228,31 @@ async function run(win,c){
     assert.equal(await js('!!sheetReader'),false);
     assert.equal(platform.marks.length,4);
     assert.equal(platform.events.at(-1),'hasReadList');
+    win.setContentSize(1360,910);
+    await click('go:run');
+    const previous=platform.events.length;
+    for(const confirm of [false,true]){
+      await click('rules');await set('[data-rule="merge"]','low');
+      assert.equal(await js('$("#ruleImpact").querySelectorAll("tbody tr").length'),4);
+      if(!confirm)await screen('reprice-preview');
+      await click('saveRule');await click('start:recalculate');
+      await until('!!$("#response")');
+      assert.deepEqual(platform.marks.map(x=>x.score),[10,10,10,10]);
+      if(!confirm)await click('close');
+      else{
+        await screen('reprice-confirm');
+        const phrase=(await js('modal.innerText')).match(/「(确认[^」]+)」/)[1];
+        await set('#response',phrase);await click('answer');
+      }
+      await until('!busy()&&d().lastRun?.mode==="recalculate"');
+      if(!await js('d().lastRun.ok'))throw Error(await js('d().lastRun.error'));
+      assert.equal(await js('C().merge'),confirm?'low':'balanced');
+      assert.equal(await js('!!d().audit'),!confirm);
+      assert.deepEqual(platform.marks.map(x=>x.score),Array(4).fill(confirm?9:10));
+    }
+    assert.equal(platform.events.filter(x=>x==='saveRepeatResult').length,4);
+    assert.ok(!platform.events.slice(previous).some(e=>['singleGet','getManyContent','uploadManyResult'].includes(e)));
+    console.log('OK reprice, cancel, confirm and verify each change');
     console.log('OK partial: 4/5, last paper untouched, verified answers audited, local blind inspection and keyboard navigation');return;
   }
   await click('run:full');

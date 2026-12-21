@@ -10,6 +10,8 @@ function site(){
     blockList:[{blockName:'18',totalCount:5,markingBlockId:'block',fkPaperId:'paper'}],upMarkingResultJson:owner};
   const prefix='/testpaper-customer-3.0/';
   const rdurl={
+    hasReadListInfo:prefix+'tpMarking/findCompletedTaskContent',
+    saveRepeatResult:prefix+'tpMarking/saveRepeatResult',
     hasReadList:prefix+'tpMarking/findCompletedTaskList',
     singleGet:prefix+'tpMarking/getMarkingContent',
     singleSend:prefix+'tpMarking/uploadMarkingResult',
@@ -32,13 +34,29 @@ function site(){
   const http={request:async({url,data})=>{
     const op=Object.keys(rdurl).find(k=>rdurl[k]===url);
     events.push(op);
-    if(op==='hasReadList')return {list:structuredClone(marks)};
+    if(op==='hasReadList'){
+      if(config.offline)throw Error('synthetic offline');
+      return {list:structuredClone(marks)};
+    }
+    if(op==='hasReadListInfo'){
+      const d=data.fkMarkingTaskDistributeId;
+      const h=marks.find(m=>m.markingTaskDistributeId===d);
+      return {fkMarkingTaskDistributeId:d,fkPaperStudentId:h.fkPaperStudentId,
+        answerList:[{fkMarkingPaperRecordId:'record'+d,fkPaperTestId:'q',score:h.score}],
+        originalAnswerPics:answer(d.slice(1)).content.answerFiles};
+    }
+    if(op==='saveRepeatResult'){
+      const m=marks.find(h=>h.fkPaperStudentId===data.fkPaperStudentId);
+      if(config.disconnectOnChange){config.offline=true;config.disconnectOnChange=false;}
+      if(!config.noChange)m.score=data.blockScore;
+      return {data:{success:1}};
+    }
     if(op==='removeMarkingTask')return {success:1};
     if(op==='singleGet')return {success:1,data:answer(marks.length+1)};
     if(op==='getManyContent')return {success:1,data:Array.from({length:data.batchMarkinNumber},(_,i)=>answer(marks.length+i+1))};
     if(op==='singleSend'||op==='uploadManyResult'){
       const payload=Array.isArray(data)?data:[data];
-      for(const row of payload)marks.push({fkPaperStudentId:row.fkPaperStudentId,score:row.blockScore});
+      for(const row of payload)marks.push({fkPaperStudentId:row.fkPaperStudentId,score:row.blockScore,markingTaskDistributeId:row.markingTaskDistributeId});
       if(config.loseReceipt)throw Error('synthetic connection loss');
       return {success:1,completedCount:marks.length};
     }
@@ -57,7 +75,7 @@ function site(){
       }}),toDataURL:()=>'data:image/png;base64,'+png};
     }
   };
-  const call=vm.runInNewContext('('+onPaper.toString()+')',{crypto:require('node:crypto').webcrypto,URL,URLSearchParams,TextEncoder,document,Image,location});
+  const call=vm.runInNewContext('('+onPaper.toString()+')',{atob,crypto:require('node:crypto').webcrypto,URL,URLSearchParams,TextEncoder,document,Image,location});
   return {call,marks,events,owner,state,config,location};
 }
 module.exports={site};

@@ -26,7 +26,7 @@ function readCachedPages(cache, rec) {
   return out;
 }
 
-async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, sessionState = null, activity, auditAtLimit = false }) {
+async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, sessionState = null, activity, keepTrialImages = false, auditAtLimit = false }) {
   const info = await page('info');
   const scope = info.scope;
   const call = (op, arg = {}) => page(op, { ...arg, scope, binding: info.binding });
@@ -237,11 +237,13 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
     try {
       stop.throwIfAborted();
       requireOk(snap.rows.length > 0 && snap.rows.length <= size && snap.count === count && count + snap.rows.length <= goal && !snap.rows.some(o => used.has(o.id)), '进度异常或重复答卷');
-      batch?.received(snap.rows.length, limit !== Infinity);
-      const rawBudget = (snap.time - 15) * 1000;
-      requireOk(rawBudget >= 45000, '倒计时余量不足（剩余不足 60 秒），未填分');
       const begin = Date.now();
-      const deadline = begin + rawBudget;
+      // Image transfer to the worker uses the same clock as the platform page.
+      // Always leave the submission margin intact, even after a slow transfer.
+      const deadline = Math.min(begin + snap.time * 1000, snap.expiresAt ?? Infinity) - 15000;
+      const rawBudget = deadline - begin;
+      requireOk(Number.isFinite(rawBudget) && rawBudget >= 45000, '领卷后剩余时间不足 60 秒。本批未提交，请检查网络并减少每批份数。');
+      batch?.received(snap.rows.length, limit !== Infinity, policy.source === 'istudyway' ? deadline : null);
       const rows = snap.rows.map((o, j) => {
         const pngs = Array.isArray(o.pngs) && o.pngs.length ? o.pngs : [o.png];
         const imgKey = hash(pngs.map(x => x.split(',')[1]).join('|'));
@@ -254,7 +256,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
         if (formal) images.add(row.imgKey);
         else runtime.trialImages.add(row.imgKey);
       }
-      log('第 ' + i + ' 批，' + rows.length + ' 份（常规每片 ' + (split ? 1 : chunkSize) + ' 份，尾数自动均分，合分 ' + mergeMode + '，哨兵 ' + sentinelMode + '），评分限时 ' + Math.floor(rawBudget / 1000) + ' 秒');
+      log('本批领到 ' + rows.length + ' 份，最多可用 ' + Math.floor(rawBudget / 1000) + ' 秒评分。');
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), rawBudget);
       const signal = AbortSignal.any([stop, controller.signal]);
@@ -291,9 +293,9 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
         const expired = controller.signal.aborted && (e === controller.signal.reason || e.name === 'AbortError');
         if (!stop.aborted && (expired || ratingTimedOut(e))) {
           runtime.consecutiveTimeouts = (runtime.consecutiveTimeouts || 0) + 1;
-          if (runtime.consecutiveTimeouts >= 2 && curBatch > 2) {
-            const nextN = Math.max(2, curBatch - 2);
-            log('连续 2 批评分超时，温和调整后续批量：' + curBatch + ' → ' + nextN + ' 份');
+          if (runtime.consecutiveTimeouts >= 2 && curBatch > 1) {
+            const nextN = Math.ceil(curBatch / 2);
+            log('连续两批超时，接下来每批最多领 ' + nextN + ' 份。');
             curBatch = nextN;
             runtime.n = nextN;
             runtime.consecutiveTimeouts = 0;
@@ -309,7 +311,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
       const seconds = (Date.now() - begin) / 1000;
       const plan = snap.rows.map(({ id, fingerprint }, j) => {
         const p = { id, fingerprint, score: result[j].score, imgKey: rows[j].imgKey };
-        if (formal) {
+        if (formal || keepTrialImages) {
           fs.mkdirSync(cache, { recursive: true, mode: 0o700 });
           const pages = [];
           for (const rawPng of rows[j].pngs) {
@@ -325,7 +327,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
         }
         return p;
       });
-      log('一评 / 二评 / 三评 → 结果，耗时 ' + seconds.toFixed(1) + ' 秒');
+      log('本批评分用时 ' + seconds.toFixed(1) + ' 秒。');
       for (const r of result) {
         const tag = r.sentinelFlag ? ' [分项哨兵]' : r.fromCache ? ' [缓存复用]' : '';
         log(r.id + '　' + r.a.total + ' / ' + r.b.total + ' / ' + (r.c?.total ?? '—') + ' → ' + r.score + tag);

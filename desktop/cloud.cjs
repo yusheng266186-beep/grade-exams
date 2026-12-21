@@ -165,7 +165,8 @@ function sync(){
   });
   const key=p&&(!p.loading?pageKey(selected.getURL()):'')||p?.key;
   const data={visible,handoff:handoff?(handoff.failed?'failed':'pending'):null,goal:handoff?.next,revision:++revision,active:key,tabs,ready:pages().some(w=>allowed(w.getURL())),
-    loading:p?.loading,error:!!p?.error,login:key==='login',canBack:!!selected?.navigationHistory.canGoBack()};
+    loading:p?.loading,error:!!p?.error,login:key==='login',visit:p?.visit,
+    canBack:!!selected?.navigationHistory.canGoBack(),canForward:!!selected?.navigationHistory.canGoForward()};
   for(const [c,entry] of panes)if(!c.isDestroyed()&&(handoff||c!==selected||!visible||entry.loading||entry.error))entry.view.setVisible(false);
   emit('cloud',data);
 }
@@ -237,6 +238,17 @@ function windowKeys(event,input){
   if(input.key==='Escape'&&!input.alt&&!input.control&&!input.meta&&!input.shift&&host.isFullScreen()){
     event.preventDefault();exitWindow();return;
   }
+  if(visible&&!input.shift&&(input.meta&&input.key==='['||input.alt&&input.key==='ArrowLeft')){
+    event.preventDefault();
+    if(!handoff&&selected?.navigationHistory.canGoBack())selected.navigationHistory.goBack();else hide();
+    return;
+  }
+  if(visible&&!input.shift&&(input.meta&&input.key===']'||input.alt&&input.key==='ArrowRight')){
+    event.preventDefault();
+    if(!handoff&&selected?.navigationHistory.canGoForward())selected.navigationHistory.goForward();
+    else emit('navigateHistory','forward');
+    return;
+  }
   const mod=process.platform==='darwin'?input.meta:input.control;
   if(visible&&mod&&!input.alt&&!input.shift&&input.key==='1'){
     event.preventDefault();exitWindow();hide();
@@ -303,6 +315,7 @@ function createPane(options={},key='more'){
   c.once('destroyed',()=>removePane(c));
   c.on('did-start-navigation',(_,url,inPage,mainFrame)=>{
     if(!mainFrame||!panes.has(c))return;
+    p.visit=(p.visit||0)+1;
     guardNavigation(c,url);
     if(inPage)return;
     p.epoch=(p.epoch||0)+1;p.loading=true;p.error=false;p.fill=null;p.replaceOnFill=false;
@@ -400,6 +413,14 @@ function register(send,back,isBusy,mainWindow){
     if(key==='exitFullscreen'){exitWindow();return;}
     if(key==='work'){exitWindow();hide();return;}
     if(key==='state'){sync();return;}
+    // Restore just this live tab. Never navigate back to a login or replay a request.
+    if(key==='restore'){
+      if(visible||busy()||clearing||handoff)return false;
+      const tab=pages().find(x=>panes.get(x).id===body.id);
+      const pane=panes.get(tab);
+      if(!pane||pane.loading||pane.error||pane.visit!==body.visit||pageKey(tab.getURL())==='login')return false;
+      present(tab);return true;
+    }
     if(!selected||!visible||busy())return;
     const c=selected;
     if(handoff){
@@ -418,6 +439,7 @@ function register(send,back,isBusy,mainWindow){
     }
     if(key==='link')hide(true);
     else if(key==='back'&&c.navigationHistory.canGoBack())c.navigationHistory.goBack();
+    else if(key==='forward'&&c.navigationHistory.canGoForward())c.navigationHistory.goForward();
     else if(key==='reload'){const p=panes.get(c);p.error=false;p.loading=true;sync();c.reload();}
     else if(key==='select'||key==='dismiss'){
       const found=pages().find(x=>panes.get(x).id===body.id);

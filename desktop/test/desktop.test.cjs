@@ -44,7 +44,7 @@ async function session(t,execArgv=[]){
     send({type:'result',session_id:require('node:crypto').randomUUID(),result:JSON.stringify(reply)});
   `);
   const activity=[];
-  const run=(mode,ack)=>new Promise((resolve,reject)=>{
+  const run=(mode,ack,proposal,answer)=>new Promise((resolve,reject)=>{
     activity.length=0;
     const child=fork(path.join(__dirname,'../worker.cjs'),[],{cwd:dir,execArgv,env:{...process.env,JW_CLI_ROOT:root},silent:true,timeout:18000});
     let out='',result;
@@ -53,6 +53,7 @@ async function session(t,execArgv=[]){
     child.on('message',async msg=>{
       if(msg.type==='activity')activity.push(msg.data);
       if(msg.type==='result')result=msg.data;
+      if(msg.type==='question')child.send({type:'reply',id:msg.data.id,value:answer?.(msg.data)||''});
       if(msg.type==='page'){
         const {id,op,arg}=msg.data;
         const value=await s.call(op,arg);
@@ -61,9 +62,9 @@ async function session(t,execArgv=[]){
     });
     child.on('close',()=>result?.ok?resolve(out):reject(Error((result?.error||'worker stopped')+'\n'+out.slice(-950))));
     const m=ws.metaFor(dir);
-    child.send({type:'start',data:{dir,mode,ack:ack??identity({job:m.job,cfg:m.settings,mode})}});
+    child.send({type:'start',data:{dir,mode,proposal,ack:ack??identity({job:m.job,cfg:m.settings,mode,proposal})}});
   });
-  return {...s,preview,dir,run,activity};
+  return {...s,preview,dir,run,activity,fixture};
 }
 test('Only the official grading view is accepted, and preview reads history without claiming a paper',async()=>{
   const s=site();
@@ -111,12 +112,14 @@ test('Two online papers, trial then batch, lost receipt reconciled with history 
   assert.equal(s.marks.length,0);
   assert.ok(!s.events.includes('uploadManyResult'));
   assert.equal(ws.snapshot(s.dir).trials.length,2);
+  assert.ok(s.activity.some(a=>a.deadline>Date.now()&&a.deadline<=Date.now()+165000));
+  assert.ok(ws.imageData(s.dir,ws.snapshot(s.dir).trials[0])[0].startsWith('data:image/png;'));
   s.config.loseReceipt=true;
   await s.run('once');
   const values=s.activity.map(x=>x.percent);
   assert.deepEqual(values,[...values].sort((a,b)=>a-b));
   assert.ok(new Set(values).size>=6&&Math.max(...values)<100);
-  assert.ok(s.activity.some(x=>x.stage.includes('查回核对')));
+  assert.ok(s.activity.some(x=>x.stage.includes('核对成绩')));
   assert.equal(s.marks.length,2);
   assert.equal(ws.snapshot(s.dir).checked,2);
   assert.equal(ws.snapshot(s.dir).pendingCount,0);
@@ -217,10 +220,10 @@ test('Continuous marking honors the stop point, then handles a one-paper tail an
 const advice=require('../ui/advice.js');
 test('The on-screen plan explains full batches, partial groups and idle capacity',()=>{
   const {groups,sessions,parallel,waiting}=advice.plan(ws.defaults);
-  assert.deepEqual([groups,sessions,parallel,waiting],[2,4,2,2]);
+  assert.deepEqual([groups,sessions,parallel,waiting],[1,2,2,0]);
   for(const [,batch,chunk,lanes] of advice.presets)ws.validateOptions({...cfg,batch,chunk,lanes});
-  assert.deepEqual(advice.plan({...cfg,batch:7,chunk:3,lanes:4}).waiting,2);
-  assert.match(advice.plan({...cfg,batch:1,chunk:4,lanes:8}).hint,/最多用到 2 路/);
+  assert.deepEqual(advice.plan({...cfg,batch:7,chunk:3,lanes:4},false).waiting,2);
+  assert.match(advice.plan({...cfg,batch:1,chunk:4,lanes:8}).hint,/其余 6 个名额/);
   for(const [k,values] of Object.entries({batch:[0,31],chunk:[5,1.1],lanes:[0,25,NaN]})){
     for(const n of values){
       assert.ok(advice.plan({...cfg,[k]:n}).error);
@@ -249,7 +252,7 @@ test('Only a compatible probe recommendation can be applied, with no writes to e
   const dir=ws.init(temp(t),'local'),saved={...cfg,batch:12,chunk:3,lanes:8};
   ws.saveJob(dir,ws.metaFor(dir).job,saved);
   const probe={engine:cfg.engine,model_display:cfg.model,effort:cfg.effort,chunk_size:3,max_safe_concurrency:4,recommended_batch_size:6};
-  assert.deepEqual(advice.probeResult(saved,probe),{batch:6,chunk:3,lanes:4});
+  assert.deepEqual(advice.probeResult(saved,probe),{batch:4,chunk:3,lanes:4});
   for(const change of [{effort:'max'},{model:'Hy4'},{engine:'doubao'},{chunk:2}]){
     assert.equal(advice.probeResult({...saved,...change},probe),null);
   }
@@ -318,14 +321,14 @@ test('Task events deduplicate retries, include cache hits and wait for third rat
   assert.equal(out.at(-1).percent,once);
   batch.rating('B',['02']);
   batch.rating('third',['02']);
-  assert.match(out.at(-1).stage,/三评/);
+  assert.match(out.at(-1).stage,/第三次评分/);
   batch.rating('C',['02']);
   batch.rating('merged',['02']);
   batch.submitting();batch.verifying();batch.saved();
   assert.equal(out.at(-1).percent,90);
   const before=out.length;
   batch.rating('A',['02']);assert.equal(out.length,before);
-  assert.ok(out.every(x=>Object.keys(x).sort().join(',')==='detail,percent,stage'));
+  assert.ok(out.every(x=>Object.keys(x).sort().join(',')==='deadline,detail,percent,stage'));
 });
 test('CodeBuddy sign-in accepts only domestic login links, never writes arbitrary keys or prints a URL',async()=>{
   const {domesticLogin,loginScreens}=require('../codebuddy-login.cjs');
@@ -345,4 +348,116 @@ test('CodeBuddy sign-in accepts only domestic login links, never writes arbitrar
   const unsafe=loginScreens({write:k=>keys.push(k),done:ok=>ends.push(ok),privateDirectory:()=>false});
   unsafe('Do you trust the files in this folder? 1. Trust folder only Enter to confirm');await tick();
   assert.deepEqual(keys,['\r']);assert.deepEqual(ends,[true,false]);
+});
+
+const scoring=require('../../engine/scoring.js');
+const {grade}=require('../../engine/grading.cjs');
+test('Teacher rules use exact step arithmetic and do not depend on reader order',()=>{
+  for(const step of [1,0.5]){
+    for(const rounding of ['up','down','nearest']){
+      const fn={up:Math.ceil,down:Math.floor,nearest:Math.round}[rounding];
+      for(let highShare=0;highShare<=100;highShare++){
+        for(let a=0;a<=10;a+=step)for(let b=a;b<=Math.min(10,a+2);b+=step){
+          const rule={merge:'weighted',highShare,rounding};
+          const expected=step*fn(((100-highShare)*a+highShare*b)/(100*step));
+          assert.equal(scoring.compute(a,b,null,step,rule).score,expected);
+          assert.equal(scoring.compute(b,a,null,step,rule).score,expected);
+        }
+      }
+    }
+  }
+  const s=(method,dir,step=1)=>scoring.compute(8,9,null,step,{merge:method,rounding:dir}).score;
+  assert.equal(s('balanced','down'),9);
+  assert.equal(s('high','down'),9);
+  assert.equal(s('low','up'),8);
+  assert.equal(s('average','up'),9);
+  assert.equal(s('average','down'),8);
+  assert.equal(s('average','nearest'),9);
+  assert.equal(s('average','up',.5),8.5);
+  assert.equal(scoring.mode({merge:'balanced'}),'balanced');
+  assert.equal(scoring.mode({merge:'high'}),'high');
+  for(const x of [101,-1,0.9,'60',NaN])assert.throws(()=>ws.validateOptions({...cfg,merge:'weighted',highShare:x}),/占比/);
+  assert.throws(()=>scoring.compute(4,8,6,1,{merge:'low'}),/间隔相同/);
+  assert.throws(()=>scoring.fromRecord({a:{total:1},b:{total:6}},1,'high'),/缺少三评/);
+  assert.throws(()=>scoring.compute(1.5,2,null,1,'high'),/分值/);
+});
+test('Third ratings use the selected closest-pair method, including an item-only dispute',async()=>{
+  const score=async(role)=>({papers:[{id:'01',status:'OK',points:({A:[3,5],B:[5,3],C:[4,5]})[role],total:role==='C'?9:8,note:'依据完整。'}]});
+  const [item]=await grade([{id:'01'}],score,()=>{},[5,5],1,{mergeMode:{merge:'low',thirdPair:'same'}});
+  assert.equal(item.score,8);assert.equal(item.needThird,true);
+  assert.equal(scoring.compute(2,7,6,1,{merge:'low',thirdPair:'same'}).score,6);
+  assert.equal(scoring.compute(2,7,6,1,{merge:'low',thirdPair:'average'}).score,7);
+  assert.equal(scoring.compute(2,7,6,1,{merge:'high',rounding:'down'}).score,6);
+  assert.equal(scoring.compute(2,7,6,.5,{merge:'weighted',highShare:40,rounding:'nearest',thirdPair:'same'}).score,6.5);
+});
+function disagree(s){
+  fs.writeFileSync(s.fixture,fs.readFileSync(s.fixture,'utf8').replace('points:[5,5],total:10',"points:[5,request.role==='A'?4:5],total:request.role==='A'?9:10"));
+}
+const approveChange=({prompt})=>prompt.match(/「(确认[^」]+)」/)[1];
+test('Change a completed grading rule after audit, cancel, resume a lost correction, and audit the new rule',async t=>{
+  const s=await session(t);
+  disagree(s);
+  const proposal={merge:'weighted',rounding:'down',highShare:70,thirdPair:'average'};
+  const job=ws.metaFor(s.dir).job;
+  ws.saveJob(s.dir,job,{...cfg,limit:'until',quantity:2,auditAtLimit:true},true);
+  await s.run('full');
+  const prev=ws.snapshot(s.dir);
+  assert.equal(prev.checked,2);assert.ok(prev.audit);assert.deepEqual(s.marks.map(x=>x.score),[10,10]);
+  const mark=s.events.length;
+  const results=path.join(s.dir,'records',prev.scope+'-models.jsonl');
+  const before=fs.statSync(results).size;
+  let preview;
+  await s.run('recalculate',undefined,proposal,msg=>{preview=msg.rows;return '';});
+  assert.deepEqual(preview,[{n:1,old:10,now:9},{n:2,old:10,now:9}]);
+  assert.ok(!s.events.includes('saveRepeatResult'));
+  assert.equal(ws.snapshot(s.dir).settings.merge,'balanced');
+  assert.equal(ws.snapshot(s.dir).approval.id,prev.approval.id);
+  s.config.disconnectOnChange=true;
+  await assert.rejects(s.run('recalculate',undefined,proposal,approveChange),/平台请求失败或连接中断/);
+  assert.equal(ws.snapshot(s.dir).recalculating,true);
+  s.config.offline=false;
+  await s.run('recalculate',undefined,proposal);
+  assert.deepEqual(s.marks.map(x=>x.score),[9,9]);
+  const updated=ws.snapshot(s.dir);
+  assert.equal(updated.audit,null);
+  assert.equal(updated.revision,undefined);
+  assert.equal(updated.settings.highShare,70);
+  assert.notEqual(prev.approval.id,updated.approval.id);
+  assert.ok(!s.events.slice(mark).some(n=>['singleGet','getManyContent','uploadManyResult'].includes(n)));
+  assert.equal(s.events.filter(v=>v==='saveRepeatResult').length,2);
+  assert.equal(fs.statSync(results).size,before);
+  await s.run('audit');
+  assert.ok(ws.snapshot(s.dir).audit.rows.every(r=>r.review.total===9&&r.gap===0));
+  assert.ok(fs.readdirSync(path.join(s.dir,'records')).some(f=>f.endsWith('previous-audit.json')));
+});
+test('Only confirmed scores can be recalculated, not changed models, unverified batches, teacher decisions or external edits',async t=>{
+  const s=await session(t);
+  disagree(s);
+  const job=ws.metaFor(s.dir).job;
+  ws.saveJob(s.dir,job,{...cfg,limit:'until',quantity:2,auditAtLimit:true},true);
+  await s.run('full');
+  const revise=()=>s.run('recalculate',undefined,{merge:'low'},approveChange);
+  const info=ws.snapshot(s.dir);
+  ws.saveJob(s.dir,job,{...cfg,effort:'max'},true);
+  await assert.rejects(revise(),/只能调整给分规则/);
+  ws.saveJob(s.dir,job,cfg,true);
+  s.marks[0].score=8;
+  await assert.rejects(revise(),/平台分数/);
+  s.marks[0].score=10;
+  const f=path.join(s.dir,'records',info.scope+'-audit.json');
+  const audit=ws.json(f);
+  audit.rows[0].teacher={score:10};fs.writeFileSync(f,JSON.stringify(audit));
+  await assert.rejects(revise(),/老师定分/);
+  assert.ok(!s.events.includes('saveRepeatResult'));
+});
+test('Do not hold a second wave of online papers while slots are full',async t=>{
+  const s=await session(t);
+  ws.saveJob(s.dir,ws.metaFor(s.dir).job,{...cfg,batch:8,chunk:1,lanes:4},true);
+  assert.equal(advice.plan(ws.metaFor(s.dir).settings).size,2);
+  await s.run('once');
+  assert.equal(ws.snapshot(s.dir).checked,2);
+  assert.equal(s.events.filter(x=>x==='uploadManyResult').length,1);
+  assert.equal(advice.scope({limit:'until',quantity:30},24,54).remaining,6);
+  assert.equal(advice.scope({limit:'leave',quantity:10},24,54).remaining,20);
+  assert.equal(advice.scope({limit:'until',quantity:24},24,54).remaining,0);
 });

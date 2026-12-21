@@ -14,23 +14,25 @@ const {resolveModelCliId}=require('../orchestrator/config.cjs');
 const {cmdCheckEnv,cmdProbeConcurrency}=require('../orchestrator/diagnostics.cjs');
 const ws=require('./workspace.cjs'),demo=require('./demo.cjs');
 
-const operations=['trial','once','full','audit','verify','revision','teacher','void','calibrate','check','probe'];
-const rating=['trial','once','full','audit','revision'];
-async function execute({dir:home,mode,ack},rpc,stop,notify=()=>{}) {
+const operations=['trial','once','full','audit','verify','revision','teacher','void','recalculate','calibrate','check','probe'];
+const rating=['trial','once','full','audit','revision','recalculate'];
+async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
   ws.ensure(operations.includes(mode),'操作无效。');
   const dir=path.join(home,'records');
   const data=ws.metaFor(home);
-  const {settings:cfg,kind}=data;
-  const {engine,model,effort,merge:mergeMode,sentinel:sentinelMode,batch:n,chunk:chunkSize,lanes}=cfg;
+  const {settings:original,kind}=data;
+  const cfg=mode==='recalculate'&&proposal?{...original,...require('../engine/scoring.js').normalize(proposal)}:original;
+  const {engine,model,effort,sentinel:sentinelMode,batch:n,chunk:chunkSize,lanes}=cfg;
+  const mergeMode=require('../engine/scoring.js').mode(cfg);
   const sample=kind==='demo', online=kind==='istudyway', diagnostic=['check','probe'].includes(mode);
-  ws.ensure(!sample||!['probe','check','revision','calibrate'].includes(mode),'体验作业不支持这项操作。');
+  ws.ensure(!sample||!['probe','check','revision','recalculate','calibrate'].includes(mode),'体验作业不支持这项操作。');
   if(rating.includes(mode)||diagnostic) {
     ws.validateOptions(cfg,!sample);
-    ws.ensure(ack===identity({job:data.job,cfg,mode}),'请核对本次细则与操作范围。');
+    ws.ensure(ack===identity({job:data.job,cfg:original,mode,proposal}),'请核对本次细则与操作范围。');
   }
   if(sample) ws.ensure(identity(data.job)===identity(demo.rubric),'样卷细则已改变。');
   acquireLock(dir);
-  const cliId=!sample&&(diagnostic||rating.includes(mode))?resolveModelCliId(engine,model):null;
+  const cliId=mode!=='recalculate'&&!sample&&(diagnostic||rating.includes(mode))?resolveModelCliId(engine,model):null;
   if(cliId) configureConcurrency(lanes);
   if(mode==='check') return cmdCheckEnv(engine,model,cliId,effort,path.resolve(__dirname,'../grade.cjs'));
   if(mode==='probe') return cmdProbeConcurrency(engine,model,cliId,effort,[...new Set([Math.min(4,lanes),lanes])],chunkSize,path.join(dir,'concurrency-probe.json'),{cooldownSec:20,laneTimeout:110,p95Limit:95,hedgeAfter:60});
@@ -67,28 +69,31 @@ async function execute({dir:home,mode,ack},rpc,stop,notify=()=>{}) {
   };
   const meta=await call('info');
   const page=(op,arg)=>call(op,{...arg,scope:meta.scope,binding:meta.binding});
-  const input={question:async prompt=>{
+  const input={question:async (prompt,extra)=>{
     stop.throwIfAborted();
-    const answer=await rpc('question',{prompt});
+    const answer=await rpc('question',{prompt,...extra});
     stop.throwIfAborted();
     return String(answer||'');
   }};
   const activity=require('./task-progress.cjs').taskProgress(mode,notify);
-  const common={dir,page,input,stop,n,chunkSize,mergeMode,sentinelMode,auditRate,activity};
+  const common={dir,page,input,stop,keepTrialImages:online&&mode==='trial',n,chunkSize,mergeMode,sentinelMode,auditRate,activity};
   if(mode==='verify') return run({...common,limit:-1});
   if(mode==='void') return voidBatch(common);
   if(mode==='teacher') return teacher(common);
   const pol=draft(dir,meta);
   const base=path.join(dir,meta.scope);
   const audit=ws.json(base+'-audit.json');
-  if(audit && audit.policy!==pol.id) throw Error('已进入抽查，请恢复开评时的模型、细则、合分规则和抽查比例。');
+  if(audit && mode!=='recalculate' && audit.policy!==pol.id) throw Error('已进入抽查，请恢复开评时的模型、细则、合分规则和抽查比例。');
   const checked=ws.json(base+'.json',[]).filter(x=>x.state==='已核对');
-  if(!['revision','audit'].includes(mode)) ws.ensure(!checked.some(b=>b.policy!==pol.id),'评分设置或细则已变，请恢复原设置，或先进行变更回评。');
+  if(!['revision','recalculate'].includes(mode)) ws.ensure(!checked.some(b=>b.policy!==pol.id),'评分设置或细则已变，请恢复原设置，或先进行变更回评。');
   if(mode==='revision')ws.ensure(!audit,'已开始抽查，不能变更细则回评。');
-  ws.ensure(!ws.json(base+'-revision.json')||mode==='revision','请先完成细则变更回评。');
+  const previous=ws.json(base+'-revision.json');
+  if(previous)ws.ensure(mode===(previous.recalculate?'recalculate':'revision')&&pol.id===previous.policy,
+    previous.recalculate?'请恢复原设置并点「继续重算」。':'请恢复原设置并点「按新标准重评」。');
   if(!online && !data.sealed) ws.update(home,{sealed:true});
   // The application supplied a job-, settings- and operation-bound acknowledgement above.
   const receipt={question:async()=> '确认 '+pol.id.slice(0,8)};
+  if(mode==='recalculate')return revise({...common,recalculate:true,approveRules:async()=>{await confirm(dir,meta,receipt);ws.update(home,{settings:cfg});}});
   await confirm(dir,meta,receipt);
   approved(dir,meta);
   let prepare,score;
@@ -108,14 +113,17 @@ async function execute({dir:home,mode,ack},rpc,stop,notify=()=>{}) {
   }
   if(mode==='revision') return revise({...common,score,prepare});
   const limits=cfg.limit==='all'?{}:{[cfg.limit]:cfg.quantity};
-  const sessionState={n,consecutiveTimeouts:0,trialImages:new Set()};
+  // Do not claim a second wave of papers while the platform clock is running.
+  const cap=online&&['trial','once','full'].includes(mode)?require('./ui/advice.js').batchSize(cfg):n;
+  if(cap<n)console.log('为避免排队超时，本次每批最多领 '+cap+' 份。');
+  const sessionState={n:cap,consecutiveTimeouts:0,trialImages:new Set()};
   for(let attempt=0;;attempt++){
     try{
       await run({...common,score,prepare,...limits,auditAtLimit:mode==='full'&&cfg.limit!=='all'&&cfg.auditAtLimit===true,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
       return;
     } catch(e){
       if(mode!=='full'||e.code!=='RATING_TIMEOUT'||stop.aborted||attempt>=3)throw e;
-      console.log('本批评分超时，未提交。3 秒后按原停批目标核对进度并重试（'+(attempt+1)+'/3）。');
+      console.log('本批评分超时，未提交。3 秒后核对进度并重试（'+(attempt+1)+'/3）。');
       await require('node:timers/promises').setTimeout(3000,null,{signal:stop});
     }
   }
@@ -146,7 +154,7 @@ if(require.main===module){
     let result;
     try{
       const report=await execute(msg.data,rpc,controller.signal,send);
-      result=msg.data.mode==='probe'?{ok:true,probe:report}:{ok:true};
+      result=msg.data.mode==='probe'?{ok:true,probe:report}:{ok:true,cancelled:report?.cancelled===true};
     }
     catch(e){result={ok:false,error:e.message};}
     if(controller.signal.aborted)result={ok:false,stopped:true,error:'已停止。已发出的提交请查回核对。'};
