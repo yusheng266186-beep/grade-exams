@@ -2,6 +2,9 @@
 // Read-only check of the public sign-in screen. No session storage, account input or OTP collection.
 const path=require('node:path'),fs=require('node:fs'),assert=require('node:assert/strict');
 const {app,BrowserWindow}=require('electron');
+// Keep the child surface available for both captures if another window is in front.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const out=path.resolve(process.env.JW_TEST_OUT||'build/.qa');
 fs.mkdirSync(out,{recursive:true});
@@ -33,12 +36,18 @@ async function run(win,c){
   assert.equal(await p.executeJavaScript('typeof window.desk'),"undefined");
   await p.insertCSS('iframe,canvas,.ivu-input,img{visibility:hidden!important}');
   const screen=async name=>{
-    await wait(550);
+    await wait(650);
+    await p.executeJavaScript('document.fonts.ready.then(()=>true)');
+    assert.ok(view.getVisible()&&view.getBounds().width>300);
+    const card=path.join(out,name+'-card.png');
+    fs.rmSync(card,{force:true});
+    const shot=await p.capturePage();
+    assert.ok(!shot.isEmpty());
+    fs.writeFileSync(card,shot.toPNG());
     fs.writeFileSync(path.join(out,name+'.png'),(await c.capturePage()).toPNG());
-    fs.writeFileSync(path.join(out,name+'-card.png'),(await p.capturePage()).toPNG());
   };
-  await screen('embedded');
   let rect=await check();
+  await screen('embedded');
   assert.ok(view.getVisible()&&rect[3]&&rect[4]);
   for(const item of [rect[3],rect[4]]){
     assert.ok(item[1]>=0&&item[2]>=0&&item[1]+item[3]<=view.getBounds().width/p.getZoomFactor()+1&&item[2]+item[4]<=view.getBounds().height/p.getZoomFactor()+1);

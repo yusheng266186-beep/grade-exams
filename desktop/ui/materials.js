@@ -19,7 +19,7 @@ const materials=(()=>{
   }
   function reviewBar(){
     const finished=busy()||d().count>=d().total||!!d().pendingCount;
-    return `<section class="ref-bar"><div class="grow"><h3>第 ${enc(J().question)} 题　·　${J().maxScore} 分</h3><small>${C().model?enc(C().model)+'　·　'+C().batch+' 份 / 批　·　'+enc(limitDesc()):'选择模型后，可试评或确认连续阅卷。'}</small></div>
+    return `<section class="ref-bar"><div class="grow"><h3>第 ${enc(J().question)} 题　·　${J().maxScore} 分</h3><small>${C().model?enc(C().model)+' · '+enc(C().effort)+'　·　每批 '+C().batch+' 份 · 并发 '+C().lanes+' 路 · '+enc(limitDesc()):'先到「批阅设置」选择服务、模型和并发数。'}</small></div>
       ${actions(editable()?btn('ref:open','试卷与答案','upload','',busy()):'',btn('go:run','批阅设置','sliders-horizontal'),btn('run:trial','先试评','flask-conical','',finished),btn('run:full','确认并开评','play','primary',finished))}</section>`;
   }
   function reset(){
@@ -47,6 +47,7 @@ const materials=(()=>{
     show(current);
   }
   function show(p){
+    state.returnToMaterials=null;
     dialog('试卷与答案','',' ','materials',()=>{
       p.view=null;
       if(p.working){p.cancelled=true;call('cancelMaterials').catch(()=>{});}
@@ -76,21 +77,25 @@ const materials=(()=>{
     </section>`;
   }
   function picker(c){
-    const select=(k,label,opts)=>`<label class="field"><span>${label}</span><select data-choose="${k}">${opts.map(([val,t])=>`<option value="${enc(val)}" ${c[k]===val?'selected':''}>${enc(t)}</option>`).join('')}</select></label>`;
+    const select=(k,label,opts)=>`<label class="field"><span>${label}</span><select data-choose="${k}" ${k==='model'&&!c.engine||k==='effort'&&!c.model?'disabled':''}>${opts.map(([val,t])=>`<option value="${enc(val)}" ${c[k]===val?'selected':''}>${enc(t)}</option>`).join('')}</select></label>`;
     const models=(env.models[c.engine]||[]).map(k=>[k,k]);
-    const levels=c.model==='Hy4'?['high']:c.engine==='doubao'?['high','xhigh','max']:['high','max'];
+    const levels=advice.efforts(c.engine,c.model);
     return `<div class="ref-models">
       ${select('engine','评分服务',[['','选择服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}
       ${select('model','模型',[['','选择模型'],...models])}
       ${select('effort','思考强度',[['','选择强度'],...levels.map(k=>[k,k])])}
       ${select('step','给分步长',[[1,'1 分'],[0.5,'0.5 分']])}
-      ${btn('settings','登录服务','circle-user-round','quiet')}</div>`;
+      ${btn('settings','登录服务','circle-user-round','quiet')}</div>${guide.modelHelp(c,true)}`;
   }
   function refresh(){
     const p=editor;
     if(!p||p.working||p.result||p.view)return;
     const go=modal.querySelector('[data-cmd="ref:next"]');
     if(!go)return;
+    const hint=$('#ref-next-hint');
+    if(hint)hint.textContent=!ready(p.question)?'请添加本题原题，可选文件或粘贴文字。':!ready(p.answer)?'请添加对应参考答案，有分值时可沿用答案标准。':
+      p.task?'请在平台打开本场考试的单份批阅页，再点「使用本题」。':!J().exam.trim()?'请先填写考试名称。':!C().engine||!C().model||!C().effort?'选择已登录的评分服务、模型和思考强度。':
+      !$('#ref-allow')?.checked?'核对材料和评分服务后，勾选允许发送教师材料。':'下一步生成草稿，不领取学生答卷。';
     go.disabled=!available(p)||!p.task&&(!$('#ref-allow')?.checked||!C().engine||!C().model||!C().effort||!J().exam.trim());
   }
   function draw(){
@@ -115,11 +120,12 @@ const materials=(()=>{
       (p.origin?`<p class="sub ref-tip">材料来自 ${enc(p.origin)}，请核对是否对应当前题块。</p>`:'')+
       (!p.task&&!J().exam?`<label class="field">考试名称<input data-refexam placeholder="平台未提供名称，请补充考试名称"></label>`:'')+
       `<div class="grid ref-cols">${sides.map(key=>uploadBox(key,p[key])).join('')}</div>
+      <div class="ref-limits"><small>单文件 ≤ 40 MB，合计 ≤ 16 张图片。PDF 可先填页码再选文件。</small></div>
       <div class="grid ref-cols">${option('original','file-check-2','保留原给分点与分值，逐项附原文')+option('draft','pen-line','依据题干与答案，建议分步评分方案')}</div>
       ${p.task?'<p class="sub ref-tip">材料暂存在本次窗口中。进入智慧教育云，选择对应题块后再生成细则。</p>':
         picker({...C(),step:J().step})+`<label class="row ref-agree"><input type="checkbox" id="ref-allow"><span>我已核对考试与材料，允许将以上内容发送给${enc(names[C().engine]||'所选服务')}生成草稿。仅上传教师材料，学生答卷由平台提供。</span></label>`}
       <div role="alert" class="warn" id="ref-error">${enc(p.error)}</div>`;
-    body(bodyText,`<small class="grow">单个文件 ≤ 40 MB　·　两栏合计 ≤ 16 张图片</small>`+
+    body(bodyText,`<small id="ref-next-hint" class="grow" role="status"></small>`+
       btn(p.task?'close':'ref:manual',p.task?'稍后继续':'手动填写')+btn('ref:next',p.task?'前往选择题块':'生成评分细则','arrow-right','primary',true));
     bind(p);refresh();
   }
@@ -139,13 +145,15 @@ const materials=(()=>{
     for(const el of modal.querySelectorAll('[data-choose]'))el.onchange=()=>{
       const k=el.dataset.choose;
       if(k==='step')set('job.step',Number(el.value));
-      else{
-        set('settings.'+k,el.value);
-        if(k==='engine')set('settings.model','');
-        if(k!=='effort')set('settings.effort','');
-      }
-      render();draw();
+      else guide.pick(k,el.value);
+      redrawPicker(k);
     };
+  }
+  function redrawPicker(key){
+    const top=modal.querySelector('.dialog-main').scrollTop;
+    render();draw();
+    modal.querySelector('.dialog-main').scrollTop=top;
+    modal.querySelector('[data-choose="'+key+'"]')?.focus({preventScroll:true});
   }
   async function normalized(blob){
     const image=await createImageBitmap(blob);
@@ -256,6 +264,7 @@ const materials=(()=>{
     if(op==='cancel'){p.cancelled=true;return call('cancelMaterials');}
     if(p.working)return;
     switch(op){
+      case 'recommend':guide.recommend(key);return redrawPicker('effort');
       case 'mode':p.mode=key;break;
       case 'clear':p[key]=blankSide();break;
       case 'remove':p[key].images.splice(+value,1);if(!ready(p[key]))p[key]=blankSide();break;

@@ -21,13 +21,15 @@ if(!live){
   fs.writeFileSync(fixture,`
     const fs=require('node:fs'),send=m=>console.log(JSON.stringify(m));
     const req=fs.existsSync('request.json')?JSON.parse(fs.readFileSync('request.json')):null;
-    const files=req?req.images.flatMap(x=>x.files||[x.file]):['Q1.jpg','A1.jpg'];
+    if(process.argv.includes('--version')){console.log('offline fixture');process.exit(0);}
+    const probe=!req&&fs.existsSync('01.png');
+    const files=probe?fs.readdirSync('.').filter(f=>f.endsWith('.png')).sort():req?req.images.flatMap(x=>x.files||[x.file]):['Q1.jpg','A1.jpg'];
     for(const f of files){
       fs.readFileSync(f);
       send({type:'assistant',message:{content:[{type:'tool_use',id:f,name:'ViewImage',input:{image_path:f}}]}});
       send({type:'user',message:{content:[{type:'tool_result',tool_use_id:f,is_error:false}]}});
     }
-    const reply=req?req.operation==='probe'?{vision:true}:{papers:req.images.map(({id})=>({id,points:[5,5],total:10,note:'仅供离线测试',status:'OK'}))}:
+    const reply=probe?{digits:'739',items:files.map((file,i)=>({file,digits:['739','482','615','904'][i]}))}:req?req.operation==='probe'?{vision:true}:{papers:req.images.map(({id})=>({id,points:[5,5],total:10,note:'仅供离线测试',status:'OK'}))}:
       {question:'18',maxScore:10,prompt:'18. 已知 \\\\(f(x)=x^2-4x+3\\\\)，求函数图像的顶点和两个零点。',answer:'配方得 \\\\(f(x)=(x-2)^2-1\\\\)，顶点为 (2, −1)。因式分解得 \\\\(f(x)=(x-1)(x-3)\\\\)，零点为 1 和 3。',criteria:[
         {key:'配方与顶点',points:5,rule:'正确完成配方，写出顶点坐标 (2, −1)，得 5 分。',source:'A1',quote:'配方并得出正确顶点 5 分。'},
         {key:'求根',points:5,rule:'分解为 (x − 1)(x − 3) 并得出两个根 1 和 3，得 5 分。',source:'A1',quote:'分解并求出两个根 5 分。'}]};
@@ -75,6 +77,7 @@ async function run(win,c){
     const issues=await js(`[...document.querySelectorAll('dialog[open] button,.dialog-main,.panel')].filter(n=>n.offsetWidth&&n.scrollWidth>n.clientWidth+6).map(n=>n.className)`);
     if(issues.length)throw Error('overflow '+name+' '+issues);
     fs.writeFileSync(path.join(out,name+'.png'),(await c.capturePage()).toPNG());
+    await require('./layout.cjs')(win,name,['materials-filled','criteria-preview','approval','ready'].includes(name));
   };
   await until('!!document.querySelector(".welcome")');
   await js('if(modal.open)close()');
@@ -90,6 +93,7 @@ async function run(win,c){
   })()`);
   await until('!!document.querySelector("[data-slot=question] img")');
   assert.ok((await js('document.querySelector("[data-slot=question] img").alt')).includes('第 2 页'));
+  await screen('one-side');
   await js(`(async()=>{
     const cv=document.createElement('canvas');cv.width=1540;cv.height=380;
     const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,1540,380);ctx.fillStyle='#183750';
@@ -108,8 +112,17 @@ async function run(win,c){
   await until('!!document.querySelector("#ref-allow")');
   assert.equal(await js('modal.querySelectorAll(".ref-images img").length'),2);
   await set('[data-choose=engine]',live?'doubao':'codebuddy');
-  await set('[data-choose=model]','DeepSeek V4.1 Flash');
-  await set('[data-choose=effort]','high');
+  assert.deepEqual(await js('[C().model,C().effort]'),['DeepSeek V4.1 Flash','high']);
+  if(!live){
+    await click('settings');await click('ref:open');
+    assert.equal(await js('modal.querySelectorAll(".ref-images img").length'),2);
+    await js('$("#ref-allow").click();$(".materials .model-help summary").click()');
+    await click('ref:recommend:max');
+    assert.equal(await js('C().effort'),'max');
+    assert.equal(await js('$("#ref-allow").checked'),false);
+    await js('$(".materials .model-help summary").click()');await click('ref:recommend:high');
+    assert.equal(await js('C().effort'),'high');
+  }
   assert.ok(await js(`modal.querySelector('[data-cmd="ref:next"]').disabled`));
   await js('$("#ref-allow").click()');
   await screen('materials-filled');
@@ -132,6 +145,23 @@ async function run(win,c){
   await click('close');
   await screen('ready');
   if(!live){
+    await click('go:run');
+    for(const mode of ['check','probe']){
+      await click('run:'+mode);
+      assert.match(await js('modal.innerText'),/额度/);
+      await click('start:'+mode);
+      await until('!busy()&&d().lastRun?.mode==="'+mode+'"',20000);
+      if(!await js('d().lastRun.ok'))throw Error(await js('d().lastRun.error'));
+      assert.ok(platform.events.every(e=>e==='hasReadList'));
+    }
+    assert.equal(await js('d().lastRun.probe.max_safe_concurrency'),2);
+    await set('[data-bind="settings.batch"]','4');
+    await click('preset:probe');
+    assert.equal(await js('C().batch'),2);
+    await set('[data-bind="settings.effort"]','max');
+    assert.equal(await js('!!$(".probe-advice")'),false);
+    await set('[data-bind="settings.effort"]','high');
+    await click('go:rubric');
     const old=await js('use("review",{mode:"full",job:J(),settings:C()})');
     await js('set("settings.batch",6);save(true)');
     const stale=await js('desk.call("start",{id:d().id,review:'+JSON.stringify(old)+',mode:"full",ok:true})');
@@ -142,7 +172,7 @@ async function run(win,c){
     win.setContentSize(965,675);await click('ref:open');await screen('materials-compact');
     await click('close');win.setContentSize(1360,910);
     await click('run:trial');await js('$("#consent").click()');await click('start:trial');
-    await until('!busy()&&!!d().lastRun',30000);
+    await until('!busy()&&d().lastRun?.mode==="trial"',30000);
     assert.equal(await js('d().trials.length'),5);
     assert.equal(platform.marks.length,0);
     await click('go:rubric');

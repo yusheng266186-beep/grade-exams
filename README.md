@@ -7,7 +7,7 @@
 <p align="center">选定智慧教育云考试，上传试卷与答案，核对评分细则后自动双评、提交和查回。</p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.0">v3.2.0 发布说明</a> ·
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.1">v3.2.1 发布说明</a> ·
   <a href="docs/guide.md">九步使用指南</a> ·
   <a href="desktop/README.md">桌面端操作说明</a> ·
   <a href="docs/cli.md">命令行手册</a> ·
@@ -18,12 +18,12 @@
 
 | 系统 | 安装包 | 安装方法 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 340 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.0/grade-exams-v3.2.0-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
-| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 529 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.0/grade-exams-v3.2.0-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
+| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 340 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.1/grade-exams-v3.2.1-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
+| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 529 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.1/grade-exams-v3.2.1-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
 
 两版均已内置浏览器、Node.js 24.22.3、豆包 CLI 2.40.2 和 CodeBuddy CLI 2.191.3。安装时可以离线，线上阅卷和模型评分需要联网并登录对应账号。
 
-Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.0/SHA256SUMS.txt)
+Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.1/SHA256SUMS.txt)
 
 ![“我的阅卷任务”界面，展示题块识别、已阅进度、考试筛选和评阅监控](docs/images/online-tasks.png)
 
@@ -44,12 +44,29 @@ Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发�
 > [!IMPORTANT]
 > 「拉卷试评」会从平台领取答卷，并向所选模型服务发送答卷图和评分要求，但不会提交成绩。请先确认学校允许该服务处理相关资料。正式提交需要另行确认。若提交回执中断，先用「查回核对」确认入账情况，避免重复提交。
 
+## 第一次怎么选模型和并发数
+
+在「试卷与答案」或「批阅工作台」选择已登录的豆包或 CodeBuddy，即可看到推荐组合 **DeepSeek V4.1 Flash · high**。复杂证明题可以点「模型怎么选 → 复杂题 · max」，用同一份样卷比较步骤分和耗时。模型权限与额度取决于账号。[查看两种服务的模型与强度](desktop/README.md#模型和思考强度)
+
+**并发数决定同一时刻最多运行几个模型会话。** 新作业默认每批 2 份、每组 1 份、并发 2。双评会产生 4 个初评会话，先运行 2 个，另 2 个排队。改动任何一项，工作台都会重新估算。已保存的作业保留原设置。
+
+| 使用情况 | 每批领取 | 每组上限 | 并发数 |
+| --- | ---: | ---: | ---: |
+| 初次试评 | 2 份 | 1 份 | 2 路 |
+| 试评稳定，4 路探测通过 | 4 份 | 2 份 | 4 路 |
+| 常规题，8 路探测通过 | 12 份 | 3 份 | 8 路 |
+| 复杂题或多图，4 路探测通过 | 2 份 | 1 份 | 4 路 |
+
+预检和并发探测使用合成图，会消耗账号额度。遇到 429 或限流，暂停后等待服务恢复，按 8 → 4 → 2 逐档降低并发。多图漏读时，先把每组降到 1 份。探测结果只作参考，点击「采用建议」才会改动批量与并发。
+
+![批阅工作台中的模型推荐、同时运行和排队数量及批量设置](docs/images/workbench.png)
+
 ## 工作台入口
 
 | 想做的事 | 从这里进入 |
 | --- | --- |
 | 找到未完成的考试、继续上次批阅 | 我的阅卷任务 → 只看未完成 / 继续批阅 |
-| 查看登录、验证码、并发和停批设置说明 | 账号与设置 → 使用指南 |
+| 查看登录、验证码、模型、并发和停批设置说明 | 账号与设置 → 使用指南 |
 | 查看扫描进度、任务分配和疑难卷 | 评阅监控 → 选择监控考试 |
 | 查看原图、双评与三评依据、导出成绩 | 成绩与复核 |
 | 打开成绩分析、命题备课、智慧作业、资源中心或教师课表 | 平台功能 → 应用内业务标签，内容以账号权限为准 |
@@ -78,7 +95,7 @@ npm test --prefix desktop
 
 [从源码构建桌面安装包](desktop/README.md#从源码复现) · [持续集成](https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml)
 
-v3.2.0 在 Apple 芯片 Mac 上验证了首次引导、内嵌登录布局、材料解析和评阅流程。用真实豆包 CLI 和合成题目、答卷测试了拟定细则、沿用分值和双评。提交与查回使用模拟平台。Windows 安装包已解包逐文件核对，未在 Windows 实机安装。平台业务依赖官方站点和账号权限。
+v3.2.1 在 Apple 芯片 Mac 上检查了三种窗口尺寸的卡片对齐、首次引导和登录区域。使用合成材料、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交和查回。Windows 安装包已解包逐文件核对，未在 Windows 实机安装。平台业务依赖官方站点和账号权限。
 
 ## 许可
 

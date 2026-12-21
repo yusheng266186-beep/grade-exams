@@ -134,3 +134,46 @@ test('Continuous marking honors the stop point, then handles a one-paper tail an
   assert.equal(s.events.filter(e=>e==='uploadManyResult').length,2);
   assert.equal(ws.snapshot(s.dir).issueCount,0);
 });
+
+const advice=require('../ui/advice.js');
+test('The on-screen plan explains full batches, partial groups and idle capacity',()=>{
+  const {groups,sessions,parallel,waiting}=advice.plan(ws.defaults);
+  assert.deepEqual([groups,sessions,parallel,waiting],[2,4,2,2]);
+  for(const [,batch,chunk,lanes] of advice.presets)ws.validateOptions({...cfg,batch,chunk,lanes});
+  assert.deepEqual(advice.plan({...cfg,batch:7,chunk:3,lanes:4}).waiting,2);
+  assert.match(advice.plan({...cfg,batch:1,chunk:4,lanes:8}).hint,/最多用到 2 路/);
+  for(const [k,values] of Object.entries({batch:[0,31],chunk:[5,1.1],lanes:[0,25,NaN]})){
+    for(const n of values){
+      assert.ok(advice.plan({...cfg,[k]:n}).error);
+      assert.throws(()=>ws.validateOptions({...cfg,[k]:n}),/整数/);
+    }
+  }
+});
+test('Every desktop model has guidance and the displayed effort choices match the worker',()=>{
+  const pages=JSON.stringify(require('../ui/guide.js'));
+  for(const [engine,list] of Object.entries(ws.models)){
+    const next=advice.selection({},'engine',engine,ws.models);
+    assert.equal(next.effort,'high');
+    assert.equal(next.model,advice.recommended);
+    for(const model of list){
+      assert.ok(advice.modelNotes[model]&&pages.includes(model));
+      for(const effort of advice.efforts(engine,model))ws.validateOptions({...cfg,engine,model,effort});
+    }
+  }
+  assert.deepEqual(advice.efforts('codebuddy','Hy4'),['high']);
+  assert.throws(()=>ws.validateOptions({...cfg,model:'Hy4',effort:'max'}),/high/);
+  assert.throws(()=>ws.validateOptions({...cfg,effort:'xhigh'}),/high/);
+  const changed=advice.selection({...cfg,engine:'doubao',effort:'xhigh'},'engine','codebuddy',ws.models);
+  assert.equal(changed.effort,'high');
+});
+test('Only a compatible probe recommendation can be applied, with no writes to existing job settings',t=>{
+  const dir=ws.init(temp(t),'local'),saved={...cfg,batch:12,chunk:3,lanes:8};
+  ws.saveJob(dir,ws.metaFor(dir).job,saved);
+  const probe={engine:cfg.engine,model_display:cfg.model,effort:cfg.effort,chunk_size:3,max_safe_concurrency:4,recommended_batch_size:6};
+  assert.deepEqual(advice.probeResult(saved,probe),{batch:6,chunk:3,lanes:4});
+  for(const change of [{effort:'max'},{model:'Hy4'},{engine:'doubao'},{chunk:2}]){
+    assert.equal(advice.probeResult({...saved,...change},probe),null);
+  }
+  assert.equal(advice.probeResult(saved,{...probe,max_safe_concurrency:25}),null);
+  assert.deepEqual(ws.snapshot(dir).settings,saved);
+});

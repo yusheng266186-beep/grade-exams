@@ -1,5 +1,4 @@
-.task-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
-.ref-bar{display:flex;align-items:center;gap:17px;margin-bottom:20px;padding:19px 25px;border-radius:19px;background:linear-gradient(113deg,#f9fcffbf,#d7eaf3a3);border:1px solid #fff;box-shadow:var(--material-shadow)}
+.ref-bar{display:flex;align-items:center;gap:17px;margin-bottom:var(--panel-gap);padding:14px var(--panel-pad);border-radius:19px;background:linear-gradient(113deg,#f9fcffbf,#d7eaf3a3);border:1px solid #fff;box-shadow:var(--material-shadow)}
 dialog.materials{width:min(980px,95vw);max-height:94vh}
 .materials .dialog-head{padding:16px 26px;background:linear-gradient(110deg,#ffffff4f,transparent)}
 .materials .dialog-main{padding:16px 26px}
@@ -41,14 +40,14 @@ dialog.materials{width:min(980px,95vw);max-height:94vh}
 .ref-images .icon:hover:enabled{background:#244168}
 .ref-images .icon svg{width:12px;height:12px}
 .ref-preview{height:58vh}
-.ref-review>div{align-self:start;display:block;overflow-wrap:anywhere}
+.ref-review>div{display:block;overflow-wrap:anywhere}
 .ref-review p{white-space:pre-wrap;color:#3f6079;font-size:14px;line-height:1.9;margin:6px 0 14px}
 .ref-review article+article{padding-top:14px;border-top:1px solid var(--line)}
 .ref-quote{margin:0 0 12px;border-left:2px solid #85acc7;padding:7px 10px;background:#e8f3fa8f}
 .ref-working{min-height:335px;display:grid;place-content:center;justify-items:center;gap:16px}
 .ref-working img{width:78px;animation:featherWait 2.4s ease-in-out infinite}
 @keyframes featherWait{50%{transform:translateY(-6px) rotate(-3deg);filter:drop-shadow(0 9px 12px #4978a34f)}}
-@media(max-width:1090px){.task-actions{max-width:125px}.ref-bar{padding:15px}.ref-bar .actions{gap:5px}}
+@media(max-width:1090px){.ref-bar{padding:15px}.ref-bar .actions{gap:5px}}
 @media(max-height:800px){.materials .dialog-main,.materials .dialog-head,.materials .dialog-foot{padding:12px 20px}.ref-slot{padding:10px 13px;gap:7px}.ref-drop{min-height:65px}.ref-mode,.ref-drop{padding:9px 13px}}
 @media(prefers-reduced-motion:reduce){.ref-working img{animation:none}}
 
@@ -61,3 +60,30 @@ dialog.materials{width:min(980px,95vw);max-height:94vh}
 .ref-review>div{overflow:hidden}
 .ref-review .katex-html,.grade-approval .katex-html{white-space:normal}
 .ref-review .katex-html .base,.grade-approval .katex-html .base{white-space:nowrap}
+
+/* Each side can have a different number of images. Share tracks for matching fields. */
+.ref-cols:has(>.ref-slot){row-gap:8px}
+.ref-slot{display:grid;grid-template-columns:minmax(0,1fr);grid-row:span 6;grid-template-rows:subgrid;row-gap:8px}
+.ref-slot>.spread{grid-row:1}
+.ref-slot>.ref-drop{grid-row:2}
+.ref-slot>.ref-images{grid-row:3}
+.ref-slot>.ref-range{grid-row:4}
+.ref-slot>textarea{grid-row:5}
+.ref-slot>small{grid-row:6}
+.ref-limits{margin:7px 0 10px;text-align:center}
+.ref-review>div>h3:first-child,.ref-review article>.spread{min-height:28px}
+.materials .ref-agree{margin-top:10px}
+@media(max-width:1060px){.ref-bar .actions button{padding-inline:9px;font-size:12px;gap:5px}}
+@media(max-height:820px){
+  .ref-slot>textarea{min-height:59px}
+  .ref-heading{margin-bottom:9px}
+  .ref-limits{margin-block:4px}
+  .ref-slot{padding-block:8px}
+}
+
+.grade-approval .approval-check{font-size:13px;flex-basis:100%}
+.grade-approval .dialog-foot{background:#f7fbfeb8}
+.grade-approval .details{gap:10px}
+.grade-approval .dialog-main{padding-block:16px}
+.grade-approval .gap{height:13px}
+@media(max-height:800px){.grade-approval .dialog-foot,.grade-approval .dialog-head{padding-block:11px}}

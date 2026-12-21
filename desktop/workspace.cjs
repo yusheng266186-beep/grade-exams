@@ -8,7 +8,9 @@ const { ENGINE_DEFAULTS } = require('../orchestrator/config.cjs');
 
 const models = Object.fromEntries(Object.entries(ENGINE_DEFAULTS).map(([id, x]) =>
   [id, Object.entries(x.modelMap).filter(([name, value]) => name !== value).map(([name]) => name)]));
-const defaults = {engine:'',model:'',effort:'',batch:12,chunk:3,lanes:8,merge:'balanced',sentinel:'third',rate:25,limit:'all',quantity:0};
+const advice=require('./ui/advice.js');
+const [,batch,chunk,lanes]=advice.presets[0];
+const defaults = {engine:'',model:'',effort:'',batch,chunk,lanes,merge:'balanced',sentinel:'third',rate:25,limit:'all',quantity:0};
 const emptyJob = {source:'local',exam:'',question:'',block:'',maxScore:10,step:1,prompt:'',answer:'',criteria:[{key:'',points:10,rule:''}]};
 const hex = x => /^[0-9a-f]{64}$/.test(x);
 const ensure = (ok, msg) => { if (!ok) throw Error(msg); };
@@ -16,13 +18,12 @@ const json = (f, fallback) => fs.existsSync(f) ? JSON.parse(fs.readFileSync(f,'u
 const mkdir = f => fs.mkdirSync(f, {recursive:true,mode:0o700});
 const papers = dir => fs.readdirSync(path.join(dir,'papers')).filter(x => /^[a-z\d][a-z\d_-]*\.(png|jpe?g)$/i.test(x)).sort();
 function validateOptions(cfg, requireEngine = true) {
-  for (const [name,min,max] of [['batch',1,30],['chunk',1,4],['lanes',1,24],['rate',5,100],['quantity',0,1000000]]) {
-    ensure(Number.isInteger(cfg[name]) && cfg[name]>=min && cfg[name]<=max, '请核对批量、并发、抽查比例和限量。');
-  }
+  const issue=advice.error(cfg);
+  ensure(!issue,issue);
   ensure(['balanced','high'].includes(cfg.merge) && ['third','flag'].includes(cfg.sentinel) && ['all','until','leave'].includes(cfg.limit),'请核对合分与停批设置。');
   if (!requireEngine) return;
   ensure(models[cfg.engine]?.includes(cfg.model) && ['high','xhigh','max'].includes(cfg.effort),'请先选择评分服务、模型和思考强度。');
-  ensure(cfg.model!=='Hy4' || cfg.effort==='high','Hy4 使用 high 思考强度。');
+  ensure(advice.efforts(cfg.engine,cfg.model).includes(cfg.effort),'当前模型支持的思考强度为 '+advice.efforts(cfg.engine,cfg.model).join('、')+'。');
 }
 function checkJob(dir, data) {
   const file = path.join(dir, 'job.json');

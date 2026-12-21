@@ -143,7 +143,10 @@ if(require.main===module){
     }
     if(msg.type!=='start')return;
     let result;
-    try{await execute(msg.data,rpc,controller.signal,send);result={ok:true};}
+    try{
+      const report=await execute(msg.data,rpc,controller.signal,send);
+      result=msg.data.mode==='probe'?{ok:true,probe:report}:{ok:true};
+    }
     catch(e){result={ok:false,error:e.message};}
     if(controller.signal.aborted)result={ok:false,stopped:true,error:'已停止。已发出的提交请查回核对。'};
     if(process.connected)process.send({type:'result',data:result},()=>process.exit(result.ok?0:1));
