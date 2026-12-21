@@ -26,7 +26,7 @@ const partition='persist:jw-istudyway';
 let host,view,configured=false,goBack,emit,started=false;
 let desk={connected:false,tasks:null,monitor:null,paper:null,loading:false,remembered:false,expired:false};
 let account,fillId=0,clearing=false;
-let resumeAfterLogin=false, busy=()=>false,watching=false,afterLogin=false;
+let handoff,loadTimer,busy=()=>false,watching=false,afterLogin=false;
 let destination='tasks';
 const flag=()=>path.join(app.getPath('userData'),'cloud-session');
 function publish(patch){
@@ -52,30 +52,64 @@ function connected(patch={}){
   if(changed)void flush();
 }
 function resetSession(expired=desk.connected||desk.expired||fs.existsSync(flag())){
-  resumeAfterLogin=false;
+  finishHandoff();
   fs.rmSync(flag(),{force:true});
   publish({connected:false,tasks:null,monitor:null,paper:null,loading:false,expired});
+}
+// Automatic navigation can run several documents and a slow SPA before the
+// list exists. Keep the native view hidden for the entire trip, not just until
+// dom-ready. Only an explicit choice may show the provider's task selector.
+const homeUrl=url=>url.startsWith(base+'home/');
+const centerUrl=url=>url.split(/[?#]/)[0]===base+center.split('#')[0];
+const taskUrl=url=>centerUrl(url)&&/^\/markingTask\/?(?:\?|$)/.test(url.split('#')[1]);
+function finishHandoff(){
+  clearTimeout(handoff?.timeout);clearTimeout(handoff?.nextTimer);
+  handoff=null;
+}
+function failHandoff(){
+  if(!handoff)return;
+  clearTimeout(handoff.timeout);clearTimeout(handoff.nextTimer);
+  handoff.failed=true;
+  publish({loading:false});
+  sync();
+}
+function startHandoff(next){
+  finishHandoff();
+  handoff={next,failed:false,timeout:setTimeout(failHandoff,18000).unref()};
+  // An earlier layout IPC can still be in flight at the navigation boundary.
+  for(const [c,p] of panes)if(!c.isDestroyed())p.view.setVisible(false);
+  publish({loading:true});
+  sync();
+}
+function guardNavigation(c,url){
+  if(c!==view?.webContents||!afterLogin||handoff)return;
+  if((homeUrl(url)&&destination!=='home')||(centerUrl(url)&&destination==='tasks')||taskUrl(url)){
+    startHandoff(taskUrl(url)?'tasks':destination);
+  }
 }
 function onRoute(c){
   if(c.isDestroyed())return;
   const url=c.getURL();
   if(url.startsWith(base+'login/')){
     if(c!==view?.webContents)return;
-    resetSession();afterLogin=true;
+    resetSession();afterLogin=true;sync();
     return;
   }
   if(!url.startsWith(base))return;
-  if(url.startsWith(base+'home/index.html')){
-    if(c!==view?.webContents)return;
-    connected();
-    if(afterLogin&&c===view?.webContents){
-      afterLogin=false;
-      const next=destination;
-      destination='tasks';
-      resumeAfterLogin=next==='tasks';
-      setTimeout(()=>{if(!c.isDestroyed()&&c.getURL().startsWith(base+'home/index.html')&&next!=='home')open(next,!visible);},650);
-    }
-  }
+  if(c!==view?.webContents)return;
+  guardNavigation(c,url);
+  if(taskUrl(url)){afterLogin=false;destination='tasks';return;}
+  if(!homeUrl(url)&&!(centerUrl(url)&&handoff?.next==='tasks'))return;
+  connected();
+  afterLogin=false;destination='tasks';
+  const trip=handoff;
+  if(!trip||trip.failed||trip.nextTimer)return;
+  // The provider finishes writing session state on its landing page.
+  trip.nextTimer=setTimeout(()=>{
+    if(handoff!==trip||c.isDestroyed()||taskUrl(c.getURL())||
+        !(homeUrl(c.getURL())||centerUrl(c.getURL())))return;
+    open(trip.next,!visible,trip);
+  },650).unref();
 }
 function trusted(url){
   try{
@@ -119,14 +153,14 @@ function sync(){
     return {id:entry.id,title:catalog[key]?.title||(key==='paper'?'题块评阅':'平台业务'),active:c===selected};
   });
   const key=p&&(!p.loading?pageKey(selected.getURL()):'')||p?.key;
-  const data={visible,revision:++revision,active:key,tabs,ready:pages().some(w=>allowed(w.getURL())),
+  const data={visible,handoff:handoff?(handoff.failed?'failed':'pending'):null,goal:handoff?.next,revision:++revision,active:key,tabs,ready:pages().some(w=>allowed(w.getURL())),
     loading:p?.loading,error:!!p?.error,login:key==='login',canBack:!!selected?.navigationHistory.canGoBack()};
-  for(const [c,entry] of panes)if(!c.isDestroyed()&&(c!==selected||!visible||entry.loading||entry.error))entry.view.setVisible(false);
+  for(const [c,entry] of panes)if(!c.isDestroyed()&&(handoff||c!==selected||!visible||entry.loading||entry.error))entry.view.setVisible(false);
   emit('cloud',data);
 }
 function layout(b){
   const p=panes.get(selected);
-  if(!p||p.loading||p.error||!visible||b.revision!==revision||!host||host.isDestroyed())return;
+  if(handoff||!p||p.loading||p.error||!visible||b.revision!==revision||!host||host.isDestroyed())return;
   if(![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<80||b.height<80)return;
   const ratio=host.webContents.getZoomFactor(),[w,h]=host.getContentSize();
   const x=Math.max(0,Math.round(b.x*ratio)),y=Math.max(0,Math.round(b.y*ratio));
@@ -141,7 +175,7 @@ function layout(b){
 // A fill request belongs to one visible, first-party login document. Popups and
 // third-party sign-in verification frames have neither a bridge nor a saved secret.
 function canFill(c,frame,p){
-  return !!p&&!clearing&&!busy()&&visible&&selected===c&&view?.webContents===c&&
+  return !!p&&!handoff&&!clearing&&!busy()&&visible&&selected===c&&view?.webContents===c&&
     !c.isDestroyed()&&!p.loading&&!p.error&&p.view.getVisible()&&frame&&frame===c.mainFrame&&
     isAccountPage(frame.url)&&isAccountPage(c.getURL())&&account.has();
 }
@@ -221,7 +255,13 @@ function createPane(options={},key='more'){
   c.on('will-navigate',block);c.on('will-redirect',block);
   c.setWindowOpenHandler(({url})=>{
     if(!trusted(url)&&url!=='about:blank')return {action:'deny'};
-    if(!visible||busy())return {action:'deny'};
+    if(!visible||busy()||handoff||c!==selected)return {action:'deny'};
+    if(afterLogin&&(homeUrl(url)||centerUrl(url))&&view?.webContents){
+      const main=view.webContents;
+      guardNavigation(main,url);
+      main.loadURL(url).catch(()=>{if(handoff)failHandoff();});
+      return {action:'deny'};
+    }
     return {action:'allow',createWindow:opts=>{
       const v=createPane(opts,pageKey(url)||'more');
       present(v.webContents);
@@ -230,11 +270,14 @@ function createPane(options={},key='more'){
   });
   c.once('destroyed',()=>removePane(c));
   c.on('did-start-navigation',(_,url,inPage,mainFrame)=>{
-    if(!mainFrame||inPage||!panes.has(c))return;
+    if(!mainFrame||!panes.has(c))return;
+    guardNavigation(c,url);
+    if(inPage)return;
     p.epoch=(p.epoch||0)+1;p.loading=true;p.error=false;p.fill=null;p.replaceOnFill=false;
     p.key=pageKey(url)||p.key;
     if(c===selected)sync();
   });
+  c.on('did-redirect-navigation',(_,url,inside,main)=>{if(main)guardNavigation(c,url);});
   c.on('did-navigate-in-page',(_,url,mainFrame)=>{
     if(!mainFrame||!panes.has(c))return;
     p.key=pageKey(url)||p.key;
@@ -246,38 +289,50 @@ function createPane(options={},key='more'){
     const url=c.getURL();
     if(!trusted(url))return;
     try{
+      guardNavigation(c,url);
       const login=pageKey(url)==='login';
       await c.insertCSS(style+(login?'\n'+signInStyle:''),{cssOrigin:'user'});
       if(c.isDestroyed()||p.epoch!==epoch)return;
-      p.key=pageKey(url)||p.key;p.loading=false;
+      p.key=pageKey(c.getURL())||p.key;p.loading=false;
       sync();
-    }catch{if(p.epoch===epoch){p.error=true;p.loading=false;sync();}}
+    }catch{if(p.epoch===epoch)loadFailed();}
   });
   c.on('did-finish-load',()=>{if(panes.has(c)){onRoute(c);refresh();}});
-  c.on('did-fail-load',(_,code,msg,url,main)=>{if(main&&code!==-3&&panes.has(c)){p.loading=false;p.error=true;publish({loading:false});sync();}});
-  c.on('render-process-gone',()=>{if(panes.has(c)){p.error=true;p.loading=false;sync();}});
+  function loadFailed(){
+    if(!panes.has(c))return;
+    p.loading=false;p.error=true;
+    if(handoff&&c===view?.webContents){failHandoff();return;}
+    publish({loading:false});sync();
+  }
+  c.on('did-fail-load',(_,code,msg,url,main)=>{if(main&&code!==-3)loadFailed();});
+  c.on('render-process-gone',loadFailed);
   return pane;
 }
-function open(key='resume',background=false){
+function open(key='resume',background=false,trip=null){
   if(busy()){
     emit('notice','任务进行中，请先完成或停止，再切换平台功能。');return;
   }
   configure();
   if(!started){started=true;setInterval(refresh,1800).unref();}
   if(key==='resume'){
+    if(handoff&&view){present(view.webContents);return;}
     const previous=pages().find(c=>allowed(c.getURL()))||selected||view?.webContents;
     if(previous){present(previous);return;}
     key=desk.connected?'tasks':'login';
   }
   if(!Object.hasOwn(routes,key))return;
-  if(!background&&!desk.connected&&key!=='login'){
+  if(handoff&&(!trip||key!=='tasks')){
+    finishHandoff();publish({loading:false});
+  }
+  if(!background&&!desk.connected&&key!=='login'&&!trip){
     destination=key;
     key='login';
   }else if(!background&&key==='login')destination='tasks';
-  if(key==='login')afterLogin=true;
+  afterLogin=key==='login';
+  clearTimeout(loadTimer);
   if(key==='tasks'){
     publish({loading:true});
-    setTimeout(()=>{if(desk.loading)publish({loading:false})},12000).unref();
+    if(!handoff)loadTimer=setTimeout(()=>{if(desk.loading&&!handoff)publish({loading:false});},12000).unref();
   }
   if(!view||view.webContents.isDestroyed())view=createPane({},key);
   selected=view.webContents;
@@ -289,7 +344,7 @@ function open(key='resume',background=false){
     if(url.split('#')[0]!==selected.getURL().split('#')[0])p.loading=true;
     selected.loadURL(url).catch(()=>{});
   }else if(key==='tasks')refresh();
-  if(!background)present(selected);
+  if(!background&&!trip)present(selected);
   else sync();
 }
 function register(send,back,isBusy,mainWindow){
@@ -310,6 +365,20 @@ function register(send,back,isBusy,mainWindow){
     if(key==='state'){sync();return;}
     if(!selected||!visible||busy())return;
     const c=selected;
+    if(handoff){
+      if(!handoff.failed)return;
+      if(key==='retry'){
+        const next=handoff.next;
+        startHandoff(next);
+        if(c.getURL()===base+routes[next][1])c.reload();
+        else open(next,false,handoff);
+      }else if(key==='inspect'){
+        const next=handoff.next;
+        finishHandoff();afterLogin=false;
+        open(next);
+      }
+      return;
+    }
     if(key==='link')hide(true);
     else if(key==='back'&&c.navigationHistory.canGoBack())c.navigationHistory.goBack();
     else if(key==='reload'){const p=panes.get(c);p.error=false;p.loading=true;sync();c.reload();}
@@ -322,8 +391,8 @@ function register(send,back,isBusy,mainWindow){
 }
 function restore(){
   if(fs.existsSync(flag())&&!view){
-    open('tasks',true);
-    setTimeout(()=>{if(desk.loading)publish({loading:false})},12500).unref();
+    startHandoff('tasks');
+    open('tasks',true,handoff);
   }
 }
 async function page(op,arg={}){
@@ -376,30 +445,33 @@ function bringTaskIntoView(title) {
   node.animate([{backgroundColor:'#b3dff4',boxShadow:'0 0 0 6px #b3dff4'},{backgroundColor:'transparent',boxShadow:'none'}],{duration:2600});
   return true;
 }
-const listed=(c,key)=>c.getURL().split('?')[0]===base+routes[key][1];
+const listed=(c,key)=>key==='tasks'?taskUrl(c.getURL()):c.getURL().split('?')[0]===base+routes[key][1];
 async function readList(kind,quiet=false){
   if(!['tasks','monitor'].includes(kind))throw Error('请指定要同步的列表。');
-  const target=pages().find(w=>listed(w,kind));
+  const trip=handoff;
+  const target=trip?view?.webContents:pages().find(w=>listed(w,kind));
+  const epoch=panes.get(target)?.epoch;
+  if(trip&&(!target||!listed(target,kind)))return [];
   if(!target)throw Error('请先在平台中打开「'+routes[kind][0]+'」，选择学期和考试后再读取。');
   const rows=await target.executeJavaScript('('+visibleRows.toString()+')('+JSON.stringify(kind)+')');
-  if(target.isDestroyed()||!panes.has(target)||!listed(target,kind))return [];
+  if(target.isDestroyed()||!panes.has(target)||panes.get(target).epoch!==epoch||trip!==handoff||!listed(target,kind))return [];
   if(rows==='expired'){
     resetSession(true);
     if(target===view?.webContents&&listed(target,kind))open('login',!visible);
     if(!quiet)throw Error('智慧教育云登录已过期，请重新登录。');
     return [];
   }
-  if(rows==='empty'){
-    connected({[kind]:[],loading:false});
-    if(kind==='tasks'&&resumeAfterLogin&&!busy()){resumeAfterLogin=false;if(visible)hide();}
-    return [];
+  if(rows==='empty'||Array.isArray(rows)&&rows.length){
+    const result=rows==='empty'?[]:rows;
+    connected({[kind]:result,loading:false});
+    if(kind==='tasks'&&trip&&trip.next==='tasks'){
+      finishHandoff();afterLogin=false;
+      if(visible)hide();else sync();
+    }
+    return result;
   }
   if(!Array.isArray(rows))return [];
-  if(rows.length){
-    const wasLoading=desk.loading;
-    connected({[kind]:rows,loading:false});
-    if(kind==="tasks" && wasLoading && resumeAfterLogin && !busy()){resumeAfterLogin=false;if(visible)hide();}
-  }else if(!quiet)throw Error('当前页面没有可读取的数据。请检查筛选条件，或在平台内直接查看。');
+  if(!quiet)throw Error('当前页面没有可读取的数据。请检查筛选条件，或在平台内直接查看。');
   return rows;
 }
 async function refresh(){
@@ -448,6 +520,7 @@ function updateProgress(binding,progress){
   if(binding&&desk.paper?.binding===binding)publish({paper:{...desk.paper,...progress}});
 }
 function close(){
+  finishHandoff();clearTimeout(loadTimer);
   visible=false;
   for(const c of pages()){removePane(c);c.close();}
   view=selected=null;

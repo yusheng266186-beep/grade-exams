@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s);
 const stage=$('#stage'),bar=$('#bar'),dock=$('#dock'),modal=$('#modal');
 const enc=x=>String(x??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const I=id=>icons[id]||'';
-const btn=(cmd,label,icon='',cls='',off=false,title='')=>`<button data-cmd="${enc(cmd)}" class="${cls}" ${off?'disabled':''} ${title?'title="'+enc(title)+'" aria-label="'+enc(title)+'"':''}>${I(icon)}${enc(label)}</button>`;
+const btn=(cmd,label,icon='',cls='',off=false,title='')=>`<button data-cmd="${enc(cmd)}" class="${cls}" ${off?'disabled':''} ${title?'data-tip="'+enc(title)+'" aria-label="'+enc(title)+'"':''}>${I(icon)}${enc(label)}</button>`;
 const chip=(v,style='')=>`<span class="chip ${style}">${enc(v)}</span>`;
 const actions=(...xs)=>'<div class="actions">'+xs.join('')+'</div>';
 const pair=(name,v)=>`<div class="pair"><span>${enc(name)}</span><b>${enc(v)}</b></div>`;
@@ -80,6 +80,7 @@ function field(name,prop,kind='text',hint='',lock=false,extra=''){
   if(Array.isArray(kind))control=`<select ${attrs}>${kind.map(x=>{const [val,t]=Array.isArray(x)?x:[x,x];return `<option value="${enc(val)}" ${String(val)===String(v)?'selected':''}>${enc(t)}</option>`}).join('')}</select>`;
   else if(kind==='area')control=`<textarea rows="3" ${attrs} placeholder="${enc(hint)}">${enc(v)}</textarea>`;
   else control=`<input type="${kind}" ${attrs} value="${enc(v)}" placeholder="${enc(hint)}">`;
+  if(kind==='number')return controls.quantity(name,prop,control,lock||sample()||busy());
   return `<label class="field"><span>${enc(name)}</span>${control}</label>`;
 }
 function renderBar(){
@@ -120,7 +121,7 @@ function onlineTable(){
   if(!rows.length)return blank('clipboard-list',all.length?'没有符合筛选条件的任务':'未读取到本学期的任务',all.length?'更改考试名称或取消未完成筛选。':'进入平台核对学期、月份、考试状态与账号权限。',btn('cloud:tasks','打开阅卷任务','arrow-up-right'));
   return `<div class="task-list">${rows.map(({t:[title,subject,date,status],i})=>`<article class="task-tile">
     <div class="task-heading"><span class="tile-icon">${I('file-pen-line')}</span>
-      <div class="grow"><h3 title="${enc(title)}">${enc(title)}</h3><small>${enc(subject)}　·　${enc(date)}</small></div>
+      <div class="grow"><h3 data-tip="${enc(title)}">${enc(title)}</h3><small>${enc(subject)}　·　${enc(date)}</small></div>
       ${chip(status,['已完成','已结束'].includes(status)?'good':'')}</div>
     <div class="task-actions">${btn('ref:task:'+i,'试卷与答案','file-text','small',busy())+btn('pick:'+i,'定位考试','arrow-up-right','small',busy())}</div>
     </article>`).join('')}</div>`;
@@ -139,7 +140,7 @@ function onlineDesk(){
     <section class="panel task-panel">
       <div class="task-toolbar"><div class="tabs">
       ${btn('onlineTab:tasks','阅卷任务','clipboard-list',monitor?'':'chosen')+btn('onlineTab:monitor','评阅监控','activity',monitor?'chosen':'')}</div>
-      ${!monitor?`<div class="task-filter"><input id="taskQuery" placeholder="搜索考试或科目" value="${enc(state.taskQuery)}" aria-label="搜索考试名称或科目"><label class="row sub"><input type="checkbox" id="undone" ${state.undone?'checked':''}>只看未完成</label></div>`:''}
+      ${!monitor?`<div class="task-filter">${controls.search('taskQuery',state.taskQuery,'搜索考试或科目')}<label class="row sub"><input type="checkbox" id="undone" ${state.undone?'checked':''}>只看未完成</label></div>`:''}
       ${btn('cloud:'+(monitor?'monitor':'tasks'),monitor?'切换考试':'学期与月份','sliders-horizontal','small',busy())}</div>
       <div id="tasksTable">${onlineTable()}</div>
     </section>
@@ -150,7 +151,7 @@ function onlineDesk(){
     </div>`;
 }
 function school(){
-  return '<button class="school" data-cmd="about" title="关于自动阅卷"><img src="assets/school-crest.png" width="62" height="62" alt="荣县第一中学校徽"><span>荣县第一中学<small>智慧教育云 · 教师工作台</small></span></button>';
+  return '<button class="school" data-cmd="about" data-tip="关于自动阅卷" aria-label="关于自动阅卷"><img src="assets/school-crest.png" width="62" height="62" alt="荣县第一中学校徽"><span>荣县第一中学<small>智慧教育云 · 教师工作台</small></span></button>';
 }
 function about(){
   dialog('关于自动阅卷','<div class="about"><img src="assets/school-crest-full.png" width="142" height="142" alt="荣县第一中学校徽"><h2>荣县第一中学</h2><p>自动阅卷　·　'+enc(env.version)+'</p><small>智慧教育云在线阅卷与成绩复核</small></div>',btn('settings','账号与设置','settings')+btn('close','完成','check','primary'));
@@ -256,16 +257,38 @@ function limitDesc(){
 function batchSummary(){
   return chip(d().total&&d().count===d().total?'已批完':C().batch+' 份 / 批　·　'+limitDesc(),d().total&&d().count===d().total?'good':'');
 }
-const pct=(a,b)=>b?Math.min(100,Math.round(100*a/b)):0;
-const progress=(a,b)=>`<div class="progress"><i id="progressbar" style="width:${pct(a,b)}%"></i></div><div class="spread"><small id="progressText">已阅 ${a} / ${b??'—'} 份</small><small id="percent">${pct(a,b)}%</small></div>`;
+const pct=(a,b)=>!b?0:a>=b?100:Math.min(99.9,Math.round(1000*a/b)/10);
+const tracking=()=>['trial','once','full','revision','audit'].includes(state.active);
+function taskMeter(){
+  const {stage,detail,percent}=state.activity||{};
+  return `<div class="task-meter">
+    <div class="spread"><strong id="taskStage" role="status">${enc(stage||'正在核对任务')}</strong>
+    <b id="taskPercent">${percent||0}%</b></div>
+    <div id="taskMeter" class="progress" role="progressbar" aria-label="本次任务" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent||0}">
+      <i style="width:${percent||0}%"></i></div>
+    <div class="spread"><small id="taskDetail">${enc(detail||'正在读取答卷进度')}</small>
+    <small id="confirmedCount">本题已阅 ${d().count} / ${d().total??'—'} 份</small></div>
+  </div>`;
+}
+function updateMeter(data){
+  state.activity=data;
+  const meter=$('#taskMeter');if(!meter)return;
+  meter.setAttribute('aria-valuenow',data.percent);
+  meter.setAttribute('aria-valuetext',data.stage+'，'+data.detail+'，'+data.percent+'%');
+  meter.firstElementChild.style.width=data.percent+'%';
+  $('#taskStage').textContent=data.stage;
+  $('#taskDetail').textContent=data.detail;
+  $('#taskPercent').textContent=data.percent+'%';
+}
+const progress=(a,b)=>`<div class="progress" aria-hidden="true"><i id="progressbar" style="width:${pct(a,b)}%"></i></div><div class="spread"><small id="progressText">已阅 ${a} / ${b??'—'} 份</small><small id="percent">${pct(a,b)}%</small></div>`;
 function runView(){
   const x=d(),c=C(),logs=state.logs.length?state.logs:x.lastRun?.logs||[],frozen=busy();
   const finished=x.total&&x.count===x.total;
   return head(names[x.kind],'批阅工作台',x.job.exam?x.job.exam+'　·　第 '+J().question+' 题　·　满分 '+J().maxScore+' 分':'先在题目与进度中填写考试信息。',actions(btn('go:rubric','查看细则','file-text'),btn('go:records','成绩与复核','arrow-right','primary')))+
   `<div class="split run-grid">
-    ${panel('阅卷进度',progress(x.count,x.total)+sm+
+    ${panel(tracking()?'本次任务':'阅卷进度',(tracking()?taskMeter():progress(x.count,x.total))+sm+
     `<div class="runs">${btn('run:trial',online()?'拉卷试评':'试评一批','flask-conical','',frozen||finished)+btn('run:once',online()?'提交一批':'正式一批','file-check-2','',frozen||finished)+btn('run:full',online()?'连续阅卷':'连续批阅','play','primary',frozen||finished)}</div>
-    <p class="hint">${sample()?'体验作业使用虚构样卷。':frozen?'请保持网络稳定，等待当前任务完成。':guide.nextHint(x)}<br>试评不提交。${online()?'正式批阅会向智慧教育云提交成绩。':'正式成绩保存在本机。'}结卷后自动分层抽查。</p>
+    <p class="hint">${tracking()?'按实际完成的评阅步骤更新，等待模型返回时会停留。':sample()?'体验作业使用虚构样卷。':frozen?'请保持网络稳定，等待当前任务完成。':guide.nextHint(x)}<br>试评不提交。${online()?'正式批阅会向智慧教育云提交成绩。':'正式成绩保存在本机。'}结卷后自动分层抽查。</p>
     ${x.pendingCount?sm+tip('有 '+x.pendingCount+' 份待核对','先查回核对，程序不会自动重交。'):''}
     <div class="card-foot">${actions(btn('run:verify','查回核对','refresh-cw','small',frozen),btn('run:audit','分层抽查','scan-eye','small',frozen||!x.count),
         !sample()?btn('run:revision','变更回评','list-restart','small',frozen||!x.checked||!!x.audit):'',x.pendingCount?btn('run:void','核销未入账','history','small',frozen):'') }</div>`,'<span id="batchSummary">'+batchSummary()+'</span>','run-progress')}
@@ -280,7 +303,7 @@ function chart(rows){
   if(!vals.length)return '';
   const bins={};for(const v of vals)bins[v]=(bins[v]||0)+1;
   const max=Math.max(...Object.values(bins));
-  return panel('分数分布',`<div class="distribute">${Object.keys(bins).map(Number).sort((a,b)=>a-b).map(k=>`<div title="${k} 分 · ${bins[k]} 份"><span>${bins[k]}</span><i style="height:${Math.max(6,bins[k]*90/max)}px"></i><span>${k}</span></div>`).join('')}</div>`,
+  return panel('分数分布',`<div class="distribute">${Object.keys(bins).map(Number).sort((a,b)=>a-b).map(k=>`<div data-tip="${k} 分 · ${bins[k]} 份"><span>${bins[k]}</span><i style="height:${Math.max(6,bins[k]*90/max)}px"></i><span>${k}</span></div>`).join('')}</div>`,
     chip('均分 '+(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(2)+'　·　'+vals.length+' 份'));
 }
 function filteredRecords(){
@@ -301,7 +324,7 @@ function records(){
   const help={trial:'试评不提交成绩。打开答卷，先核对原图、分项和评语，再决定是否开评。',pending:'请先查回核对。确认平台未入账后，才可核销待核记录。',review:'先查看抽查结论。争议卷请到「待裁定」逐份核对。',issue:'请对照原图和各评依据。只有教师确认实际分数后才会改分。'};
   return head('教师终审','成绩与复核',help[k]||'点开答卷可对照原图、一二三评的分项依据和抽查结论。',controls)+
     `<div class="boxes">${stat('已核对',x.checked,'本机正式记录','份')+stat('争议三评',x.rows.filter(r=>r.result?.c).length,'含分项差异','份')+stat('分层抽查',x.audit?.rows.length||0,'含平台已阅记录','份')+stat('待教师核实',x.issueCount,'原分保留至教师裁定','份')}</div>
-    ${panel('',`<div class="spread records-tools"><div class="tabs">${tabs.map(([key,text,n])=>btn('tab:'+key,text+' '+n,'',k===key?'chosen':'')).join('')}</div><div style="width:188px"><input id="search" aria-label="查找答卷" placeholder="查找答卷或状态" value="${enc(state.filter)}"></div></div>${sm}
+    ${panel('',`<div class="spread records-tools"><div class="tabs">${tabs.map(([key,text,n])=>btn('tab:'+key,text+' '+n,'',k===key?'chosen':'')).join('')}</div><div style="width:188px">${controls.search('search',state.filter,'查找答卷或状态')}</div></div>${sm}
     <div id="recordTable">${filteredRecords()}</div>${sm}
     ${actions(btn('run:audit','开始或继续抽查','scan-eye','',busy()||!x.count),btn('run:teacher','教师裁定','pen-line','',busy()||!x.issueCount),btn('run:verify','查回核对','check-check','',busy()),online()?btn('history','平台已阅清单','list-checks','',busy()):'')}`)}
     ${chart(x.rows)}`;
@@ -341,6 +364,7 @@ function render(animate=false,dir=1){
   renderBar();renderDock();
   stage.className=state.page==='home'?'landing':'';
   stage.innerHTML=({home:landing,source,rubric,run:runView,records,cloud:portal})[state.page]();
+  controls.refresh(stage);
   stage.scrollTop=animate?0:inside;
   if(!animate&&criteriaTop&&stage.querySelector('.criteria-list'))stage.querySelector('.criteria-list').scrollTop=criteriaTop;
   if(animate){window.scrollTo(0,0);stage.focus({preventScroll:true});if(!calm())stage.animate([{opacity:0,transform:'translate('+dir*50+'px,6px)'},{opacity:1,transform:'none'}],{duration:410,easing:'cubic-bezier(.2,.78,.22,1)'});}
@@ -372,11 +396,13 @@ async function accountDialog(fromLogin){
   const saved=state.cloud?.remembered;
   let form,saving=false;
   dialog(saved?'更新本机账号和密码':'记住账号和密码',
-    `<form id="localAccount" class="col" autocomplete="off">
+    `<form id="localAccount" class="col" autocomplete="off" novalidate>
       <div class="login-memory"><span class="tile-icon">${I('shield-check')}</span>
       <div><h3>智慧教育云 · 仅此设备</h3><small>由系统加密保存，仅填入 www.istudyway.com.cn 官方登录页。验证码和扫码验证仍由你完成。</small></div></div>
       <label class="field"><span>智慧教育云账号</span><input id="localName" autocomplete="off" placeholder="请输入账号" maxlength="256" spellcheck="false" required></label>
-      <label class="field"><span>密码</span><input id="localPassword" type="password" autocomplete="off" placeholder="请输入密码" maxlength="512" required></label>
+      <div class="field"><label for="localPassword">密码</label>
+      <div class="password-box"><input id="localPassword" type="password" autocomplete="off" placeholder="请输入密码" maxlength="512" required>
+      <button type="button" class="inside" aria-label="显示密码" aria-pressed="false" data-reveal>${I('eye')}</button></div></div>
       <small>${saved?'保存后将替换原账号和密码。':''}同一系统用户可以使用自动填入。请勿在公用电脑上保存。可在「账号与设置」中随时忘记。</small>
       <div class="warn" id="accountError" role="alert" hidden></div>
     </form>`,
@@ -387,10 +413,21 @@ async function accountDialog(fromLogin){
     });
   form=$('#localAccount');
   $('#localName').focus();
+  form.oninput=()=>{
+    form.querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');
+    if(!saving)$('#accountError').hidden=true;
+  };
   form.onsubmit=async e=>{
     e.preventDefault();
     if(saving||!modal.open)return;
     const submit=$('#storeAccount'),error=$('#accountError');
+    const missing=!$('#localName').value.trim()?$('#localName'):!$('#localPassword').value?$('#localPassword'):null;
+    if(missing){
+      error.className='warn';error.hidden=false;
+      error.textContent=missing.id==='localName'?'请填写智慧教育云账号。':'请填写密码后再保存。';
+      missing.setAttribute('aria-invalid','true');missing.setAttribute('aria-describedby','accountError');
+      missing.focus();return;
+    }
     saving=true;submit.disabled=true;
     error.className='sub';error.hidden=false;
     error.textContent=env.platform==='darwin'?'正在加密保存。如果 macOS 提示访问钥匙串，请核对应用名称后授权。':'正在使用系统加密保存…';
@@ -413,7 +450,7 @@ function settings(){
   dialog('账号与设置',`<div class="col account-settings">
   ${online()&&state.returnToMaterials===d().id?btn('ref:open','返回试卷与答案','arrow-left','small'):''}
   <div class="spread guide-link"><div><h3>使用指南</h3><small>登录、模型选择、并发数、试评与查回</small></div>${btn('guide:0','查看指南','book-open','primary')}</div>
-  ${['doubao','codebuddy'].map(k=>`<div class="spread service-row"><div class="row"><span class="tile-icon">${I(k==='doubao'?'cloud':'square-arrow-out-up-right')}</span><div><h3>${names[k]}</h3><small>${ok[k]?'已内置 '+(k==='doubao'?'2.40.2':'2.191.3'):'组件缺失'} · ${k==='doubao'?'扫码登录':'官方交互登录'}</small></div></div>${btn('auth:'+k,k==='doubao'?'扫码登录':'登录 / 管理','log-in','',busy()||!ok[k])}</div>`).join('')}
+  ${['doubao','codebuddy'].map(k=>`<div class="spread service-row"><div class="row"><span class="tile-icon">${I(k==='doubao'?'cloud':'square-arrow-out-up-right')}</span><div><h3>${names[k]}</h3><small>${ok[k]?'已内置 '+(k==='doubao'?'2.40.2':'2.191.3'):'组件缺失'} · ${k==='doubao'?'豆包扫码':'微信扫码'}</small></div></div>${btn('auth:'+k,'扫码登录','scan-line','',busy()||!ok[k])}</div>`).join('')}
   <details class="service-list"><summary>查看可选模型与思考强度</summary>
   <p>日常建议 DeepSeek V4.1 Flash · high。多步推导可试 max。选好服务后，在批阅工作台做识图预检。</p>
   ${['doubao','codebuddy'].map(k=>'<h3>'+names[k]+'</h3><small>'+(k==='doubao'?'high、xhigh、max':'high、max（Hy4 仅 high）')+'</small>'+guide.modelsList(k)).join('')}</details>
@@ -425,12 +462,24 @@ function settings(){
     ${actions(btn('cloudAccount:settings',state.cloud?.remembered?'更新':'设置','','small',busy()),state.cloud?.remembered?btn('askForget','忘记','','quiet small',busy()):'')}
   </div>
   <small>智慧教育云、豆包和 CodeBuddy 分别管理登录。共享设备使用后请清除登录状态。</small>
-  ${line}<div class="spread"><h3>阅读与动效</h3><label class="row"><input id="calm" type="checkbox" ${document.body.classList.contains('calm')?'checked':''}>静读模式</label></div>
+  ${line}<div class="spread"><h3>阅读与动效</h3><label class="row"><input id="calm" type="checkbox" role="switch" ${document.body.classList.contains('calm')?'checked':''}>静读模式</label></div>
   <small>默认跟随系统的减少动态效果设置。静读模式会关闭切页、抽屉与按钮动画。</small>
   <div class="spread">${btn('about','自动阅卷 '+env.version,'info','small quiet')}<span class="sub">${ok.node?'Node 24.22.3 已内置':'Node 缺失'}</span>${btn('folder:root','作业目录','folder-open','small')}</div>
   <small>答卷原图、评分依据和记录保存在本机作业目录。正式使用前请确认学生资料可以由所选服务处理。平台账户和模型额度由对应服务提供。</small></div>`,'','drawer');
 }
-async function auth(k,terminal=false){
+async function auth(k,terminal=false,switching=false){
+  if(k==='codebuddy'){
+    dialog('CodeBuddy CLI · 微信扫码登录',`<div class="qr-login">
+      <div class="qr-card" id="qrBox" data-engine="codebuddy"><span class="status busy">正在检查登录状态</span></div>
+      <div aria-live="polite"><h2 id="qrTitle">用微信扫码授权</h2>
+        <p id="qrInfo">正在连接 CodeBuddy 国内站。已有有效登录时会直接沿用，首次登录请用微信扫码并在手机上确认。</p>
+        <p class="hint" id="qrAgreement">登录即表示已阅读并同意腾讯的${btn('cbTerms:service','用户服务协议','','inline-link')}和${btn('cbTerms:privacy','隐私政策','','inline-link')}。</p>
+      </div></div>`,btn('settings','返回设置','arrow-left')+btn('auth:codebuddy','重新获取','refresh-cw','primary'),'qr-window',()=>{
+        const box=$('#qrBox');if(box)box.replaceChildren();call('authClose');
+      });
+    await call('auth',{engine:k,switching});
+    return;
+  }
   if(k==='doubao'&&!terminal){
     dialog('豆包 CLI · 扫码登录',`<div class="qr-login">
       <div class="qr-card" id="qrBox"><span class="status busy">正在检查登录状态</span></div>
@@ -526,7 +575,7 @@ async function ask(mode){
 async function start(mode){
   if(busy()||!modal.open||state.review?.mode!==mode||($('#consent')&&!$('#consent').checked))throw Error('请先核对并确认。');
   const {review}=state.review;state.review=null;
-  close();await save();state.logs=[];state.active=mode;
+  close();await save();clearTimeout(toastTimer);$('#toast').hidden=true;state.logs=[];state.activity=null;state.active=mode;
   try{await use('start',{mode,ok:true,review});state.page='run';render(true);}
   catch(e){state.active=null;render();throw e;}
 }
@@ -547,6 +596,8 @@ async function command(cmd){
     case 'about':return about();
     case 'settings':return settings();
     case 'auth':return auth(arg);
+    case 'cbTerms':return call('cbTerms',{privacy:arg==='privacy'});
+    case 'cbSwitch':return auth('codebuddy',false,true);
     case 'authTerminal':return auth('doubao',true);
     case 'guide':return guide.entry(Number(arg));
     case 'quality':
@@ -664,15 +715,22 @@ async function onDeskEvent({type,data}){
   if(type==='showCloud'&&!busy()&&!modal.open)return command('cloud:resume');
   if(type==='terminal'){term?.write(data);return;}
   if(type==='loginQr'&&modal.open&&$('#qrBox')){
-    $('#qrBox').innerHTML='<img alt="豆包官方登录二维码">';
+    const cb=$('#qrBox').dataset.engine==='codebuddy';
+    $('#qrBox').innerHTML=cb?'<img alt="CodeBuddy 官方微信授权二维码" draggable="false">':'<img alt="豆包官方登录二维码">';
+    if(cb)$('#qrInfo').textContent='请用微信扫一扫，在手机上核对并确认授权给 CodeBuddy CLI。二维码失效时可重新获取。';
     $('#qrBox img').src=data;
     return;
   }
   if(type==='authEnd'){
     if(modal.open&&$('#qrBox')){
       $('#qrBox').innerHTML=I(data===0?'circle-check':'circle-alert');
-      $('#qrTitle').textContent=data===0?'豆包已登录':'登录未完成';
-      $('#qrInfo').textContent=data===0?'当前会话已可使用。回到评分设置，选择模型后可进行识图预检。':'请检查网络和授权状态，再次获取二维码或使用终端扫码。';
+      const cb=$('#qrBox').dataset.engine==='codebuddy';
+      if(cb){
+        $('#qrAgreement').hidden=true;
+        if(data===0)modal.querySelector('.dialog-foot').innerHTML=btn('cbSwitch','切换账号','refresh-cw')+btn('settings','返回设置','arrow-left','primary');
+      }
+      $('#qrTitle').textContent=data===0?(cb?'CodeBuddy':'豆包')+' 已登录':'登录未完成';
+      $('#qrInfo').textContent=data===0?'当前会话已可使用。回到评分设置，选择模型后可进行识图预检。':cb?'授权未完成或二维码已失效。请检查网络后重新获取。':'请检查网络和授权状态，再次获取二维码或使用终端扫码。';
       return;
     }
     if($('#termStatus'))$('#termStatus').textContent=data===0?'登录窗口已结束，可进行识图预检。':'官方登录已结束，请核对账号状态或重试。';
@@ -700,14 +758,21 @@ async function onDeskEvent({type,data}){
     box.querySelector('.empty-log')?.remove();
     const el=document.createElement('div');el.textContent=data;box.append(el);if(box.children.length>160)box.firstChild.remove();box.scrollTop=box.scrollHeight;
   }
+  if(type==='activity'&&tracking()){updateMeter(data);return;}
   if(type==='progress'&&d()){
     Object.assign(d(),data);
+    if($('#confirmedCount'))$('#confirmedCount').textContent='本题已阅 '+data.count+' / '+data.total+' 份';
     const n=pct(data.count,data.total);
     if($('#percent')){$('#percent').textContent=n+'%';$('#progressbar').style.width=n+'%';$('#progressText').textContent='已阅 '+data.count+' / '+data.total+' 份';}
   }
   if(type==='question'){state.d=await use('get');questionDialog(data);}
   if(type==='finished'){
-    state.active=null;close();env.list=await call('list');
+    if(data.ok&&tracking()&&state.activity&&$('#taskMeter')){
+      updateMeter({percent:100,stage:modes[data.mode]+'完成',detail:data.mode==='trial'?'已保存试评，未提交成绩':'结果已保存'});
+      // Let the last real event paint before moving to the results screen.
+      if(!calm())await new Promise(resolve=>setTimeout(resolve,420));
+    }
+    state.active=null;state.activity=null;close();env.list=await call('list');
     if(data.id===d()?.id)state.d=await use('get');
     if(state.page==='run'&&data.ok&&['trial','once','full','audit','teacher'].includes(data.mode)){
       state.page='records';state.tab=data.mode==='trial'?'trial':data.mode==='audit'||data.mode==='teacher'?'review':'formal';state.filter='';render(true);
@@ -720,7 +785,7 @@ async function onDeskEvent({type,data}){
   desk.listen(e=>onDeskEvent(e).catch(err=>toast(err.message)));
   document.body.classList.toggle('mac',env.platform==='darwin');
   document.body.classList.toggle('calm',localStorage.getItem('calm')==='1');
-  if(env.active){state.active=env.active.mode;state.logs=env.active.logs;state.d=await call('get',{id:env.active.id});state.page='run';}
+  if(env.active){state.activity=env.active.activity;state.active=env.active.mode;state.logs=env.active.logs;state.d=await call('get',{id:env.active.id});state.page='run';}
   render();
   if(!calm())stage.animate([{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:420,easing:'cubic-bezier(.2,.78,.22,1)'});
   if(env.active?.question)questionDialog(env.active.question);else guide.first();

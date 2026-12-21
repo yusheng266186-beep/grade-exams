@@ -72,7 +72,12 @@ async function grade(rows, agent, progress = () => {}, limits, step = 1, opts = 
   const sentinelMode = opts.sentinelMode || 'third';
   const tolerate = Boolean(opts.toleratePaperError);
   check(Array.isArray(rows) && rows.length > 0 && rows.length <= 30 && rows.every((x, i) => x.id === String(i + 1).padStart(2, '0')), '批次须为 1 至 30 份且编号连续');
-  const runRole = async (role, group) => validate(await agent(role, group), group, limits, step, tolerate);
+  const runRole = async (role, group) => {
+    if (role === 'C') opts.onRole?.('third', group);
+    const scores = validate(await agent(role, group), group, limits, step, tolerate);
+    opts.onRole?.(role, group);
+    return scores;
+  };
   const [A, B] = await Promise.all([runRole('A', rows), runRole('B', rows)]);
   const metaById = new Map(rows.map(x => [x.id, classifyDispute(A.get(x.id), B.get(x.id), sentinelMode)]));
   const disputed = rows.filter(x => metaById.get(x.id).needThird);
@@ -126,6 +131,12 @@ async function screenAndGrade(rows, agent, log = () => {}, limits, step = 1, spl
       pendingRows.push(r);
     }
   }
+  // Map per-shard numbering back to the batch before reporting. Images and
+  // scores never enter the progress channel, even during single-paper retries.
+  const optionsFor = chunk => !opts.onRating ? opts : {
+    ...opts, onRole: (role, group) => opts.onRating(role, group.map(r => chunk[Number(r.id) - 1].id))
+  };
+  if (cachedOut.size) opts.onRating?.('cache', [...cachedOut.keys()]);
   if (cachedOut.size) log('复用已评缓存 ' + cachedOut.size + ' 份（零重复算力消耗）');
   if (pendingRows.length) {
     const chunks = partitionRows(pendingRows, chunkSize, maxShards);
@@ -135,7 +146,7 @@ async function screenAndGrade(rows, agent, log = () => {}, limits, step = 1, spl
     const settled = await Promise.allSettled(
       chunks.map(async chunk => {
         const sub = chunk.map((o, j) => ({ id: String(j + 1).padStart(2, '0'), png: o.png, pngs: o.pngs }));
-        const res = await grade(sub, agent, msg => log('分片(' + chunk.map(x => x.id).join(',') + ') ' + msg), limits, step, opts).catch(e => {
+        const res = await grade(sub, agent, msg => log('分片(' + chunk.map(x => x.id).join(',') + ') ' + msg), limits, step, optionsFor(chunk)).catch(e => {
           if (e.paperId) {
             const orig = chunk[Number(e.paperId) - 1];
             if (orig) e.paperId = orig.id;
@@ -149,6 +160,7 @@ async function screenAndGrade(rows, agent, log = () => {}, limits, step = 1, spl
         });
         if (typeof opts.onCacheUpdate === 'function') opts.onCacheUpdate();
         for (const item of mappedList) cachedOut.set(item.id, item);
+        opts.onRating?.('merged', mappedList.map(r => r.id));
         return mappedList;
       })
     );
@@ -169,10 +181,11 @@ async function screenAndGrade(rows, agent, log = () => {}, limits, step = 1, spl
         const slowSettled = await Promise.allSettled(
           retryRows.map(async row => {
             const sub = [{ id: '01', png: row.png, pngs: row.pngs }];
-            const res = await grade(sub, opts.slowAgent, msg => log('慢审单卷(' + row.id + ') ' + msg), limits, step, { ...opts, toleratePaperError: true });
+            const res = await grade(sub, opts.slowAgent, msg => log('慢审单卷(' + row.id + ') ' + msg), limits, step, { ...optionsFor([row]), toleratePaperError: true });
             const mapped = { ...res[0], id: row.id, slowRetried: true };
             if (cacheMap && row.imgKey) cacheMap.set(row.imgKey, mapped);
             cachedOut.set(row.id, mapped);
+            opts.onRating?.('merged', [row.id]);
             return mapped;
           })
         );

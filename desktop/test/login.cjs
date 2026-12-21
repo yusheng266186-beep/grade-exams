@@ -88,7 +88,15 @@ if(!process.versions.electron){
     const enter=async (n,fill)=>{
       await click('cloudAccount:'+(fill?'login':'settings'));
       await until(()=>js('!!$("#localAccount")'),'save form');
-      if(n===1)await screen('remember');
+      if(n===1){
+        await screen('remember');
+        await js('$("#storeAccount").click()');
+        assert.ok(await js('!$("#accountError").hidden&&document.activeElement.id==="localName"'));
+        await js('$("[data-reveal]").click()');
+        assert.equal(await js('$("#localPassword").type'),'text');
+        await js('$("[data-reveal]").click()');
+        assert.equal(await js('$("#localPassword").type'),'password');
+      }
       await js(`$("#localName").value='example-${n}';$("#localPassword").value='only-for-simulation-${n}';$("#storeAccount").click()`);
       await until(()=>js('!$("#localAccount")||!modal.open'),'save');
       const bytes=fs.readFileSync(file);

@@ -26,7 +26,7 @@ function readCachedPages(cache, rec) {
   return out;
 }
 
-async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, sessionState = null }) {
+async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, sessionState = null, activity }) {
   const info = await page('info');
   const scope = info.scope;
   const call = (op, arg = {}) => page(op, { ...arg, scope, binding: info.binding });
@@ -120,7 +120,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
       }
       return out;
     };
-    await audit({ dir, scope, all, load: loadImg, loadBatch, score: judge, stop, log, policy, split, auditRate, auditBatch: Math.max(1, Math.min(30, n || 12)), chunkSize, mergeMode, sentinelMode });
+    await audit({ dir, scope, all, activity, load: loadImg, loadBatch, score: judge, stop, log, policy, split, auditRate, auditBatch: Math.max(1, Math.min(30, n || 12)), chunkSize, mergeMode, sentinelMode });
   };
 
   const checksum = marks => hash(JSON.stringify([...marks].sort((x, y) => x.id.localeCompare(y.id))));
@@ -223,16 +223,20 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
     log('已达到停批目标 ' + goal + ' 份，没有领卷。');
     return;
   }
+  const planned = Math.min(goal - count, limit === Infinity ? Infinity : curBatch);
+  activity?.begin('grading', planned, formal && count + planned === info.total);
   if (prepare) await prepare();
   const max = formal ? limit : 1;
 
   for (let i = 1; i <= max && !stop.aborted; i++) {
     check();
     const size = nextSize(curBatch, goal - count, policy.source === 'istudyway');
+    const batch = activity?.batch(count - info.count, size, i);
     const snap = await call('read', { n: size, first: i === 1, checksum: prior });
     try {
       stop.throwIfAborted();
       requireOk(snap.rows.length > 0 && snap.rows.length <= size && snap.count === count && count + snap.rows.length <= goal && !snap.rows.some(o => used.has(o.id)), '进度异常或重复答卷');
+      batch?.received(snap.rows.length, limit !== Infinity);
       const rawBudget = (snap.time - 15) * 1000;
       requireOk(rawBudget >= 45000, '倒计时余量不足（剩余不足 60 秒），未填分');
       const begin = Date.now();
@@ -261,6 +265,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
           batchCap: curBatch,
           mergeMode,
           sentinelMode,
+          onRating: batch?.rating,
           evalCache: formal ? evalCache : null,
           onCacheUpdate: formal ? () => saveEvalCache(policy, evalCache) : null,
         });
@@ -330,11 +335,13 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
       records.push(record);
       save();
       if (!formal) {
+        batch?.saved();
         log('试评结束，未填分');
         break;
       }
       stop.throwIfAborted();
       check();
+      batch?.submitting();
       let after;
       try {
         after = await call('submit', { lease: snap.lease, plan, start: count, n: size, deadline });
@@ -350,7 +357,9 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
         record.state = '进度更新待核';
         save();
       }
+      batch?.verifying();
       const verified = await verify(policy.source === 'istudyway');
+      batch?.saved();
       count = verified.count;
       prior = verified.checksum;
       plan.forEach(p => used.add(p.id));

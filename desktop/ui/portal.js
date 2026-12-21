@@ -18,6 +18,24 @@ const integratedCloud=(()=>{
     document.documentElement.classList.toggle('with-cloud',data.visible);
     if(!data.visible){panel.innerHTML='';return;}
     if(modal.open)close();
+    if(data.handoff){
+      // Keep the progress animation and keyboard focus stable across redirects.
+      const status=data.handoff+'-'+data.goal;
+      if(panel.querySelector('.handoff')?.dataset.status===status)return;
+      const failed=data.handoff==='failed',tasks=data.goal==='tasks';
+      const heading=failed?'同步暂未完成':tasks?'正在同步阅卷任务':'正在进入'+(env.catalog[data.goal]?.title||'智慧教育云');
+      const note=failed?'请检查网络后重试，也可以进入平台核对登录状态。':tasks?'正在读取本学期的考试与进度。同步完成后将自动返回工作台。':'正在准备你选择的功能，请稍候。';
+      panel.innerHTML=`<header class="platform-bar">
+        <div class="brand"><img src="assets/mark.svg" alt="">自动阅卷</div>
+        <div class="grow location">智慧教育云</div>${btn('portal:work','返回工作台','arrow-left','quiet')}
+        </header>
+        <div class="handoff" data-status="${status}"><section>
+        <img src="assets/folio.svg" alt=""><div role="status" aria-live="polite">
+        <h1>${enc(heading)}</h1><p class="sub">${enc(note)}</p></div>
+        ${failed?actions(btn('portal:inspect','查看平台','cloud'),btn('portal:retry','重试','refresh-cw','primary')):'<div class="handoff-track" role="progressbar" aria-label="正在同步"></div>'}
+        </section></div>`;
+      return;
+    }
     const label=env.catalog[data.active]?.title||(data.active==='paper'?'题块评阅':'智慧教育云');
     const nav=Object.entries(env.catalog).filter(([k])=>k!=='login'||!state.cloud.connected).map(([k,{title,icon}])=>
       btn('portal:'+k,title,icon,k===data.active?'chosen':'quiet')).join('');

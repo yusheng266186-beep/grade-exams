@@ -151,7 +151,7 @@ function report(state) {
   return list.join('\n') + '\n';
 }
 
-async function audit({ dir, scope, all, load, loadBatch, score, stop, log = console.log, policy, split = false, auditRate = 0.25, auditBatch = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third' }) {
+async function audit({ dir, scope, all, activity, load, loadBatch, score, stop, log = console.log, policy, split = false, auditRate = 0.25, auditBatch = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third' }) {
   if (!/^[a-z0-9-]{1,70}$/.test(scope)) throw Error('无法核对题目标识');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const max = policy.maxScore;
@@ -206,6 +206,7 @@ async function audit({ dir, scope, all, load, loadBatch, score, stop, log = cons
   save();
   const byId = new Map(all.map(x => [x.id, x]));
   const pending = state.rows.filter(x => x.status === '未开始');
+  activity?.begin('audit', pending.length);
   if (!pending.length) {
     log('抽查已全部完成（' + state.rows.length + ' / ' + all.length + ' 份）。报告 ' + output);
     return state;
@@ -215,6 +216,7 @@ async function audit({ dir, scope, all, load, loadBatch, score, stop, log = cons
     stop.throwIfAborted();
     batchNo++;
     const slice = pending.slice(i, i + stepBatch);
+    const batch = activity?.batch(i, slice.length, batchNo);
     let loadedList;
     if (typeof loadBatch === 'function') {
       loadedList = await loadBatch(slice.map(x => byId.get(x.id)), slice);
@@ -251,7 +253,8 @@ async function audit({ dir, scope, all, load, loadBatch, score, stop, log = cons
     stop.throwIfAborted();
     for (const x of source) x.status = '已送评';
     save();
-    if (!group.length) continue;
+    batch?.received(group.length);
+    if (!group.length) { batch?.saved(); continue; }
     log('回评第 ' + batchNo + ' 批，' + group.length + ' 份（正批同款：常规每片 ' + shardSize + ' 份，尾数自动均分，合分 ' + mergeMode + '，哨兵 ' + sentinelMode + '）');
     const tGrade0 = Date.now();
     const signal = AbortSignal.any([stop, AbortSignal.timeout(195000)]);
@@ -259,6 +262,7 @@ async function audit({ dir, scope, all, load, loadBatch, score, stop, log = cons
     let gradedList;
     try {
       gradedList = await screenAndGrade(group, (role, sub) => score(role, sub, signal), log, policy.limits, policy.step, split, {
+        onRating: batch?.rating,
         chunkSize: shardSize,
         batchCap: stepBatch,
         mergeMode,
@@ -304,6 +308,7 @@ async function audit({ dir, scope, all, load, loadBatch, score, stop, log = cons
     }
     state.batches.push({ batchNo, count: group.length, chunkSize: shardSize, seconds: Number(seconds.toFixed(1)), within165s, thirdCount, sentinelCount, holdCount, flaggedCount });
     save();
+    batch?.saved();
   }
   log('回评抽查完成 ' + state.rows.length + ' / ' + all.length + ' 份，实锤需人工审核 ' + state.rows.filter(x => x.status.includes('核实')).length + ' 份。报告 ' + output);
   return state;

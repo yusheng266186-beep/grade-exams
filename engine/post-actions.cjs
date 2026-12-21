@@ -11,7 +11,7 @@ function check(ok, message) {
   if (!ok) throw Error(message);
 }
 
-async function revise({ page, dir, score, prepare, n = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', split = false, input, stop, log = console.log }) {
+async function revise({ page, dir, activity, score, prepare, n = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', split = false, input, stop, log = console.log }) {
   const meta = await page('info');
   const { scope, binding, jobHash } = meta;
   const policy = approved(dir, meta);
@@ -77,20 +77,24 @@ async function revise({ page, dir, score, prepare, n = 12, chunkSize = 3, mergeM
       return 'data:image/' + (img[0] === 0x89 ? 'png' : 'jpeg') + ';base64,' + img.toString('base64');
     });
   };
+  activity?.begin('revision', todo.length);
   if (state.items.length < todo.length && prepare) await prepare();
   while (state.items.length < todo.length) {
     stop.throwIfAborted();
     const offset = state.items.length;
     const group = todo.slice(offset, offset + n);
+    const batch = activity?.batch(offset, group.length, Math.floor(offset / n) + 1);
     const rows = group.map((p, i) => {
       const pngs = originalPages(p);
       return { id: String(i + 1).padStart(2, '0'), png: pngs[0], pngs };
     });
+    batch?.received(rows.length);
     const signal = AbortSignal.any([stop, AbortSignal.timeout(195000)]);
     const slowAgent = (role, sub) => score(role, sub, AbortSignal.any([stop, AbortSignal.timeout(320000)]), policy, { slowMode: true });
     check(approved(dir, meta).id === policy.id, '当前细则已变');
     const result = await screenAndGrade(rows, (role, list) => score(role, list, signal, policy), log, policy.limits, policy.step, split, {
       chunkSize,
+      onRating: batch?.rating,
       batchCap: n,
       mergeMode,
       sentinelMode,
@@ -110,6 +114,7 @@ async function revise({ page, dir, score, prepare, n = 12, chunkSize = 3, mergeM
       state.items.push({ id, old, now, changed: old !== now, result: result[i] });
     });
     persist(state);
+    batch?.saved();
     log('按新细则独立回评 ' + state.items.length + ' / ' + todo.length + ' 份');
   }
   const changed = state.items.filter(x => x.changed);

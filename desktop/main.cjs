@@ -75,20 +75,38 @@ function cancelMaterials(){
 }
 function endLogin(){
   const proc=login;login=null;
+  proc?.cleanup?.();
   if(proc?.connected){
     proc.send({type:'stop'});
     setTimeout(()=>{if(proc.exitCode==null)proc.kill();},1800).unref();
   }
 }
-function auth(engine,terminal=false){
+function auth(engine,terminal=false,switching=false){
   ws.ensure(['doubao','codebuddy'].includes(engine),'请选择服务。');
   ws.ensure(!login&&!active,'请先结束当前任务。');
   const cwd=path.join(app.getPath('userData'),'account');ws.mkdir(cwd);
-  const proc=launch('auth.cjs',[engine,terminal?'terminal':'image'],cwd);login=proc;
-  proc.on('message',text=>{if(proc===login){if(typeof text==='string')send('terminal',text);else if(text?.qr)send('loginQr',text.qr);}});
+  const cb=engine==='codebuddy';
+  const proc=launch('auth.cjs',[engine,cb?(switching?'switch':'image'):terminal?'terminal':'image'],cwd);login=proc;
+  const failed=()=>{if(proc===login){endLogin();send('authEnd',1);}};
+  let stopQr,timeout=cb&&setTimeout(failed,45000);
+  proc.cleanup=()=>{clearTimeout(timeout);stopQr?.();};
+  proc.on('message',text=>{
+    if(proc!==login)return;
+    if(cb){
+      if(!text?.authorize||stopQr)return;
+      try{
+        stopQr=require('./codebuddy-login.cjs').officialQr(text.authorize,qr=>{
+          if(proc!==login)return;
+          clearTimeout(timeout);timeout=setTimeout(failed,120000);
+          send('loginQr',qr);
+        },failed);
+      }catch{failed();}
+    }else if(typeof text==='string')send('terminal',text);
+    else if(text?.qr)send('loginQr',text.qr);
+  });
   proc.on('error',e=>send('notice',e.message));
   proc.stderr.on('data',()=>{});
-  proc.on('close',code=>{if(proc===login){login=null;send('authEnd',code);}});
+  proc.on('close',code=>{proc.cleanup();if(proc===login){login=null;send('authEnd',code);}});
 }
 function run(dir,mode,ok,review){
   ws.ensure(!active&&!login&&operations.includes(mode),'请先结束进行中的任务。');
@@ -125,6 +143,7 @@ function run(dir,mode,ok,review){
       }
     }else{
       if(type==='question')task.question=data;
+      if(type==='activity')task.activity=data;
       if(type==='progress'&&task.binding)cloud.updateProgress(task.binding,data);
       send(type,data);
     }
@@ -183,7 +202,7 @@ async function call(op,b){
   const dir=b.id?resolveDir(b.id):null;
   switch(op){
     case 'init':return {version,models:ws.models,catalog:cloud.catalog,list:list(),platform:process.platform,
-      active:active?{id:active.id,mode:active.mode,logs:active.logs,question:active.question}:null,
+      active:active?{id:active.id,mode:active.mode,logs:active.logs,question:active.question,activity:active.activity}:null,
       components:{node:fs.existsSync(node),codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),doubao:fs.existsSync(path.join(rt,'doubao',isMac?'doubao':'doubao.exe'))}};
     case 'list':return list();
     case 'get':return ws.snapshot(dir);
@@ -205,6 +224,9 @@ async function call(op,b){
     case 'openCloud':cloud.open(b.key);return;
     case 'online':return cloud.state();
     case 'pickTask':return cloud.pick(b.index);
+    case 'cbTerms':return shell.openExternal(b.privacy===true?
+      'https://privacy.qq.com/document/preview/284d799a07164d09bfc7cedd0ec3e089':
+      'https://cloud.tencent.com/document/product/301/106125');
     case 'authKey':if(login?.connected&&typeof b.key==='string'&&b.key.length<8192)login.send({type:'key',data:b.key});return;
     case 'authClose':endLogin();return;
     case 'cancelCloudSave':cloud.cancelSave();return;
@@ -263,7 +285,7 @@ async function call(op,b){
         const res=await dialog.showMessageBox(main,{type:'warning',message:'移至废纸篓或回收站？',detail:m.exam+' 的作业副本、细则和本地记录都会移走，原始文件与平台成绩保持不变。',buttons:['取消','移走作业'],cancelId:0,defaultId:0});
         if(res.response===1){await shell.trashItem(dir);return true;}return false;
       }
-      case 'auth':auth(b.engine,b.terminal===true);return;
+      case 'auth':auth(b.engine,b.terminal===true,b.switching===true);return;
       case 'saveCloudAccount':await cloud.saveAccount(b);return;
       case 'forgetCloudAccount':cloud.forgetAccount();return;
       case 'clearCloud':await cloud.clear();return;

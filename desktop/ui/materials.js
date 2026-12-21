@@ -70,7 +70,7 @@ const materials=(()=>{
       ${filled?btn('ref:clear:'+key,'清空','trash-2','small quiet'):chip(exam?'含题号与设问':'含解法或分值')}</div>
       <input type="file" hidden multiple id="ref-${key}" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md">
       <button class="ref-drop" data-cmd="ref:choose:${key}">${I(exam?'file-text':'notebook-pen')}<span>${filled?'继续添加':'选择文件或拖放到这里'}<small>${filled?enc(s.names.join('、')||'也可补充图表'):'PDF、Word、图片、TXT 或 Markdown'}</small></span>${I('plus')}</button>
-      ${s.images.length?`<div class="ref-images">${s.images.map(({src,label},i)=>`<div><button data-cmd="ref:view:${key}:${i}" title="${enc(label)}"><img src="${src}" alt="${enc(label)}"><small>${i+1}</small></button>${btn('ref:remove:'+key+':'+i,'','x','quiet icon',false,'移除第 '+(i+1)+' 张')}</div>`).join('')}</div>`:''}
+      ${s.images.length?`<div class="ref-images">${s.images.map(({src,label},i)=>`<div><button data-cmd="ref:view:${key}:${i}" data-tip="${enc(label)}"><img src="${src}" alt="${enc(label)}"><small>${i+1}</small></button>${btn('ref:remove:'+key+':'+i,'','x','quiet icon',false,'移除第 '+(i+1)+' 张')}</div>`).join('')}</div>`:''}
       <label class="ref-range">PDF 页码<input data-range="${key}" placeholder="全选，或先填 1,3-5 再选文件" value="${enc(s.range)}" maxlength="60"></label>
       <textarea data-text="${key}" rows="2" aria-label="${label}文字" placeholder="也可直接粘贴${label}，或补充图片信息">${enc(s.text)}</textarea>
       ${s.warning?'<small class="warn">'+enc(s.warning)+'</small>':''}

@@ -5,11 +5,16 @@ const {findBin}=require('../orchestrator/config.cjs');
 const pty=require(path.join(process.env.JW_CLI_ROOT,'node_modules','@lydell','node-pty'));
 const isDoubao=process.argv[2]==='doubao';
 const imageMode=isDoubao&&process.argv[3]!=='terminal';
+const cb=!isDoubao;
+const {loginScreens}=require('./codebuddy-login.cjs');
 const scratch=imageMode?fs.mkdtempSync(path.join(os.tmpdir(),'grading-qr-')):null;
 const exe=isDoubao?findBin('doubao'):process.execPath;
 const args=isDoubao?['login',imageMode?'--qr=png':'--qr=small']:[findBin('codebuddy'),'--strict-mcp-config','--tools','','--setting-sources','user'];
-const term=pty.spawn(exe,args,{name:'xterm-256color',cols:94,rows:32,cwd:scratch||process.cwd(),
-  env:{...process.env,TERM:'xterm-256color',...(scratch?{TMPDIR:scratch,TEMP:scratch,TMP:scratch}:{})},useConpty:true});
+const authDir=cb?path.join(process.cwd(),'codebuddy-login'):scratch;
+if(cb)fs.mkdirSync(authDir,{recursive:true,mode:0o700});
+const term=pty.spawn(exe,args,{name:'xterm-256color',cols:cb?256:94,rows:32,cwd:authDir||process.cwd(),
+  env:{...process.env,TERM:'xterm-256color',
+    ...(cb?{BROWSER:process.platform==='win32'?path.join(path.dirname(process.execPath),'no-browser.disabled'):'/usr/bin/false'} : {}),...(scratch?{TMPDIR:scratch,TEMP:scratch,TMP:scratch}:{})},useConpty:true});
 let last='',timer;
 const send=data=>{if(process.connected)process.send(data);};
 function refreshQr(){
@@ -26,14 +31,22 @@ function refreshQr(){
   }catch{}
 }
 if(scratch)timer=setInterval(refreshQr,550);
+let outcome=1;
+const consume=cb&&loginScreens({
+  write:s=>term.write(s),request:url=>send({authorize:url}),
+  switching:process.argv[3]==='switch',
+  privateDirectory:()=>fs.lstatSync(authDir).isDirectory()&&fs.readdirSync(authDir).length===0,
+  done:ok=>{outcome=ok?0:1;if(ok)setTimeout(()=>term.kill(),350);else term.kill();}
+});
 term.onData(text=>{
-  if(imageMode)refreshQr();
+  if(cb)consume(text);
+  else if(imageMode)refreshQr();
   else send(text);
 });
 term.onExit(({exitCode})=>{
   clearInterval(timer);
   if(scratch)try{fs.rmSync(scratch,{recursive:true,force:true,maxRetries:2});}catch{}
-  process.exit(exitCode||0);
+  process.exit(cb?outcome:exitCode||0);
 });
-process.on('message',msg=>{if(msg.type==='key'&&!imageMode)term.write(msg.data);else if(msg.type==='stop')term.kill();});
+process.on('message',msg=>{if(msg.type==='key'&&isDoubao&&!imageMode)term.write(msg.data);else if(msg.type==='stop')term.kill();});
 process.on('disconnect',()=>term.kill());

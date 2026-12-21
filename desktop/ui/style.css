@@ -14,7 +14,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 button,select{cursor:pointer}
 button{position:relative;display:inline-flex;justify-content:center;align-items:center;gap:8px;line-height:1.5;font-size:13px;font-weight:500;white-space:nowrap;min-height:39px;padding:9px 15px;border:1px solid #ffffffd9;border-radius:11px;background:var(--ui-control);box-shadow:var(--ui-control-shadow);transition:color .22s,background-color .22s,box-shadow .25s,transform .29s var(--ease),border-color .2s;user-select:none;-webkit-app-region:no-drag}
 button svg{width:17px;height:17px;flex:none;pointer-events:none}
-button:hover:enabled{background-color:white;border-color:#fff;box-shadow:0 7px 20px -11px #25476254;transform:translateY(-1.5px)}
+button:hover:enabled{background-color:white;border-color:#fff;box-shadow:0 7px 20px -11px #25476254;transform:none}
 button:active:enabled{transform:translateY(0) scale(.967);transition-duration:.09s}
 button:disabled{opacity:.5;cursor:default}
 button:focus-visible,:focus-visible{outline:3px solid #84abc79a;outline-offset:3px}

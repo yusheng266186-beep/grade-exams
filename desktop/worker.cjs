@@ -73,7 +73,8 @@ async function execute({dir:home,mode,ack},rpc,stop,notify=()=>{}) {
     stop.throwIfAborted();
     return String(answer||'');
   }};
-  const common={dir,page,input,stop,n,chunkSize,mergeMode,sentinelMode,auditRate};
+  const activity=require('./task-progress.cjs').taskProgress(mode,notify);
+  const common={dir,page,input,stop,n,chunkSize,mergeMode,sentinelMode,auditRate,activity};
   if(mode==='verify') return run({...common,limit:-1});
   if(mode==='void') return voidBatch(common);
   if(mode==='teacher') return teacher(common);

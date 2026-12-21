@@ -43,12 +43,15 @@ async function session(t){
     }))};
     send({type:'result',session_id:require('node:crypto').randomUUID(),result:JSON.stringify(reply)});
   `);
+  const activity=[];
   const run=(mode,ack)=>new Promise((resolve,reject)=>{
+    activity.length=0;
     const child=fork(path.join(__dirname,'../worker.cjs'),[],{cwd:dir,execArgv:[],env:{...process.env,JW_CLI_ROOT:root},silent:true,timeout:18000});
     let out='',result;
     child.on('error',reject);
     for(const stream of [child.stdout,child.stderr])stream.on('data',buf=>{out+=buf;});
     child.on('message',async msg=>{
+      if(msg.type==='activity')activity.push(msg.data);
       if(msg.type==='result')result=msg.data;
       if(msg.type==='page'){
         const {id,op,arg}=msg.data;
@@ -60,7 +63,7 @@ async function session(t){
     const m=ws.metaFor(dir);
     child.send({type:'start',data:{dir,mode,ack:ack??identity({job:m.job,cfg:m.settings,mode})}});
   });
-  return {...s,preview,dir,run};
+  return {...s,preview,dir,run,activity};
 }
 test('Only the official grading view is accepted, and preview reads history without claiming a paper',async()=>{
   const s=site();
@@ -88,11 +91,17 @@ test('Wrong teacher, changed exam or missing confirmation stops before any claim
 test('Two online papers, trial then batch, lost receipt reconciled with history and no duplicate on verify',async t=>{
   const s=await session(t);
   await s.run('trial');
+  assert.ok(s.activity.some(x=>x.percent>0&&x.percent<99));
+  assert.ok(!s.activity.some(x=>/提交成绩/.test(x.stage)));
   assert.equal(s.marks.length,0);
   assert.ok(!s.events.includes('uploadManyResult'));
   assert.equal(ws.snapshot(s.dir).trials.length,2);
   s.config.loseReceipt=true;
   await s.run('once');
+  const values=s.activity.map(x=>x.percent);
+  assert.deepEqual(values,[...values].sort((a,b)=>a-b));
+  assert.ok(new Set(values).size>=6&&Math.max(...values)<100);
+  assert.ok(s.activity.some(x=>x.stage.includes('查回核对')));
   assert.equal(s.marks.length,2);
   assert.equal(ws.snapshot(s.dir).checked,2);
   assert.equal(ws.snapshot(s.dir).pendingCount,0);
@@ -130,6 +139,8 @@ test('Continuous marking honors the stop point, then handles a one-paper tail an
   assert.equal(ws.snapshot(s.dir).checked,5);
   assert.equal(new Set(s.marks.map(x=>x.fkPaperStudentId)).size,5);
   assert.ok(ws.snapshot(s.dir).audit.rows.length>0);
+  assert.ok(s.activity.some(x=>x.stage.includes('抽查')&&x.percent>=90));
+  assert.ok(s.activity.every((x,i)=>!i||x.percent>=s.activity[i-1].percent));
   assert.equal(s.events.filter(e=>e==='singleSend').length,1);
   assert.equal(s.events.filter(e=>e==='uploadManyResult').length,2);
   assert.equal(ws.snapshot(s.dir).issueCount,0);
@@ -224,4 +235,46 @@ test('Cancelling or forgetting during an OS prompt cannot resurrect saved creden
     finish(Buffer.from([0]));await new Promise(resolve=>setImmediate(resolve));
     assert.ok(!store.has());
   }
+});
+
+test('Task events deduplicate retries, include cache hits and wait for third ratings',()=>{
+  const out=[];
+  const tracker=require('../task-progress.cjs').taskProgress('full',(type,data)=>{assert.equal(type,'activity');out.push(data);});
+  tracker.begin('grading',2,true);
+  const batch=tracker.batch(0,2);
+  batch.received(2);
+  batch.rating('cache',['01']);
+  batch.rating('A',['02']);
+  const once=out.at(-1).percent;
+  batch.rating('A',['02']);
+  assert.equal(out.at(-1).percent,once);
+  batch.rating('B',['02']);
+  batch.rating('third',['02']);
+  assert.match(out.at(-1).stage,/三评/);
+  batch.rating('C',['02']);
+  batch.rating('merged',['02']);
+  batch.submitting();batch.verifying();batch.saved();
+  assert.equal(out.at(-1).percent,90);
+  const before=out.length;
+  batch.rating('A',['02']);assert.equal(out.length,before);
+  assert.ok(out.every(x=>Object.keys(x).sort().join(',')==='detail,percent,stage'));
+});
+test('CodeBuddy sign-in accepts only domestic login links, never writes arbitrary keys or prints a URL',async()=>{
+  const {domesticLogin,loginScreens}=require('../codebuddy-login.cjs');
+  const url='https://copilot.tencent.com/login?platform=cli&state=fixture&version=1';
+  assert.equal(domesticLogin(url),true);
+  for(const input of [url.replace('https:','http:'),url.replace('.com/','.com.fake.example/'),url+'&redirect=https://fake.example',url.replace('/login','/other'),url.replace('fixture','')]){
+    assert.equal(domesticLogin(input),false);
+  }
+  const keys=[],links=[],ends=[];
+  const screen=loginScreens({write:k=>keys.push(k),request:u=>links.push(u),done:ok=>ends.push(ok),privateDirectory:()=>false});
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,170));
+  screen('Select login method:\n❯ Log in via Chinese Site\nEnter to login');await tick();
+  assert.deepEqual(keys,['\r']);
+  screen('Browser did not open: '+url.slice(0,22));screen(url.slice(22));await tick();
+  assert.deepEqual(links,[url]);assert.deepEqual(ends,[]);
+  screen('? for shortcuts');await tick();assert.deepEqual(ends,[true]);
+  const unsafe=loginScreens({write:k=>keys.push(k),done:ok=>ends.push(ok),privateDirectory:()=>false});
+  unsafe('Do you trust the files in this folder? 1. Trust folder only Enter to confirm');await tick();
+  assert.deepEqual(keys,['\r']);assert.deepEqual(ends,[true,false]);
 });

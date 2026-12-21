@@ -107,3 +107,12 @@ dialog.qr-window{width:min(710px,92vw)}
 .local-account .warn{font-size:13px}
 @media(max-width:1100px){.login-memory{padding:11px;gap:9px}.login-intro .tile-icon{display:none}.login-intro .row{font-size:11px}}
 @media(max-height:750px){.login-intro .login-paper{height:18vh}.login-intro .row{margin-top:10px}.login-intro p{margin-block:11px}}
+
+.handoff{flex:1;display:grid;place-items:center;overflow:auto}
+.handoff section{display:flex;flex-direction:column;align-items:center;gap:23px;text-align:center;padding:40px 48px 48px;margin-bottom:5vh;max-width:560px;border-radius:26px;background:var(--surface-panel);border:1px solid #fff;box-shadow:var(--material-glass-shadow);animation:handoff-enter .32s var(--ease) both}
+.handoff h1{font-size:26px;margin:0 0 11px}.handoff p{max-width:314px;line-height:1.9;text-wrap:balance}
+.handoff img{width:209px;height:132px;object-fit:contain}
+.handoff-track{width:184px;height:5px;background:#d7e7f1;overflow:hidden;border-radius:10px}
+.handoff-track::after{content:'';display:block;width:42%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#85afc9,#306085);animation:handoff-sync 1.55s ease-in-out infinite alternate}
+@keyframes handoff-enter{from{opacity:0;transform:translateY(5px)}}
+@keyframes handoff-sync{from{transform:translateX(0)}to{transform:translateX(140%)}}

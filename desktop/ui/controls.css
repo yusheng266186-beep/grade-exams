@@ -1,0 +1,131 @@
+/* One set of states for the workspace, drawers, guide and platform shell. */
+:root{--control-line:#b2c9da;--focus-ring:0 0 0 3px #90b7d339;--tick:polygon(0 50%,12% 36%,39% 60%,87% 8%,100% 21%,39% 90%)}
+button,input,textarea,select,summary{-webkit-app-region:no-drag}
+:is(button,summary):focus-visible{outline:2px solid #477799;outline-offset:3px}
+:is(input:not([type=checkbox]),textarea,select):not(.xterm-helper-textarea){
+  caret-color:var(--blue);transition:background-color .16s,border-color .16s,box-shadow .16s;
+}
+:is(input:not([type=checkbox]),textarea,select):not(.xterm-helper-textarea):enabled:hover{border-color:#93b3ca}
+:is(input:not([type=checkbox]),textarea,select):not(.xterm-helper-textarea):enabled:focus{
+  outline:none;border-color:#628fab;box-shadow:var(--focus-ring);background-color:white
+}
+:is(input:not([type=checkbox]),textarea,select):disabled{cursor:not-allowed;color:#526f83;background:#eaf1f68a;opacity:1;-webkit-text-fill-color:currentColor}
+input:not([type=checkbox])[aria-invalid=true]:enabled:focus{border-color:#be7968;box-shadow:0 0 0 3px #c78b7929}
+input::placeholder,textarea::placeholder{color:#71899d}
+body label:has(>input[type=checkbox]){cursor:pointer;gap:8px;user-select:none;min-height:26px}
+body label:has(>input[type=checkbox]:disabled){cursor:not-allowed;opacity:.68}
+input[type=checkbox]{
+  appearance:none;display:inline-grid;place-items:center;margin:0;flex:none;cursor:inherit;
+  width:18px;height:18px;border:1px solid #95b2c8;border-radius:6px;outline:0;
+  background:linear-gradient(150deg,#fff,#f4f9fd);box-shadow:inset 0 1px 2px #15436109,0 1px 2px #18435f0b;
+  transition:box-shadow .18s,border-color .18s,transform .18s var(--ease)
+}
+input[type=checkbox]::before{
+  content:'';display:block;width:12px;height:12px;clip-path:var(--tick);opacity:0;
+  background:white;transform:scale(.45);transition:transform .2s var(--ease),opacity .13s
+}
+input[type=checkbox]:is(:checked,:indeterminate){
+  border-color:#2f5f81;background:linear-gradient(150deg,#5083a5,#2b5c7f 80%);box-shadow:inset 0 1px #ffffff38,0 2px 5px #224f741c
+}
+input[type=checkbox]:is(:checked,:indeterminate)::before{transform:none;opacity:1}
+input[type=checkbox]:indeterminate::before{clip-path:none;width:10px;height:2px;border-radius:2px}
+label:hover>input[type=checkbox]:enabled{border-color:#477a9c;box-shadow:0 0 0 3px #90b7d324}
+label:active>input[type=checkbox]:enabled{transform:scale(.93)}
+label>input[type=checkbox]:focus-visible{outline:2px solid #477799;outline-offset:3px}
+input[type=checkbox]:disabled{filter:grayscale(.45)}
+label:is(.approval-check,.ref-agree){align-items:flex-start;text-wrap:pretty}
+label:is(.approval-check,.ref-agree)>input{margin-top:2px}
+input[role=switch][type=checkbox]{width:38px;height:22px;border-radius:14px;justify-content:start;padding:2px;background:#afc4d3}
+input[role=switch][type=checkbox]::before{
+  width:16px;height:16px;clip-path:none;opacity:1;border-radius:50%;box-shadow:0 1px 4px #173c5a4a;
+  transform:translateX(0);transition:transform .26s var(--ease)
+}
+input[role=switch][type=checkbox]:checked{background:#346889}
+input[role=switch][type=checkbox]:checked::before{transform:translateX(16px)}
+/* Chromium's customizable picker retains built-in keyboard navigation. */
+select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#517593 50%),linear-gradient(135deg,#517593 50%,transparent 50%);background-position:right 16px center,right 11px center;background-size:5px 5px;background-repeat:no-repeat}
+@supports (appearance:base-select){
+  select,select::picker(select){appearance:base-select}
+  select{display:flex;align-items:center;gap:5px;justify-content:space-between;background-image:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  select::picker-icon,summary::after{
+    content:'';flex:none;width:7px;height:7px;margin:0 4px 3px 1px;color:#567891;display:inline-block;
+    border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(45deg);transition:transform .22s var(--ease)
+  }
+  select:open::picker-icon,details[open]>summary::after{transform:translateY(3px) rotate(225deg)}
+  select::picker(select){
+    color:var(--ink);background:#f8fcff;border:1px solid #cddfeb;border-radius:13px;
+    max-height:min(340px,52vh);overflow:auto;min-width:anchor-size(width);max-width:min(540px,92vw);
+    padding:5px;margin-block:5px;font:13px/1.55 var(--sans);box-shadow:0 9px 29px -10px #1b405f40,0 1px 4px #31587910;
+    opacity:1;transition:opacity .13s
+  }
+  @starting-style{select::picker(select):popover-open{opacity:0}}
+  select option{display:flex;align-items:center;gap:9px;padding:8px 12px;border-radius:8px;cursor:pointer;min-height:35px;overflow-wrap:anywhere;white-space:normal}
+  select option::checkmark{content:'';width:13px;height:13px;clip-path:var(--tick);background:currentColor;order:1;flex:none;margin-left:auto}
+  select option:checked{background:#dfedf6;color:#254f70;font-weight:550}
+  select option:hover,select option:focus-visible{background:#eaf3fa;color:#204b6a;outline:1px solid #c6dbe9;outline-offset:-1px}
+  select option:disabled{opacity:.55;cursor:default}
+}
+summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer;width:fit-content;border-radius:6px}
+summary::-webkit-details-marker{display:none}
+summary:hover{color:var(--blue);text-decoration:underline;text-underline-offset:4px}
+summary::after{margin-left:3px}
+.details,summary{min-width:0}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb:hover{background-color:#6c91ad94}
+::-webkit-scrollbar-thumb:active{background-color:#527993bc}
+textarea::-webkit-resizer{background:repeating-linear-gradient(135deg,transparent 0 2px,#84a5bd 2px 3px);clip-path:polygon(90% 6%,90% 90%,6% 90%)}
+input[type=search]::-webkit-search-cancel-button,input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{appearance:none;margin:0}
+.quantity,.search-box,.password-box{position:relative;min-width:0;display:flex;align-items:center}
+.search-box{flex:1}
+.search-box>svg{color:#7090a9;position:absolute;left:12px;width:16px;height:16px;pointer-events:none}
+.search-box>input[type=search]:not([type=checkbox]){appearance:none;padding-inline:35px 34px}
+.password-box input[type=password],.password-box input[type=text]{padding-right:42px}
+.password-box .inside[aria-pressed=true]::after{content:'';position:absolute;background:currentColor;width:18px;height:1.5px;transform:rotate(45deg);box-shadow:0 -1.5px #fff}
+.search-box:has(:placeholder-shown)>.inside{display:none}
+button.inside{width:27px;height:27px;min-height:0;padding:0;border:0;border-radius:7px;background:none;box-shadow:none;color:#537691;position:absolute;right:5px}
+button.inside:hover:enabled{background:#e1eef7;color:#214f72;box-shadow:none;transform:none}
+button.inside:active:enabled{transform:scale(.93);background:#d0e4f0}
+button.inside:focus-visible{outline-offset:0}
+button.inside:disabled{opacity:.38}
+.quantity .inside svg,.search-box .inside svg{width:14px;height:14px;stroke-width:2}
+.quantity>input[type=number]:not([type=checkbox]){padding-inline:28px;text-align:center;font-variant-numeric:tabular-nums}
+.quantity>.inside{width:23px;height:25px;right:4px;background:#edf4f9}
+.quantity>.inside[data-step="-1"]{left:4px;right:auto}
+.quantity:has(:disabled[type=number])>.inside{display:none}
+.quantity>input[type=number]:disabled{padding-inline:5px}
+.local-account .field label{font-size:13px}
+.control-hint{
+  position:fixed;inset:auto;margin:0;pointer-events:none;padding:7px 11px;color:#fff;border:1px solid #ffffff69;border-radius:9px;
+  max-width:min(370px,85vw);overflow-wrap:anywhere;background:#234862f5;box-shadow:0 6px 17px -6px #203f6044;
+  font:12px/1.6 var(--sans);animation:hint-enter .16s var(--ease) both
+}
+@keyframes hint-enter{from{opacity:0;translate:0 3px}}
+@media(forced-colors:active){
+  input[type=checkbox],input[role=switch][type=checkbox]{appearance:auto;width:18px;height:18px;filter:none}
+  input[type=checkbox]::before{display:none}
+  button.inside{outline:1px solid ButtonText}
+  select option::checkmark{background:Highlight;forced-color-adjust:none}
+}
+@media(prefers-reduced-motion:reduce){select::picker(select),select::picker-icon{transition:none}}
+body.calm select::picker(select),body.calm select::picker-icon{transition:none}
+
+button.inline-link{display:inline;min-height:0;font:inherit;text-decoration:underline;text-underline-offset:3px;color:#295f83;border:none;background:none;box-shadow:none;padding:0 2px}
+button.inline-link:hover:enabled{box-shadow:none;transform:none;color:#143f60}
+.qr-login .qr-card .status.busy{padding-inline:10px}
+.qr-login #qrAgreement{font-size:12px;line-height:2}
+
+
+.progress>i,.guide-progress>span{transition:width .38s linear}
+.task-meter{display:grid;gap:5px;font-variant-numeric:tabular-nums;color:var(--navy)}
+.task-meter strong{font-weight:550;font-size:13px}
+.task-meter b{font-weight:550;letter-spacing:.02em}
+.task-meter .progress{margin:0;height:8px}
+.task-meter .progress>i{background:linear-gradient(90deg,#79a9bf,#32658b);transition:width .32s linear}
+.task-meter .spread{flex-wrap:wrap;gap:2px 10px}
+.task-meter #confirmedCount{white-space:nowrap}
+.task-meter #taskDetail{color:var(--blue)}
+
+
+.nav-panel button.module:hover:enabled,.joblist button.job:hover:enabled,.service-row>button:hover:enabled{transform:none;border-color:#bcd4e4}
+.nav-panel button.module .tile-icon,.joblist button.job .tile-icon{transition:background-color .18s,transform .22s var(--ease)}
+.nav-panel button.module:hover .tile-icon,.joblist button.job:hover .tile-icon{transform:scale(1.04);background-color:#d9ebf5}

@@ -15,3 +15,72 @@ body{--primary-color:#315f82;--el-color-primary:#315f82;--el-color-primary-light
 :is(.ivu-input,.el-input__inner,.ant-input):focus{border-color:#78a3c1!important;box-shadow:0 0 0 3px #5588af1c!important}
 :is(.ivu-checkbox-checked .ivu-checkbox-inner,.ivu-radio-checked .ivu-radio-inner,.el-checkbox__input.is-checked .el-checkbox__inner){border-color:#325e82!important;background-color:#325e82!important}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}
+
+/* Keep iView, Element and Ant's invisible input targets intact. The visible
+   box is painted via the framework inner element, not a second input. */
+body{accent-color:#325f80;caret-color:#2e6389;--jw-border:#abc6d9;--jw-active:#315f82;--jw-ring:0 0 0 3px #719fc12d}
+::selection{background:#d4e7f6!important;color:#23455f!important}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent!important}
+::-webkit-scrollbar-thumb:hover{background:#7195afaa!important}
+:is(.ivu-checkbox-inner,.el-checkbox__inner,.ant-checkbox-inner,.ivu-radio-inner,.el-radio__inner,.ant-radio-inner){
+ border-color:var(--jw-border)!important;box-shadow:inset 0 1px 2px #214a6510!important;
+ transition:background-color .16s,border-color .16s,box-shadow .16s!important
+}
+:is(.ivu-checkbox-inner,.el-checkbox__inner,.ant-checkbox-inner){border-radius:4px!important}
+:is(.ivu-checkbox-checked,.ivu-checkbox-indeterminate,.el-checkbox__input.is-checked,.el-checkbox__input.is-indeterminate,.ant-checkbox-checked,.ant-checkbox-indeterminate)
+ :is(.ivu-checkbox-inner,.el-checkbox__inner,.ant-checkbox-inner){background:linear-gradient(155deg,#5487aa,#2c5d80)!important;border-color:#315e81!important}
+:is(.ivu-checkbox-checked .ivu-checkbox-inner,.ant-checkbox-checked .ant-checkbox-inner,.el-checkbox__input.is-checked .el-checkbox__inner)::after{
+ content:""!important;display:block!important;position:absolute!important;inset:12%!important;width:auto!important;height:auto!important;border:0!important;
+ clip-path:polygon(0 50%,12% 36%,39% 60%,87% 8%,100% 21%,39% 90%)!important;background:white!important;transform:none!important;opacity:1!important
+}
+:is(.ivu-checkbox-indeterminate .ivu-checkbox-inner,.el-checkbox__input.is-indeterminate .el-checkbox__inner,.ant-checkbox-indeterminate .ant-checkbox-inner)::after{background:white!important;position:absolute!important;inset:43% 18%!important;width:auto!important;height:auto!important;transform:none!important;border:0!important}
+:is(.ivu-radio-checked .ivu-radio-inner,.el-radio__input.is-checked .el-radio__inner,.ant-radio-checked .ant-radio-inner){background:white!important;border-color:var(--jw-active)!important}
+:is(.ivu-radio-checked .ivu-radio-inner,.el-radio__input.is-checked .el-radio__inner,.ant-radio-checked .ant-radio-inner)::after{
+ content:""!important;display:block!important;position:absolute!important;inset:18%!important;background:var(--jw-active)!important;border-radius:50%!important;
+ width:auto!important;height:auto!important;opacity:1!important;transform:none!important;margin:0!important
+}
+:is(.ivu-checkbox,.el-checkbox__input,.ant-checkbox,.ivu-radio,.el-radio__input,.ant-radio):is(:hover,:has(input:focus-visible))
+ :is(.ivu-checkbox-inner,.el-checkbox__inner,.ant-checkbox-inner,.ivu-radio-inner,.el-radio__inner,.ant-radio-inner){
+ box-shadow:var(--jw-ring)!important;border-color:#6593b4!important
+}
+:is(.ivu-checkbox-disabled,.ant-checkbox-disabled,.el-checkbox__input.is-disabled,.ivu-radio-disabled,.el-radio__input.is-disabled,.ant-radio-disabled){opacity:.63!important;cursor:not-allowed!important}
+:is(.ivu-switch,.el-switch__core,.ant-switch){border-radius:20px!important;box-shadow:inset 0 1px 2px #10344e26!important}
+:is(.ivu-switch-checked,.el-switch.is-checked .el-switch__core,.ant-switch-checked){background:#356687!important;border-color:#356687!important}
+:is(.ivu-input-number,.el-input-number,.ant-input-number,.ant-picker,.el-select__wrapper,.ant-select-selector,.ivu-btn-default,.ivu-btn-dashed){
+ border-radius:9px!important;border-color:#c6d9e7!important;font-family:inherit!important
+}
+:is(.ivu-input-number-handler,.el-input-number__increase,.el-input-number__decrease,.ant-input-number-handler){color:#416b8b!important;background:#ebf4fa!important}
+:is(.ivu-select-dropdown,.ant-select-dropdown,.el-select-dropdown,.ivu-picker-panel,.ivu-dropdown-menu,.el-dropdown-menu,.ant-dropdown-menu,.ant-picker-panel,.el-picker-panel,.ivu-message-notice-content,.el-message,.ivu-poptip-inner,.ant-popover-inner){
+ border-radius:12px!important;border-color:#d3e3ef!important;box-shadow:0 9px 28px -10px #213f6130,0 1px 3px #345b7620!important
+}
+:is(.ivu-select-item,.ivu-dropdown-item,.ant-select-item,.el-select-dropdown__item,.el-dropdown-menu__item){border-radius:6px!important;transition:background-color .16s!important}
+:is(.ivu-select-item-selected,.ivu-select-item-focus,.ivu-dropdown-item-selected,.el-select-dropdown__item.selected,.el-select-dropdown__item.is-selected,.ant-select-item-option-selected,.ivu-date-picker-cells-cell-selected em){background:#dcebf6!important;color:#234f71!important}
+:is(.ivu-select-item,.ivu-dropdown-item,.el-dropdown-menu__item,.ant-select-item,.el-select-dropdown__item):hover{background:#eaf3f9!important;color:#254f70!important}
+:is(.ivu-page-item,.ivu-page-prev,.ivu-page-next,.el-pager li,.ant-pagination-item,.el-pagination button){border-radius:8px!important}
+:is(.ivu-page-item-active a,.el-pager .is-active,.ant-pagination-item-active a){color:white!important}
+.ant-pagination-item-active{background-color:#396889!important;border-color:#396889!important}
+:is(.ivu-modal-header,.ivu-modal-footer,.el-dialog__header,.ant-modal-header,.ant-modal-footer){border-color:#dce8f0!important}
+:is(.ivu-modal-header-inner,.ivu-modal-header p,.el-dialog__title,.ant-modal-title,.ivu-table-header th){color:#264b68!important}
+:is(.ivu-btn,.el-button,.ant-btn):disabled{filter:saturate(.55);opacity:.62!important;cursor:not-allowed!important}
+:is(button,a,summary,[tabindex]):focus-visible{outline:2px solid #5c8bad!important;outline-offset:2px!important}
+:is(input,textarea,select):not([class]):not([type=checkbox],[type=radio],[type=hidden],[type=file]){border-radius:8px!important;border-color:#b9cfdf!important;font-family:inherit!important}
+:is(input,textarea,select):not([class]):focus-visible{box-shadow:var(--jw-ring)!important;outline:1px solid #6b97b5!important}
+:is(.ivu-input,.el-input__inner,.ant-input):disabled{background-color:#eff4f8!important;color:#5b758a!important}
+input[type=file]::file-selector-button{cursor:pointer;background:#e6f0f8!important;color:#2a5372!important;border-radius:8px!important;border:1px solid #bfd6e5!important;padding:6px 12px!important}
+@supports (appearance:base-select){
+ select:not([multiple],[size],[class]),select:not([multiple],[size],[class])::picker(select){appearance:base-select!important}
+ select:not([multiple],[size],[class])::picker(select){font-family:inherit!important;padding:5px!important;background:#f9fcff!important;border:1px solid #d0e2ef!important;border-radius:12px!important;box-shadow:0 7px 24px -10px #21446840!important}
+ select:not([multiple],[size],[class]) option{padding:7px 10px!important;border-radius:7px!important;color:#2c536e!important}
+ select:not([multiple],[size],[class]) option:is(:hover,:checked){background:#dfedf7!important}
+}
+@media(forced-colors:none){
+ input:is([type=checkbox],[type=radio]):not([class],[hidden],[aria-hidden=true]):not(:is(.ivu-checkbox,.el-checkbox,.ant-checkbox,.ivu-radio,.el-radio,.ant-radio) input){
+   appearance:none!important;display:inline-grid;place-content:center;vertical-align:middle;cursor:pointer;
+   height:16px;width:16px;box-sizing:border-box;border:1px solid #96b4ca!important;border-radius:5px!important;background:white!important
+ }
+ input[type=radio]:not([class]):not([hidden]){border-radius:50%!important}
+ input:is([type=checkbox],[type=radio]):not([class],[hidden],[aria-hidden=true]):checked{background:#325f81!important;border-color:#325f81!important}
+ input:is([type=checkbox],[type=radio]):not([class],[hidden],[aria-hidden=true]):checked::before{content:"";width:10px;height:10px;background:white;clip-path:polygon(0 50%,12% 36%,39% 60%,87% 8%,100% 21%,39% 90%)}
+ input[type=radio]:not([class]):checked::before{clip-path:circle(40%)!important}
+ input:is([type=checkbox],[type=radio]):not([class]):disabled{opacity:.55;cursor:not-allowed}
+}

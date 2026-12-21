@@ -7,7 +7,7 @@
 <p align="center">选定智慧教育云考试，上传试卷与答案，核对评分细则后自动双评、提交和查回。</p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.2">v3.2.2 发布说明</a> ·
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.3">v3.2.3 发布说明</a> ·
   <a href="docs/guide.md">九步使用指南</a> ·
   <a href="desktop/README.md">桌面端操作说明</a> ·
   <a href="docs/cli.md">命令行手册</a> ·
@@ -18,12 +18,12 @@
 
 | 系统 | 安装包 | 安装方法 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 340 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.2/grade-exams-v3.2.2-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
-| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 529 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.2/grade-exams-v3.2.2-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
+| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 339 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.3/grade-exams-v3.2.3-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
+| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 529 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.3/grade-exams-v3.2.3-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
 
 两版均已内置浏览器、Node.js 24.22.3、豆包 CLI 2.40.2 和 CodeBuddy CLI 2.191.3。安装时可以离线，线上阅卷和模型评分需要联网并登录对应账号。
 
-Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.2/SHA256SUMS.txt)
+Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.3/SHA256SUMS.txt)
 
 ![“我的阅卷任务”界面，展示题块识别、已阅进度、考试筛选和评阅监控](docs/images/online-tasks.png)
 
@@ -31,7 +31,7 @@ Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发�
 
 ## 记住智慧教育云登录
 
-成功登录后，程序会在下次启动时尝试恢复有效的登录状态。即使还没打开考试列表或列表为空，也会记录恢复标记。平台决定登录有效期。
+登录成功后，程序在后台同步考试，窗口会显示「正在同步阅卷任务」。同步完成后自动返回任务列表。下次启动时尝试恢复有效的登录状态。即使还没打开考试列表或列表为空，也会记录恢复标记。平台决定登录有效期。
 
 在个人电脑上，首次登录前可点登录页左侧的 **记住账号和密码**，输入一次后选择 **加密保存并填入**。已登录的用户可从「账号与设置 → 智慧教育云 → 记住账号和密码」开启。登录失效时，核对自动填入的账号，再点官方登录按钮。验证码、滑块或微信扫码仍由本人完成。
 
@@ -41,7 +41,7 @@ Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发�
 
 首次启动会显示九步引导，之后可在「账号与设置 → 使用指南」重新查看。也可以打开[教师图文手册](docs/guide.md)。
 
-1. **登录两个服务。** 在应用内登录智慧教育云，完成平台要求的验证码或微信扫码。在「账号与设置」选择豆包 CLI 或 CodeBuddy CLI 授权。豆包会复用有效登录，首次授权优先显示二维码。
+1. **登录两个服务。** 在应用内登录智慧教育云，完成平台要求的验证码或微信扫码。在「账号与设置」选择豆包 CLI 或 CodeBuddy CLI 授权。CodeBuddy 直接显示微信授权二维码。豆包用手机豆包客户端扫码。已有有效登录时会直接沿用。
 2. **选考试，准备教师材料。** 点这一场考试的「试卷与答案」。两栏分别选择文件或粘贴文字。支持 PDF 选页、DOCX、图片、TXT 和 MD。点「前往选择题块」，进入平台普通单份批阅页，再点「使用本题」。学生答卷由平台提供。
 3. **生成评分草稿。** 选择「沿用答案标准」提取已有分值与引用，或用「Agent 拟定」补充给分方案。核对题干、参考解答和各步骤分数，可对照原图、重新生成或编辑。总分、步长和题号须与平台一致。
 4. **先试评。** 建议先做识图预检，在快速设置选「初次试评」，每批 2 份、每组 1 份、并发 2。核对判分后再根据并发探测结果调整。遇到限流先暂停，恢复后降低并发和每批份数。
@@ -51,6 +51,12 @@ Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发�
 
 > [!IMPORTANT]
 > 「拉卷试评」会从平台领取答卷，并向所选模型服务发送答卷图和评分要求，但不会提交成绩。请先确认学校允许该服务处理相关资料。正式提交需要另行确认。若提交回执中断，先用「查回核对」确认入账情况，避免重复提交。
+
+## 进度条怎么看
+
+开始批阅后，工作台显示 **本次任务**。每组的一评、二评通过校验后都会推动进度，出现分歧时会显示三评复核。提交后还要查回核对，结卷时还会显示分层抽查。等待模型响应时，进度条会停留在最近完成的步骤。
+
+**本题已阅** 单独显示当前题块的累计份数。试评跑到 100% 也不会增加已阅数。例如从 76 / 128 份开始试评 2 份，试评完成后仍应是 76 / 128 份。[查看进度计算和异常处理](desktop/README.md#任务进度和已阅份数)
 
 ## 第一次怎么选模型和并发数
 
@@ -103,7 +109,7 @@ npm test --prefix desktop
 
 [从源码构建桌面安装包](desktop/README.md#从源码复现) · [持续集成](https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml)
 
-v3.2.2 在 Apple 芯片 Mac 上检查了三种窗口尺寸的卡片对齐、首次引导和登录区域。用独立测试配置和模拟账号跨四次启动验证保存、空列表恢复、过期回填和清除。使用合成材料、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交和查回。Windows 安装包已解包逐文件核对，未在 Windows 实机安装。平台业务依赖官方站点和账号权限。
+v3.2.3 在 Apple 芯片 Mac 上检查了三种窗口尺寸的卡片对齐、键盘操作、下拉菜单和登录区域。用独立配置验证了 CodeBuddy 国内站的真实微信二维码显示与取消，未在手机上完成授权。用独立测试配置和模拟账号跨四次启动验证保存、空列表恢复、过期回填和清除。使用合成材料、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交和查回。Windows 安装包已解包逐文件核对，未在 Windows 实机安装。平台业务依赖官方站点和账号权限。
 
 ## 许可
 
