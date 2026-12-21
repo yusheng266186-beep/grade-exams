@@ -33,6 +33,13 @@ function inspect(){
       }
     }
   }
+  for(const wrapper of all('.quantity,.password-box,.search-box')){
+    const input=wrapper.querySelector('input');
+    const mid=n=>rect(n).top+rect(n).height/2;
+    for(const tool of all('button.inside',wrapper)){
+      if(!input||Math.abs(mid(input)-mid(tool))>1)errors.push(['field tool vertical alignment',wrapper.className]);
+    }
+  }
   const modules=all('.nav-panel .module');
   same(modules,['width','height'],'platform modules');
   for(let i=0;i<modules.length/2;i++)pair([modules[i],modules[i+modules.length/2]],'platform rows');

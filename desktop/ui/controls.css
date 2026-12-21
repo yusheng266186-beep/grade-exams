@@ -55,7 +55,7 @@ select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#5
   select::picker(select){
     color:var(--ink);background:#f8fcff;border:1px solid #cddfeb;border-radius:13px;
     max-height:min(340px,52vh);overflow:auto;min-width:anchor-size(width);max-width:min(540px,92vw);
-    padding:5px;margin-block:5px;font:13px/1.55 var(--sans);box-shadow:0 9px 29px -10px #1b405f40,0 1px 4px #31587910;
+    padding:5px;margin-block:5px;font:13px/1.55 var(--song);box-shadow:0 9px 29px -10px #1b405f40,0 1px 4px #31587910;
     opacity:1;transition:opacity .13s
   }
   @starting-style{select::picker(select):popover-open{opacity:0}}
@@ -97,7 +97,7 @@ button.inside:disabled{opacity:.38}
 .control-hint{
   position:fixed;inset:auto;margin:0;pointer-events:none;padding:7px 11px;color:#fff;border:1px solid #ffffff69;border-radius:9px;
   max-width:min(370px,85vw);overflow-wrap:anywhere;background:#234862f5;box-shadow:0 6px 17px -6px #203f6044;
-  font:12px/1.6 var(--sans);animation:hint-enter .16s var(--ease) both
+  font:12px/1.6 var(--song);animation:hint-enter .16s var(--ease) both
 }
 @keyframes hint-enter{from{opacity:0;translate:0 3px}}
 @media(forced-colors:active){

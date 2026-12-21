@@ -12,8 +12,18 @@ html:has(#login .login_box),body:has(#login .login_box),#login:has(.login_box),#
 #login .loginbox .ivu-tabs-nav .ivu-tabs-tab-active{color:#265575!important}
 #login .loginbox .ivu-tabs-bar{border-color:#d7e4ed!important}
 #login .loginbox :is(.style_class,.passwordBox,.codeLoginTips,.ivu-checkbox-wrapper){color:#536f86!important;font-size:14px!important}
-#login .loginbox .ivu-input{background:#fff!important;font-size:14px!important}
-#login #loginbtn{min-height:38px!important;font-weight:500!important}
+#login .loginbox .ivu-input{
+  box-sizing:border-box!important;background:linear-gradient(165deg,#fff,#f7fbfe)!important;font-size:14px!important;
+  height:37px!important;line-height:1.5!important;padding-inline-start:12px!important;border:1px solid #b8cedd!important;
+  box-shadow:inset 0 1px 3px #284b6410,0 1px 0 #fff!important;border-radius:10px!important
+}
+#login .loginbox .ivu-input:enabled:hover{border-color:#85aabe!important}
+#login .loginbox .ivu-input:enabled:focus{border-color:#39769a!important;background:white!important;box-shadow:0 0 0 3px #5484a626,inset 0 -1px #39769a!important}
+#login .loginbox .ivu-form-item-error .ivu-input{border-color:#bc6e55!important}
+#login .loginbox .ivu-input-icon{height:37px!important;line-height:37px!important}
+#login .loginbox .ivu-checkbox-inner{width:16px!important;height:16px!important;border-radius:5px!important}
+#login #loginbtn{min-height:39px!important;font-weight:600!important;border-radius:11px!important;letter-spacing:.1em!important}
+#login #loginbtn:hover:enabled{background:#214c6b!important}
 #login .loginbox a{color:#315d80!important}
 #login .loginbox #weixin_qr_code_html{background:#fff!important;border-radius:14px}
 #login :is(.ivu-modal,.ivu-modal-wrap,.ivu-message,.ivu-notice){max-width:100vw!important}

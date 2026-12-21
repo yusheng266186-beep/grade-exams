@@ -2,6 +2,7 @@ Unicode True
 !include "MUI2.nsh"
 !include "x64.nsh"
 Name "自动阅卷"
+SetFont "SimSun" 9
 OutFile "${DEST}"
 BrandingText "自动阅卷  ·  ${VERSION}"
 InstallDir "$LOCALAPPDATA\Programs\AutoGrading"

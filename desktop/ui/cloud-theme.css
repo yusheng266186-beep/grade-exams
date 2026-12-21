@@ -1,5 +1,5 @@
 /* Scoped to the platform's isolated view. Controls, verification challenges and business logic stay with the provider. */
-html,body{background:#f5f9fc!important;color:#294e68!important;font-family:'PingFang SC','Microsoft YaHei',system-ui,sans-serif!important}
+html,body{background:#f5f9fc!important;color:#294e68!important;font-family:'Songti SC','STSong','SimSun','宋体','Noto Serif CJK SC',serif!important}
 body{--primary-color:#315f82;--el-color-primary:#315f82;--el-color-primary-light-9:#eaf3fa;--el-text-color-primary:#294e68;--el-border-color:#d6e3ec;--el-border-radius-base:9px;--el-bg-color-page:#f4f8fc}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-thumb{background:#839eb660;border-radius:7px}
@@ -83,4 +83,25 @@ input[type=file]::file-selector-button{cursor:pointer;background:#e6f0f8!importa
  input:is([type=checkbox],[type=radio]):not([class],[hidden],[aria-hidden=true]):checked::before{content:"";width:10px;height:10px;background:white;clip-path:polygon(0 50%,12% 36%,39% 60%,87% 8%,100% 21%,39% 90%)}
  input[type=radio]:not([class]):checked::before{clip-path:circle(40%)!important}
  input:is([type=checkbox],[type=radio]):not([class]):disabled{opacity:.55;cursor:not-allowed}
+}
+
+/* Apply a native Song face to the provider's own controls. Never override
+   icon fonts, chart glyphs, formula layout, verification frames or canvases. */
+body :is(h1,h2,h3,h4,h5,h6,p,input,select,textarea,option,button,table,td,th,summary,legend,li,label,small,div,a,span):not([class*="icon" i],[class*="glyph" i],[class*="symbol" i],[class*="icon" i] *,[class*="glyph" i] *,.katex,.katex *,.MathJax,.MathJax *,math *,[class*="captcha" i],[class*="captcha" i] *){
+  font-family:'Songti SC','STSong','SimSun','宋体','Noto Serif CJK SC',serif!important
+}
+:is(.ivu-input,.el-input__inner,.ant-input,textarea.ivu-input,.ivu-select-selection):not(:disabled){
+ border-radius:10px!important;background-color:#fafdff!important;border-color:#b9cfdc!important;
+ box-shadow:0 1px 1px #ffffffde,inset 0 2px 4px #2a4f7010!important;
+ transition:box-shadow .16s,border-color .16s,background-color .16s!important
+}
+:is(.ivu-input,.el-input__inner,.ant-input,.ivu-select-selection):not(:disabled):hover{border-color:#87abc3!important}
+:is(.ivu-input,.el-input__inner,.ant-input,.ivu-select-selection):not(:disabled):focus{
+ border-color:#397294!important;background-color:white!important;box-shadow:0 0 0 3px #407eab1e,inset 0 -1px #397294!important
+}
+:is(.ivu-input,.el-input__inner,.ant-input)::placeholder{color:#627d90!important}
+:is(.ivu-form-item-error,.el-form-item.is-error) :is(.ivu-input,.el-input__inner){border-color:#b26a57!important}
+
+@media(prefers-reduced-motion:reduce){
+  :is(.ivu-input,.el-input__inner,.ant-input,.ivu-select-selection,.ivu-btn,.el-button,.ant-btn){transition:none!important}
 }

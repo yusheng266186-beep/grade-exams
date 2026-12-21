@@ -7,7 +7,7 @@
 <p align="center">选定智慧教育云考试，上传试卷与答案，核对评分细则后自动双评、提交和查回。</p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.3">v3.2.3 发布说明</a> ·
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.4">v3.2.4 发布说明</a> ·
   <a href="docs/guide.md">九步使用指南</a> ·
   <a href="desktop/README.md">桌面端操作说明</a> ·
   <a href="docs/cli.md">命令行手册</a> ·
@@ -18,16 +18,25 @@
 
 | 系统 | 安装包 | 安装方法 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 339 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.3/grade-exams-v3.2.3-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
-| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 529 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.3/grade-exams-v3.2.3-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
+| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 367 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.4/grade-exams-v3.2.4-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
+| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 557 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.4/grade-exams-v3.2.4-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
 
 两版均已内置浏览器、Node.js 24.22.3、豆包 CLI 2.40.2 和 CodeBuddy CLI 2.191.3。安装时可以离线，线上阅卷和模型评分需要联网并登录对应账号。
 
-Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.3/SHA256SUMS.txt)
+Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.4/SHA256SUMS.txt)
 
 ![“我的阅卷任务”界面，展示题块识别、已阅进度、考试筛选和评阅监控](docs/images/online-tasks.png)
 
 *图中的考试、进度和成绩均为演示数据。*
+
+## v3.2.4 的填写与阅读体验
+
+- **放大编辑。** 在「试卷与答案」或「评分细则」点文字框右上角的放大按钮。题干、答案和给分依据可以在独立窗口中分段填写。点「应用修改」回填，点「取消」保留原文。
+- **当场核分。** 分项合计旁会显示「还差」「超出」或「分值已齐」。点「校验并继续」，光标会跳到第一处需要核对的内容。
+- **快速查找。** 在任务页和成绩页按 `⌘ F` 或 `Ctrl F` 搜索，按 `Esc` 清空。向上翻看运行记录时，新消息会留在底部。
+- **宋体阅读。** 两端都内置基于思源宋体制作的常规和半粗字体，按需载入。切页、弹窗和按钮跟随系统的减少动态效果设置，也可以在「账号与设置」开启静读模式。
+
+![放大编辑完整题干，显示实时字数、取消和应用修改](docs/images/writing.png)
 
 ## 记住智慧教育云登录
 
@@ -109,7 +118,7 @@ npm test --prefix desktop
 
 [从源码构建桌面安装包](desktop/README.md#从源码复现) · [持续集成](https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml)
 
-v3.2.3 在 Apple 芯片 Mac 上检查了三种窗口尺寸的卡片对齐、键盘操作、下拉菜单和登录区域。用独立配置验证了 CodeBuddy 国内站的真实微信二维码显示与取消，未在手机上完成授权。用独立测试配置和模拟账号跨四次启动验证保存、空列表恢复、过期回填和清除。使用合成材料、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交和查回。Windows 安装包已解包逐文件核对，未在 Windows 实机安装。平台业务依赖官方站点和账号权限。
+v3.2.4 在 Apple 芯片 Mac 上验证了三种窗口尺寸的卡片与控件对齐、字体载入、键盘搜索、放大编辑和分值校验。公开登录页仅检查布局。用独立配置与模拟账号跨四次启动验证保存、空列表恢复、过期回填和清除。使用合成试卷、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交与查回流程。Windows 安装包已解包逐文件比对，未在 Windows 实机安装。
 
 ## 许可
 

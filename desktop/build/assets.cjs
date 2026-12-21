@@ -54,7 +54,7 @@ async function generate(){
     <g stroke="#729aba" fill="none" opacity=".4"><circle cx="82" cy="135" r="77" stroke-dasharray="1 4"/>
       <circle cx="82" cy="135" r="68" stroke="white"/><path d="M0 252H164M0 263H132M12 274H106M116 34h12m-6-6v12"/></g>
     <g transform="translate(26 80) scale(.875)">${glyph}</g>
-    <text x="82" y="232" text-anchor="middle" fill="#496f8e" font-family="Helvetica" font-size="10" font-weight="600" letter-spacing="2.2">AUTO GRADING</text>
+    <text x="82" y="232" text-anchor="middle" fill="#496f8e" font-family="Songti SC,SimSun,serif" font-size="10" font-weight="600" letter-spacing="2.2">AUTO GRADING</text>
   </svg>`;
   bitmap(finish,'welcome');
   bitmap(`<svg xmlns="http://www.w3.org/2000/svg" width="150" height="57"><rect width="150" height="57" fill="white"/><g transform="translate(90 2) scale(.41)">${glyph}</g></svg>`,'banner');

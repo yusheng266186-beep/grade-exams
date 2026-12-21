@@ -1,9 +1,9 @@
 /* Current visual language: shared by research, teaching and supporting workspaces.
    Data shades and document typography retain their independent meaning. */
 :root{
- --ink:#23455f;--muted:#56748a;--school-blue:#244f70;--line:#6689a321;
- --sans:'Rongxian Metric','Rongxian Interface','PingFang SC','Microsoft YaHei',system-ui,sans-serif;
- --editorial:'Rongxian Display','Songti SC','STSong',SimSun,serif;
+ --ink:#193f59;--muted:#47677f;--school-blue:#244f70;--line:#6689a321;
+ --song:'Rongxian Songti','Songti SC','STSong','SimSun','宋体','Noto Serif CJK SC',serif;
+ --editorial:var(--song);
  --radius-panel:18px;--radius-inner:12px;--radius-control:10px;--radius-window:22px;
  --selection-fill:#cde3f0ad;--material-panel:#ffffff72;--material-inset:#deebf43d;
  --blue:#2d5d81;--canvas:#eaf1f6;--material-chrome:#eaf5fc38;
@@ -29,8 +29,8 @@
    sampled critical damping gives CSS the same rounded start and quiet tail. */
 :root{
  --motion-press:90ms;--motion-feedback:160ms;--motion-control:220ms;
- --motion-disclose:280ms;--motion-arrange:300ms;--motion-arrive:340ms;
- --motion-travel:400ms;--motion-leave:180ms;--motion-hover-delay:140ms;
+ --motion-disclose:200ms;--motion-arrange:240ms;--motion-arrive:280ms;
+ --motion-travel:300ms;--motion-leave:140ms;--motion-hover-delay:140ms;
  --motion-ease:cubic-bezier(.22,1,.36,1);--motion-travel-ease:cubic-bezier(.2,.78,.22,1);
  --motion-exit-ease:cubic-bezier(.4,0,.75,.25);--motion-press-ease:cubic-bezier(.2,.7,.3,1);
  --ease:var(--motion-ease);--spring:var(--motion-ease);

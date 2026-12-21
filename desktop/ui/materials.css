@@ -68,7 +68,11 @@ dialog.materials{width:min(980px,95vw);max-height:94vh}
 .ref-slot>.ref-drop{grid-row:2}
 .ref-slot>.ref-images{grid-row:3}
 .ref-slot>.ref-range{grid-row:4}
-.ref-slot>textarea{grid-row:5}
+.ref-slot>textarea{grid-area:5/1}
+.ref-slot>.ref-text-tools{grid-area:5/1;align-self:start;justify-self:end;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none;margin:5px 6px 0 0;z-index:1}
+.ref-slot .ref-text-tools button{pointer-events:auto}
+.ref-slot .ref-text-tools small{display:none}
+.ref-slot textarea[data-text]{padding-right:40px}
 .ref-slot>small{grid-row:6}
 .ref-limits{margin:7px 0 10px;text-align:center}
 .ref-review>div>h3:first-child,.ref-review article>.spread{min-height:28px}

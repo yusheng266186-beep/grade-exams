@@ -27,10 +27,12 @@ if(process.argv[2]){
   const title='自动阅卷 · 教师使用指南';
   fs.writeFileSync(process.argv[2],`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title><style>
-*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:15px}body{margin:0;color:#254964;background:linear-gradient(116deg,#f5fafc,#e3eff8);font:16px/1.9 'PingFang SC','Microsoft YaHei',sans-serif}
+${['regular','medium'].map((weight,i)=>`@font-face{font-family:'Rongxian Songti';font-weight:${i?600:400};src:url(data:font/woff2;base64,${fs.readFileSync(path.join(__dirname,'../ui/assets/fonts/songti-interface-'+weight+'.woff2')).toString('base64')}) format('woff2')}`).join('\n')}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto!important}}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:15px}body{margin:0;color:#254964;background:linear-gradient(116deg,#f5fafc,#e3eff8);font:16px/1.95 'Rongxian Songti','Songti SC','STSong','SimSun','宋体',serif}
 main{display:grid;grid-template-columns:192px minmax(0,1fr);gap:32px;max-width:1180px;margin:0 auto;padding:26px 24px 100px}
-header{grid-column:1/-1;padding:20px}h1,h2{font-family:'Songti SC','STSong',serif;line-height:1.42}h1{font-size:clamp(30px,4vw,46px);margin:7px 0 12px}h2{font-size:30px;margin:8px 0 23px}p{margin:0;color:#416179}h3{font-size:17px;margin:20px 0 3px}small{color:#587d99;letter-spacing:.1em}
+header{grid-column:1/-1;padding:20px}h1,h2{font-family:inherit;line-height:1.42}h1{font-size:clamp(30px,4vw,46px);margin:7px 0 12px}h2{font-size:30px;margin:8px 0 23px}p{margin:0;color:#416179}h3{font-size:17px;margin:20px 0 3px}small{color:#587d99;letter-spacing:.1em}
 nav{position:sticky;top:22px;align-self:start;max-height:92vh;overflow:auto}a{color:#315879;text-decoration:none;display:block;border-radius:12px;padding:8px 16px}a:hover,a:focus{background:#fff}section{margin-bottom:22px;border:1px solid white;border-radius:22px;box-shadow:0 12px 32px -25px #25496550;background:#ffffffbd;padding:30px 40px}img{width:100%;border-radius:14px;border:1px solid #dce9f3;margin-top:24px}
 @media(max-width:760px){main{display:block;padding:15px}nav{position:static;display:flex;flex-wrap:wrap;margin:0 0 24px}a{font-size:14px;padding:5px 10px}section{padding:22px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media print{nav{display:none}main{display:block}section{break-inside:avoid;box-shadow:none}}
-</style><main><header><small>教师工作台　/　v${version}</small><h1>${title}</h1><p>首次使用会自动弹出指南。以后可在「账号与设置 → 使用指南」重新查看。示例使用合成考试和答卷。</p></header><nav>${links}</nav><div>${sections.join('')}</div></main></html>`);
+</style><!-- ${fs.readFileSync(path.join(__dirname,'../ui/assets/fonts/reading-LICENSE.txt'),'utf8').replaceAll('--','—')} --><main><header><small>教师工作台　/　v${version}</small><h1>${title}</h1><p>首次使用会自动弹出指南。以后可在「账号与设置 → 使用指南」重新查看。示例使用合成考试和答卷。</p></header><nav>${links}</nav><div>${sections.join('')}</div></main></html>`);
 }

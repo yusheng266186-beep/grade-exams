@@ -18,7 +18,7 @@ const pages=[['source','题目与进度','layers-3'],['rubric','评分细则','f
 const modes={trial:'试评一批',once:'正式一批',full:'连续批阅',audit:'分层抽查',teacher:'教师裁定',revision:'变更回评',verify:'查回核对',void:'核销待核记录',calibrate:'提取校准样卷',check:'识图预检',probe:'并发探测'};
 const names={local:'本地答卷',istudyway:'智慧教育云',demo:'体验样卷',doubao:'豆包 CLI',codebuddy:'CodeBuddy CLI',sample:'离线演示'};
 const state={page:'home',d:null,active:null,dirty:false,logs:[],tab:'formal',hist:null,filter:'',portalList:null};
-let env,toastTimer,term,dialogCleanup,filesView=[],rowsView=[],fly=null,changeId=0,saveTimer,writing=Promise.resolve(),zoom=100;
+let env,toastTimer,term,dialogCleanup,filesView=[],rowsView=[],changeId=0,saveTimer,writing=Promise.resolve(),zoom=100;
 const d=()=>state.d, J=()=>d().job,C=()=>d().settings;
 const sample=()=>d()?.kind==='demo',online=()=>d()?.kind==='istudyway',busy=()=>!!state.active;
 const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches||document.body.classList.contains('calm');
@@ -27,13 +27,19 @@ async function call(op,body={}){
   const r=await desk.call(op,body);if(r.error)throw Error(r.error);return r.value;
 }
 const use=(op,b={})=>call(op,{id:d()?.id,...b});
+function dismissToast(){
+  clearTimeout(toastTimer);
+  const e=$('#toast');e.hidden=true;
+  if(e.parentElement!==document.body)document.body.append(e);
+}
 function toast(text){
   const e=$('#toast');e.textContent=text;e.hidden=false;
   if(modal.open)modal.appendChild(e);else document.body.appendChild(e);
-  clearTimeout(toastTimer);toastTimer=setTimeout(()=>{e.hidden=true;document.body.appendChild(e);},4600);
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(dismissToast,Math.min(9000,Math.max(3000,Array.from(String(text)).length*135)));
 }
 function close(){
-  const e=$('#toast');if(e&&e.parentElement===modal)document.body.appendChild(e);
+  if(modal.contains($('#toast')))dismissToast();
   if(modal.open)modal.close();
   if(dialogCleanup){const fn=dialogCleanup;dialogCleanup=null;fn();}
 }
@@ -53,10 +59,15 @@ function dialog(title,html,foot='',cls='',cleanup){
 }
 modal.addEventListener('cancel',e=>{e.preventDefault();close()});
 modal.onclick=e=>{if(e.target===modal){const r=modal.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();}};
+function saveStatus(text,status){
+  const badge=$('#saved');
+  if(!badge)return;
+  badge.dataset.status=status;badge.textContent=text;
+}
 function dirty(){
   state.dirty=true;changeId++;
   clearTimeout(saveTimer);saveTimer=setTimeout(()=>save().catch(e=>toast(e.message)),700);
-  if($('#saved'))$('#saved').textContent='正在保存…';
+  saveStatus('正在保存…','pending');
 }
 async function save(final=false){
   clearTimeout(saveTimer);
@@ -65,11 +76,16 @@ async function save(final=false){
   const payload=structuredClone({id,job:J(),settings:C(),final});
   const next=writing.then(()=>call('save',payload));
   writing=next.catch(()=>{});
-  const data=await next;
+  let data;
+  try{data=await next;}
+  catch(err){
+    if(d()?.id===id&&version===changeId)saveStatus(final?'请核对细则':'暂未保存','error');
+    throw err;
+  }
   if(d()?.id===id&&version===changeId){
     state.dirty=false;
     if(final)state.d=data;
-    if($('#saved'))$('#saved').textContent=final?'细则已校验':'草稿已保存';
+    saveStatus(final?'细则已校验':'草稿已保存','saved');
   }
 }
 function get(prop){return prop.split('.').reduce((a,k)=>a?.[k],d())}
@@ -78,10 +94,10 @@ function field(name,prop,kind='text',hint='',lock=false,extra=''){
   const v=get(prop)??'',attrs=`data-bind="${prop}" ${lock||sample()||busy()?'disabled':''} ${extra}`;
   let control;
   if(Array.isArray(kind))control=`<select ${attrs}>${kind.map(x=>{const [val,t]=Array.isArray(x)?x:[x,x];return `<option value="${enc(val)}" ${String(val)===String(v)?'selected':''}>${enc(t)}</option>`}).join('')}</select>`;
-  else if(kind==='area')control=`<textarea rows="3" ${attrs} placeholder="${enc(hint)}">${enc(v)}</textarea>`;
+  else if(kind==='area')return controls.prose(name,prop,v,hint,attrs);
   else control=`<input type="${kind}" ${attrs} value="${enc(v)}" placeholder="${enc(hint)}">`;
   if(kind==='number')return controls.quantity(name,prop,control,lock||sample()||busy());
-  return `<label class="field"><span>${enc(name)}</span>${control}</label>`;
+  return `<label class="field"><span>${enc(name)}${lock||sample()||busy()?I('lock-keyhole'):''}</span>${control}</label>`;
 }
 function renderBar(){
   const current=d()&&state.page!=='home';
@@ -97,7 +113,11 @@ function renderDock(){
   if(dock.hidden)return;
   const idx=pages.findIndex(([k])=>k===state.page);
   dock.querySelectorAll('button').forEach((b,i)=>i===idx?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
-  $('#indicator').style.transform='translateX('+(111*idx)+'px)';
+  const mark=$('#indicator'),current=dock.querySelector('[aria-current]');
+  if(current){
+    mark.style.width=current.offsetWidth+'px';
+    mark.style.transform='translateX('+(current.offsetLeft-mark.offsetLeft)+'px)';
+  }
 }
 function paperCard(action=true){
   const p=state.cloud?.paper;
@@ -118,7 +138,7 @@ function onlineTable(){
   }
   const all=cloud.tasks||[];
   const rows=all.map((t,i)=>({t,i})).filter(({t})=>t.join(' ').toLowerCase().includes((state.taskQuery||'').trim().toLowerCase())&&(!state.undone||!['已完成','已结束','已关闭','已截止'].includes(t[3])));
-  if(!rows.length)return blank('clipboard-list',all.length?'没有符合筛选条件的任务':'未读取到本学期的任务',all.length?'更改考试名称或取消未完成筛选。':'进入平台核对学期、月份、考试状态与账号权限。',btn('cloud:tasks','打开阅卷任务','arrow-up-right'));
+  if(!rows.length)return blank('clipboard-list',all.length?'没有符合筛选条件的任务':'未读取到本学期的任务',all.length?'更改考试名称或取消未完成筛选。':'进入平台核对学期、月份、考试状态与账号权限。',all.length?btn('clearTaskFilter','清除筛选','x'):btn('cloud:tasks','打开阅卷任务','arrow-up-right'));
   return `<div class="task-list">${rows.map(({t:[title,subject,date,status],i})=>`<article class="task-tile">
     <div class="task-heading"><span class="tile-icon">${I('file-pen-line')}</span>
       <div class="grow"><h3 data-tip="${enc(title)}">${enc(title)}</h3><small>${enc(subject)}　·　${enc(date)}</small></div>
@@ -205,15 +225,17 @@ function source(){
 }
 function total(){
   const sum=J().criteria.reduce((n,r)=>n+(Number(r.points)||0),0);
-  return chip(sum+' / '+J().maxScore+' 分',sum===J().maxScore?'good':'hot');
+  const left=Number((J().maxScore-sum).toFixed(4));
+  const label=left>0?'还差 '+left+' 分':left<0?'超出 '+Math.abs(left)+' 分':'分值已齐';
+  return `<span class="score-check ${left?'unbalanced':''}"><span>${label}</span>${chip(Number(sum.toFixed(4))+' / '+J().maxScore+' 分',left?'hot':'good')}</span>`;
 }
 function rubric(){
   const disabled=busy()||sample();
   return head('评分准备','评分细则','逐项写明给分证据，分项合计与满分一致后可试评。',actions(btn('export:rubric','导出细则','download'),btn('rubricFile','导入细则','upload','',disabled)))+
     (online()&&d().binding?materials.reviewBar():'')+`<div class="split rubric-grid">${panel('题目与答案',`<div class="question-fields">${field('完整题干','job.prompt','area','填写条件、设问和图中信息')+field('参考答案与等价解法','job.answer','area','写出标准答案，注明其他可接受的解法')+field('补充说明（可选）','job.notes','area','例如 前一问的错误是否影响后续步骤给分')}</div>
       <div class="card-foot"><span class="sub">每项按 ${J().step} 分递增，合计需为 ${J().maxScore} 分。</span>${chip(J().criteria.length+' 个评分项')}</div>`,`<small id="saved">${sample()?'体验样卷':'自动保存'}</small>`)}
-    ${panel('分项给分','<div class="criteria-list">'+J().criteria.map((r,i)=>`<div class="criterion"><div class="grid">${field('评分项 '+(i+1),'job.criteria.'+i+'.key','text','例如 关键推导')+field('分值','job.criteria.'+i+'.points','number','',false,'min="0" step="'+J().step+'"')+btn('delcrit:'+i,'','trash-2','icon quiet',disabled||J().criteria.length===1,'移除评分项')}<div class="wide">${field('给分依据','job.criteria.'+i+'.rule','area','每个步骤如何给分，何时扣分')}</div></div></div>`).join('')+
-      `</div><div class="card-foot">${btn('addcrit','增加评分项','plus','',disabled)}${btn('validate','校验并继续','check','primary',busy())}</div>`,'<span id="total">'+total()+'</span>')}
+    ${panel('分项给分','<div class="criteria-list">'+J().criteria.map((r,i)=>`<div class="criterion"><div class="grid">${field('评分项 '+(i+1),'job.criteria.'+i+'.key','text','例如 关键推导')+field('分值','job.criteria.'+i+'.points','number','',false,'min="'+J().step+'" max="'+J().maxScore+'" step="'+J().step+'"')+btn('delcrit:'+i,'','trash-2','icon quiet',disabled||J().criteria.length===1,'移除评分项')}<div class="wide">${field('给分依据','job.criteria.'+i+'.rule','area','每个步骤如何给分，何时扣分')}</div></div></div>`).join('')+
+      `</div><div class="card-foot">${btn('addcrit','增加评分项','plus','',disabled)}${btn('validate','校验并继续','check','primary',busy())}</div>`,'<span id="total" aria-live="polite">'+total()+'</span>')}
     </div>`;
 }
 function serviceHint(){
@@ -311,7 +333,7 @@ function filteredRecords(){
   const all=[...x.rows,...x.external];
   const rows={formal:x.rows,trial:x.trials,pending:x.waiting,review:all.filter(r=>r.review),issue:all.filter(r=>r.review?.status.includes('核实')&&!r.review.teacher||r.review?.teacher?.pending)}[k]||[];
   rowsView=rows.filter(r=>[r.label,r.number,r.review?.status].join(' ').toLowerCase().includes(state.filter.trim().toLowerCase()));
-  if(!rowsView.length)return blank('inbox',state.filter?'未找到匹配答卷':'暂无'+({formal:'正式成绩',trial:'试评记录',review:'抽查记录',pending:'待核记录',issue:'待裁定答卷'}[k]),state.filter?'换个关键词再试。':'完成批阅或抽查后，相应记录会显示在这里。',btn('go:run','前往批阅工作台','arrow-right'));
+  if(!rowsView.length)return blank('inbox',state.filter?'未找到匹配答卷':'暂无'+({formal:'正式成绩',trial:'试评记录',review:'抽查记录',pending:'待核记录',issue:'待裁定答卷'}[k]),state.filter?'换个关键词再试。':'完成批阅或抽查后，相应记录会显示在这里。',state.filter?btn('clearSearch','清空搜索','x'):btn('go:run','前往批阅工作台','arrow-right'));
   return table(['答卷','一评','二评','三评','合分','抽查','状态',''],rowsView.map((r,i)=>{
     const v=r.result,a=r.review;
     return [enc(r.label),v?.a?.total??'—',v?.b?.total??'—',v?.c?.total??'—','<b class="num">'+enc(r.score)+'</b>',a?.review?.total??'—',chip(a?.status||(v?.sentinelFlag?'分项差异':r.state),a?.status.includes('核实')||k==='pending'?'hot':k==='formal'?'good':''),btn('detail:'+i,'详情','eye','small')];
@@ -345,21 +367,9 @@ function portal(){
 }
 function render(animate=false,dir=1){
   const y=window.scrollY,inside=stage.scrollTop,criteriaTop=stage.querySelector('.criteria-list')?.scrollTop||0;
-  const old=stage.firstElementChild;
-  const previous=stage.getBoundingClientRect();
-  let copy;
-  if(animate&&old&&!calm()){
-    fly?.remove();
-    copy=document.createElement('div');copy.inert=true;copy.setAttribute('aria-hidden','true');
-    copy.style.cssText=`position:fixed;overflow:hidden;height:${previous.height}px;pointer-events:none;left:${previous.left}px;top:${previous.top}px;width:${previous.width}px;padding:${getComputedStyle(stage).padding};z-index:0`;
-    const offset=getComputedStyle(stage).transform;
-    if(offset!=='none')copy.style.transform=offset;
-    const opacity=Number(getComputedStyle(stage).opacity);
-    while(stage.firstChild)copy.appendChild(stage.firstChild);
-    copy.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));
-    document.body.appendChild(copy);copy.scrollTop=inside;fly=copy;
-    copy.animate([{opacity,translate:'0'},{opacity:0,translate:-dir*58+'px'}],{duration:210,easing:'cubic-bezier(.25,.56,.27,1)',fill:'forwards'}).onfinish=()=>copy.remove();
-  }
+  const focused=!animate&&stage.contains(document.activeElement)?document.activeElement:null;
+  const focusId=focused?.id,range=focused?.type==='search'?[focused.selectionStart,focused.selectionEnd]:null;
+  if(animate)dismissToast();
   stage.getAnimations().forEach(a=>a.cancel());
   renderBar();renderDock();
   stage.className=state.page==='home'?'landing':'';
@@ -367,8 +377,16 @@ function render(animate=false,dir=1){
   controls.refresh(stage);
   stage.scrollTop=animate?0:inside;
   if(!animate&&criteriaTop&&stage.querySelector('.criteria-list'))stage.querySelector('.criteria-list').scrollTop=criteriaTop;
-  if(animate){window.scrollTo(0,0);stage.focus({preventScroll:true});if(!calm())stage.animate([{opacity:0,transform:'translate('+dir*50+'px,6px)'},{opacity:1,transform:'none'}],{duration:410,easing:'cubic-bezier(.2,.78,.22,1)'});}
-  else window.scrollTo(0,y);
+  if(animate){
+    window.scrollTo(0,0);stage.focus({preventScroll:true});controls.arrive(stage,dir);
+  }else{
+    window.scrollTo(0,y);
+    const next=focusId&&document.getElementById(focusId);
+    if(next&&stage.contains(next)){
+      next.focus({preventScroll:true});
+      if(range&&next.type==='search')next.setSelectionRange(...range);
+    }
+  }
   if($('#live'))$('#live').scrollTop=$('#live').scrollHeight;
   const toggle=stage.querySelector('[data-cmd="quality"]');
   if(toggle){
@@ -531,6 +549,7 @@ function questionDialog(data){
 async function ask(mode){
   if(busy())return;
   const diagnostic=['check','probe'].includes(mode),scoring=['trial','once','full','revision','audit'].includes(mode);
+  if(scoring&&state.page==='rubric'&&!controls.validateRubric())return;
   if(!sample()&&(diagnostic||scoring)&&(!C().engine||!C().model||!C().effort)){
     await go('run');throw Error('请先选择评分服务、模型和思考强度。');
   }
@@ -575,7 +594,7 @@ async function ask(mode){
 async function start(mode){
   if(busy()||!modal.open||state.review?.mode!==mode||($('#consent')&&!$('#consent').checked))throw Error('请先核对并确认。');
   const {review}=state.review;state.review=null;
-  close();await save();clearTimeout(toastTimer);$('#toast').hidden=true;state.logs=[];state.activity=null;state.active=mode;
+  close();await save();dismissToast();state.logs=[];state.activity=null;state.active=mode;
   try{await use('start',{mode,ok:true,review});state.page='run';render(true);}
   catch(e){state.active=null;render();throw e;}
 }
@@ -593,6 +612,10 @@ async function command(cmd){
     case 'trash':if(await call('trash',{id:arg})){if(arg===d()?.id){state.d=null;await go('home')}env.list=await call('list');showJobs()}return;
     case 'new':await save();return call('openCloud',{key:state.cloud?.connected?'tasks':'login'});
     case 'create':await save();return enter(await call('create',{kind:arg}));
+    case 'clearSearch':$('#search').parentElement.querySelector('[data-clear]').click();return;
+    case 'clearTaskFilter':
+      $('#undone').checked=false;$('#taskQuery').value='';
+      $('#taskQuery').dispatchEvent(new Event('input',{bubbles:true}));$('#taskQuery').focus();return;
     case 'about':return about();
     case 'settings':return settings();
     case 'auth':return auth(arg);
@@ -651,7 +674,7 @@ async function command(cmd){
     }
     case 'addcrit':J().criteria.push({key:'',points:0,rule:''});dirty();render();[...stage.querySelectorAll('.criterion')].at(-1).querySelector('input').focus();return;
     case 'delcrit':J().criteria.splice(+arg,1);dirty();return render();
-    case 'validate':await save(true);await go('run');toast('评分细则校验通过。');return;
+    case 'validate':if(!controls.validateRubric())return;await save(true);await go('run');toast('评分细则校验通过。');return;
     case 'run':return ask(arg);
     case 'start':return start(arg);
     case 'stop':await call('stop');toast('正在停止，已发出的提交仍需核对。');return;
@@ -674,7 +697,7 @@ document.addEventListener('input',e=>{
       stage.querySelector('[data-bind="'+prop+'"]')?.focus({preventScroll:true});return;
     }
     set(prop,value);
-    if($('#total'))$('#total').innerHTML=total();
+    if($('#total')&&prop.endsWith('.points'))$('#total').innerHTML=total();
     if($('.guide-presets')&&['settings.batch','settings.chunk','settings.lanes'].includes(prop))$('.guide-presets').outerHTML=guide.suggestions();
     if($('#batchSummary')&&['settings.batch','settings.quantity'].includes(prop))$('#batchSummary').innerHTML=batchSummary();
     if(prop==='settings.limit'){render();}
@@ -682,17 +705,22 @@ document.addEventListener('input',e=>{
   if(el.id==='consent')modal.querySelector('[data-cmd^="start:"]').disabled=!el.checked;
   if(el.id==='taskQuery'||el.id==='undone'){state.taskQuery=$('#taskQuery').value;state.undone=$('#undone').checked;$('#tasksTable').innerHTML=onlineTable();}
   if(el.id==='search'){state.filter=el.value;$('#recordTable').innerHTML=filteredRecords();}
-  if(el.id==='calm'){document.body.classList.toggle('calm',el.checked);localStorage.setItem('calm',el.checked?'1':'0');}
+  if(el.id==='taskQuery'||el.id==='search')controls.matchCount(el);
+  if(el.id==='undone')controls.matchCount($('#taskQuery'));
+  if(el.id==='calm'){
+    document.body.classList.toggle('calm',el.checked);
+    if(el.checked)controls.stopMotion();
+    localStorage.setItem('calm',el.checked?'1':'0');}
 });
 document.addEventListener('keydown',e=>{
-  if(modal.open)return;
+  if(modal.open||$('#writingDesk').open||e.defaultPrevented||e.isComposing)return;
   if(!$('#embedded').hidden){if(e.key==='Escape')window.portalRoute('work');return;}
   if(e.metaKey||e.ctrlKey){
     if(e.key==='s'){e.preventDefault();save().then(()=>toast('已保存到本机。')).catch(e=>toast(e.message));}
     if(e.key==='o'||e.key==='n'&&!busy()){e.preventDefault();command(e.key==='o'?'jobs':'new').catch(e=>toast(e.message));}
   }
 });
-const canDrop=()=>!busy()&&!modal.open&&(state.page==='source'&&d()?.kind==='local'&&!d().sealed);
+const canDrop=()=>!busy()&&!modal.open&&!$('#writingDesk').open&&(state.page==='source'&&d()?.kind==='local'&&!d().sealed);
 document.ondragover=e=>{e.preventDefault();if(canDrop())$('#drop').hidden=false};
 document.ondragleave=e=>{if(!e.relatedTarget)$('#drop').hidden=true;};
 document.ondrop=async e=>{
@@ -704,15 +732,25 @@ document.ondrop=async e=>{
     await save();const r=await desk.drop(d()?.id,files);if(r.error)throw Error(r.error);await enter(r.value);
   }catch(err){toast(err.message);}
 };
+let artFrame;
 stage.addEventListener('pointermove',e=>{
-  if(calm()||state.page!=='home')return;
-  const art=$('.welcome-art img');if(!art)return;
-  art.style.setProperty('--x',(e.clientX/innerWidth-.5)*15+'px');
-  art.style.setProperty('--y',(e.clientY/innerHeight-.5)*11+'px');
+  if(calm()||state.page!=='home'||modal.open)return;
+  cancelAnimationFrame(artFrame);
+  artFrame=requestAnimationFrame(()=>{
+    const art=$('.welcome-art img');if(!art||calm())return;
+    art.style.setProperty('--x',(e.clientX/innerWidth-.5)*10+'px');
+    art.style.setProperty('--y',(e.clientY/innerHeight-.5)*7+'px');
+  });
+},{passive:true});
+stage.addEventListener('pointerleave',()=>{
+  cancelAnimationFrame(artFrame);
+  const art=$('.welcome-art img');
+  if(art){art.style.removeProperty('--x');art.style.removeProperty('--y');}
 });
+new ResizeObserver(()=>{if(!dock.hidden)renderDock();}).observe(dock);
 async function onDeskEvent({type,data}){
   if(type==='cloud'){integratedCloud.update(data);return;}
-  if(type==='showCloud'&&!busy()&&!modal.open)return command('cloud:resume');
+  if(type==='showCloud'&&!busy()&&!modal.open&&!$('#writingDesk').open)return command('cloud:resume');
   if(type==='terminal'){term?.write(data);return;}
   if(type==='loginQr'&&modal.open&&$('#qrBox')){
     const cb=$('#qrBox').dataset.engine==='codebuddy';
@@ -743,7 +781,7 @@ async function onDeskEvent({type,data}){
     if(!data.connected){state.portalList=null;state.hist=null;materials.reset();}
     if(['home','cloud'].includes(state.page)&&!busy())render();
     if(data.paper && data.paper.binding!==prior?.binding&&!busy()){
-      if(d()&&!modal.open){
+      if(d()&&!modal.open&&!$('#writingDesk').open){
         await save();
         const match=online()&&d().binding===data.paper.binding;
         dialog('已识别在线题块',paperCard(false)+sm+'<p class="sub">关联后将核对考试、题号与进度，不会自动领卷或提交。</p>',btn('close','稍后处理')+btn('usePaper',match?'继续批阅':'关联并查看','check','primary'));
@@ -751,12 +789,16 @@ async function onDeskEvent({type,data}){
     }
     return;
   }
-  if(type==='capture'){if(modal.open&&modal.classList.contains('materials'))return toast('请先完成或关闭当前材料窗口。');return command('usePaper');}
+  if(type==='capture'){if($('#writingDesk').open)return;
+    if(modal.open&&modal.classList.contains('materials'))return toast('请先完成或关闭当前材料窗口。');return command('usePaper');}
   if(type==='line'){
     state.logs.push(data);if(state.logs.length>160)state.logs.shift();
     const box=$('#live');if(!box)return;
     box.querySelector('.empty-log')?.remove();
-    const el=document.createElement('div');el.textContent=data;box.append(el);if(box.children.length>160)box.firstChild.remove();box.scrollTop=box.scrollHeight;
+    const follow=box.scrollHeight-box.scrollTop-box.clientHeight<25;
+    const el=document.createElement('div');el.textContent=data;box.append(el);
+    if(box.children.length>160)box.firstChild.remove();
+    if(follow)box.scrollTop=box.scrollHeight;
   }
   if(type==='activity'&&tracking()){updateMeter(data);return;}
   if(type==='progress'&&d()){
@@ -787,6 +829,6 @@ async function onDeskEvent({type,data}){
   document.body.classList.toggle('calm',localStorage.getItem('calm')==='1');
   if(env.active){state.activity=env.active.activity;state.active=env.active.mode;state.logs=env.active.logs;state.d=await call('get',{id:env.active.id});state.page='run';}
   render();
-  if(!calm())stage.animate([{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:420,easing:'cubic-bezier(.2,.78,.22,1)'});
+  controls.arrive(stage,0);
   if(env.active?.question)questionDialog(env.active.question);else guide.first();
 })().catch(e=>{stage.textContent=e.message;});

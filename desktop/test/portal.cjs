@@ -42,9 +42,10 @@ async function run(win,c){
   assert.ok(await p.executeJavaScript(`['请输入账号','请输入密码'].every(t=>{
     const input=document.querySelector('#login .login_box .loginbox input.ivu-input[placeholder="'+t+'"]');
     const r=input.getBoundingClientRect();
-    return !input.disabled&&!input.readOnly&&input.checkVisibility({visibilityProperty:true,opacityProperty:true})&&r.left>=-1&&r.left<innerWidth&&r.width>10&&r.height>10;
+    const style=getComputedStyle(input);
+    return /Songti|SimSun/.test(style.fontFamily)&&parseFloat(style.borderRadius)>=9&&!input.disabled&&!input.readOnly&&input.checkVisibility({visibilityProperty:true,opacityProperty:true})&&r.left>=-1&&r.left<innerWidth&&r.width>10&&r.height>10;
   })`),'Official sign-in controls are visible and editable');
-  await p.insertCSS('iframe,canvas,.ivu-input,img{visibility:hidden!important}');
+  await p.insertCSS('iframe,canvas,img{visibility:hidden!important}.ivu-input,.ivu-input::placeholder{color:transparent!important;-webkit-text-fill-color:transparent!important;caret-color:transparent!important}');
   const screen=async name=>{
     await wait(650);
     await p.executeJavaScript('document.fonts.ready.then(()=>true)');

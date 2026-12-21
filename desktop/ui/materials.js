@@ -60,7 +60,7 @@ const materials=(()=>{
     target.innerHTML=html;
     modal.querySelector('.dialog-foot').innerHTML=foot;
     target.scrollTop=0;
-    if(!calm())target.animate([{opacity:.52,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:230,easing:'ease-out'});
+    controls.arrive(target);
   }
   function uploadBox(key,s){
     const exam=key==='question',label=exam?'考试原题':'参考答案';
@@ -71,8 +71,10 @@ const materials=(()=>{
       <input type="file" hidden multiple id="ref-${key}" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md">
       <button class="ref-drop" data-cmd="ref:choose:${key}">${I(exam?'file-text':'notebook-pen')}<span>${filled?'继续添加':'选择文件或拖放到这里'}<small>${filled?enc(s.names.join('、')||'也可补充图表'):'PDF、Word、图片、TXT 或 Markdown'}</small></span>${I('plus')}</button>
       ${s.images.length?`<div class="ref-images">${s.images.map(({src,label},i)=>`<div><button data-cmd="ref:view:${key}:${i}" data-tip="${enc(label)}"><img src="${src}" alt="${enc(label)}"><small>${i+1}</small></button>${btn('ref:remove:'+key+':'+i,'','x','quiet icon',false,'移除第 '+(i+1)+' 张')}</div>`).join('')}</div>`:''}
-      <label class="ref-range">PDF 页码<input data-range="${key}" placeholder="全选，或先填 1,3-5 再选文件" value="${enc(s.range)}" maxlength="60"></label>
-      <textarea data-text="${key}" rows="2" aria-label="${label}文字" placeholder="也可直接粘贴${label}，或补充图片信息">${enc(s.text)}</textarea>
+      <label class="ref-range">PDF 页码<input data-range="${key}" placeholder="留空选全部，如 1,3-5" value="${enc(s.range)}" maxlength="60"></label>
+      <textarea id="text-${key}" data-text="${key}" rows="2" aria-label="${label}文字" placeholder="粘贴${label}或补充图片信息">${enc(s.text)}</textarea>
+      <div class="ref-text-tools"><small data-length>${s.text.length?s.text.length.toLocaleString('zh-CN')+' 字':''}</small>
+        <button type="button" data-expand="text-${key}" class="expand" data-tip="放大编辑" aria-label="放大编辑${label}">${I('maximize-2')}</button></div>
       ${s.warning?'<small class="warn">'+enc(s.warning)+'</small>':''}
     </section>`;
   }

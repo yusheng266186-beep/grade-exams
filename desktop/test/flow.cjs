@@ -125,6 +125,16 @@ async function run(win,c){
   }
   assert.ok(await js(`modal.querySelector('[data-cmd="ref:next"]').disabled`));
   await js('$("#ref-allow").click()');
+  if(!live){
+    await js('$("[data-expand=text-question]").click()');
+    assert.ok(await js('$("#writingDesk").open&&modal.open'));
+    await js('$("#writingDesk [data-dismiss]").click()');
+    assert.ok(await js('$("#ref-allow").checked&&modal.open'));
+    await js('$("[data-expand=text-question]").click();$("#writingDesk textarea").value="请以第 18 题为准。";$("#writingDesk [data-apply]").click()');
+    assert.equal(await js('$("#text-question").value'),'请以第 18 题为准。');
+    assert.ok(await js('!$("#ref-allow").checked&&modal.querySelector(\'[data-cmd="ref:next"]\').disabled'));
+    await js('$("#ref-allow").click()');
+  }
   await screen('materials-filled');
   await click('ref:next');
   console.log('Generating',live?'Doubao':'offline');
