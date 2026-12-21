@@ -111,7 +111,7 @@ test('Two online papers, trial then batch, lost receipt reconciled with history 
   assert.ok(!s.activity.some(x=>/提交成绩/.test(x.stage)));
   assert.equal(s.marks.length,0);
   assert.ok(!s.events.includes('uploadManyResult'));
-  assert.equal(ws.snapshot(s.dir).trials.length,2);
+  assert.equal(ws.snapshot(s.dir).trials.length,5);
   assert.ok(s.activity.some(a=>a.deadline>Date.now()&&a.deadline<=Date.now()+165000));
   assert.ok(ws.imageData(s.dir,ws.snapshot(s.dir).trials[0])[0].startsWith('data:image/png;'));
   s.config.loseReceipt=true;
@@ -133,6 +133,8 @@ test('Two online papers, trial then batch, lost receipt reconciled with history 
   assert.match(ws.csv(s.dir,true),/试评/);
   s.config.loseReceipt=false;
   ws.saveJob(s.dir,ws.metaFor(s.dir).job,{...cfg,batch:1,chunk:1},true);
+  await assert.rejects(s.run('once'),/完成试评/);
+  await s.run('trial');
   await s.run('once');
   assert.equal(s.events.filter(e=>e==='singleSend').length,1);
   assert.equal(ws.snapshot(s.dir).checked,3);
@@ -151,7 +153,7 @@ test('A lane expiring before the batch deadline retries the original stop point 
     let remaining=4;
     cli.runCliLane=async(...args)=>{
       const req=require('node:fs').readFileSync(args[1]+'/request.json','utf8');
-      if(JSON.parse(req).role==='A' && args[3].length && remaining-- > 0){
+      if(!JSON.parse(req).trial && JSON.parse(req).role==='A' && args[3].length && remaining-- > 0){
         return {rc:-1,timedOut:true,errors:['timeout after 85s']};
       }
       return real(...args);
@@ -159,9 +161,12 @@ test('A lane expiring before the batch deadline retries the original stop point 
   `);
   const s=await session(t,['--require',preload]);
   ws.saveJob(s.dir,ws.metaFor(s.dir).job,{...cfg,limit:'until',quantity:2,auditAtLimit:true},true);
+  // A failure during formal marking can retry the identical batch once.
+  // Keep the same fixture, with the latency injection off for the trial.
+  await s.run('trial');
   const output=await s.run('full');
-  assert.match(output,/核对进度并重试（1\/3）/);
-  assert.equal(s.events.filter(x=>x==='getManyContent').length,2);
+  assert.match(output,/核对进度并重试（1\/1）/);
+  assert.equal(s.events.filter(x=>x==='getManyContent').length,3);
   assert.equal(s.events.filter(x=>x==='uploadManyResult').length,1);
   assert.equal(ws.snapshot(s.dir).checked,2);
   assert.equal(s.marks.length,2);
@@ -200,11 +205,13 @@ test('Continuous marking honors the stop point, then handles a one-paper tail an
   const s=await session(t);
   const job=ws.metaFor(s.dir).job;
   ws.saveJob(s.dir,job,{...cfg,limit:'leave',quantity:1},true);
+  await s.run('trial');
   await s.run('full');
   assert.equal(s.marks.length,4);
   assert.equal(ws.snapshot(s.dir).checked,4);
   assert.equal(ws.snapshot(s.dir).audit,null);
   ws.saveJob(s.dir,job,cfg,true);
+  await s.run('trial');
   await s.run('full');
   assert.equal(s.marks.length,5);
   assert.equal(ws.snapshot(s.dir).checked,5);
@@ -400,6 +407,7 @@ test('Change a completed grading rule after audit, cancel, resume a lost correct
   const proposal={merge:'weighted',rounding:'down',highShare:70,thirdPair:'average'};
   const job=ws.metaFor(s.dir).job;
   ws.saveJob(s.dir,job,{...cfg,limit:'until',quantity:2,auditAtLimit:true},true);
+  await s.run('trial');
   await s.run('full');
   const prev=ws.snapshot(s.dir);
   assert.equal(prev.checked,2);assert.ok(prev.audit);assert.deepEqual(s.marks.map(x=>x.score),[10,10]);
@@ -435,6 +443,7 @@ test('Only confirmed scores can be recalculated, not changed models, unverified 
   disagree(s);
   const job=ws.metaFor(s.dir).job;
   ws.saveJob(s.dir,job,{...cfg,limit:'until',quantity:2,auditAtLimit:true},true);
+  await s.run('trial');
   await s.run('full');
   const revise=()=>s.run('recalculate',undefined,{merge:'low'},approveChange);
   const info=ws.snapshot(s.dir);
@@ -454,6 +463,7 @@ test('Do not hold a second wave of online papers while slots are full',async t=>
   const s=await session(t);
   ws.saveJob(s.dir,ws.metaFor(s.dir).job,{...cfg,batch:8,chunk:1,lanes:4},true);
   assert.equal(advice.plan(ws.metaFor(s.dir).settings).size,2);
+  await s.run('trial');
   await s.run('once');
   assert.equal(ws.snapshot(s.dir).checked,2);
   assert.equal(s.events.filter(x=>x==='uploadManyResult').length,1);
@@ -468,6 +478,7 @@ test('Changing audit coverage and scoring keeps confirmed marks and can continue
   const job=ws.metaFor(s.dir).job;
   const first={...cfg,limit:'until',quantity:4,auditAtLimit:true};
   ws.saveJob(s.dir,job,first,true);
+  await s.run('trial');
   await s.run('full');
   const before=ws.snapshot(s.dir);
   assert.equal(before.checked,4);
@@ -503,6 +514,7 @@ test('Changing audit coverage and scoring keeps confirmed marks and can continue
   assert.ok(!s.events.slice(start).some(e=>['singleGet','singleSend','getManyContent','uploadManyResult','saveRepeatResult'].includes(e)));
   assert.ok(fs.readdirSync(path.join(s.dir,'records')).filter(n=>/-audit-.+\.json$/.test(n)).length>=3);
   ws.saveJob(s.dir,job,{...different,limit:'all',rate:100},true);
+  await s.run('trial');
   await s.run('full');
   assert.deepEqual(s.marks.map(m=>m.score),[10,10,10,10,10]);
   assert.equal(read().rows.length,5);assert.ok(read().rows.every(r=>r.review.total===9));

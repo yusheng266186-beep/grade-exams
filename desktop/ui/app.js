@@ -15,7 +15,7 @@ const stat=(name,note,sub='',t='')=>`<div class="stat"><label>${enc(name)}</labe
 const tip=(title,txt)=>`<div class="inset"><h3>${enc(title)}</h3><p>${enc(txt)}</p></div>`;
 const table=(headers,rows,cls='')=>`<div class="table-wrap ${cls}"><table><thead><tr>${headers.map(x=>'<th>'+enc(x)+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 const pages=[['home','我的阅卷','clipboard-list'],['source','题目与进度','layers-3'],['rubric','评分细则','file-pen-line'],['run','批阅工作台','scan-line'],['records','成绩与复核','clipboard-check']];
-const modes={trial:'试评一批',once:'正式一批',full:'连续批阅',audit:'抽查',teacher:'老师定分',revision:'按新标准重评',recalculate:'重算成绩',verify:'核对提交',void:'处理未提交记录',calibrate:'导出样卷',check:'测试识图',probe:'测试并发'};
+const modes={trial:'试评',once:'正式一批',full:'连续批阅',audit:'抽查',teacher:'老师定分',revision:'按新标准重评',recalculate:'重算成绩',verify:'核对提交',void:'处理未提交记录',calibrate:'导出样卷',check:'测试识图',probe:'测试并发'};
 const names={local:'本地答卷',istudyway:'智慧教育云',demo:'体验样卷',doubao:'豆包 CLI',codebuddy:'CodeBuddy CLI',sample:'离线演示'};
 const state={page:'home',d:null,active:null,dirty:false,logs:[],tab:'formal',hist:null,filter:''};
 let env,toastTimer,term,dialogCleanup,filesView=[],rowsView=[],changeId=0,saveTimer,writing=Promise.resolve(),zoom=100;
@@ -107,7 +107,7 @@ function renderBar(){
   bar.innerHTML=`<button class="brand" data-cmd="home" aria-label="自动阅卷首页"><img src="assets/mark.svg" alt=""><span>自动阅卷<small>AUTO GRADING</small></span></button>
     ${deskNav.toolbar()}${current?`<button class="location quiet" data-cmd="jobs:${state.page}" data-tip="${enc(topic)} · 切换作业" aria-label="切换作业，当前为${enc(topic)}" ${busy()?'disabled':''}><span class="ellipsis">${enc(topic)}</span>${I('chevron-down')}</button>`:''}
     <div class="bar-tools">${exitFullscreenButton()}${busy()?`<button class="quiet small" data-cmd="go:run"><span class="status busy">${modes[state.active]}中</span></button>`:''}
-    ${btn('jobs','作业夹','folder-clock') }${btn('settings','账号与设置','sliders-horizontal')}
+    <button data-cmd="assistant" class="assist-launch" aria-label="阅卷助手" data-tip="阅卷助手 · ${env.platform==='darwin'?'⌘':'Ctrl'} K"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M18 13v2a3 3 0 0 1-3 3H9l-6 4V7a3 3 0 0 1 3-3h5M8 10h3m-3 4h5M18 1c0 4 1 5 5 5-4 0-5 1-5 5 0-4-1-5-5-5 4 0 5-1 5-5Z"/></svg><span>阅卷助手</span></button>${btn('jobs','作业夹','folder-clock') }${btn('settings','账号与设置','sliders-horizontal')}
     </div>`;
 }
 function renderDock(){
@@ -270,6 +270,13 @@ function updatePlan(){
     badge.innerHTML=selected;
     viewMotion.feedback(badge);
   }
+  if($('#pilotSummary')){
+    $('#pilotSummary').innerHTML=pilotSummary();
+    const b=stage.querySelector('[data-cmd="run:trial"]');
+    if(b)b.lastChild.textContent=advice.error(C(),['trialCount'])?'调整份数':'试评 '+trialSize()+' 份';
+    b?.classList.toggle('primary',!trialReady());
+    stage.querySelector('[data-cmd="run:full"]')?.classList.toggle('primary',trialReady());
+  }
   if(!$('#batchPlan'))return;
   guide.markPreset();
   viewMotion.text($('#batchPlan'),p.selected||'请检查设置');
@@ -305,7 +312,7 @@ function showClock(){
   node.hidden=!end;
   if(end){
     const seconds=Math.max(0,Math.ceil((end-Date.now())/1000));
-    const message=seconds?'本批评分还可用 '+seconds+' 秒，已留出提交时间。':'本批评分时间已到，正在核对进度。';
+    const message=state.active==='trial'?(seconds?'按正式限时估算，本批还可用 '+seconds+' 秒。':'本批已超时。继续保存试评分，不会提交。'):seconds?'本批评分还可用 '+seconds+' 秒，已留出提交时间。':'本批评分时间已到，正在核对进度。';
     if(node.textContent!==message)node.textContent=message;
   }
 }
@@ -332,20 +339,65 @@ function updateMeter(data){
   $('#taskPercent').textContent=data.percent+'%';
 }
 const progress=(a,b)=>`<div class="progress" aria-hidden="true"><i id="progressbar" style="transform:scaleX(${pct(a,b)/100})"></i></div><div class="spread"><small id="progressText">已阅 ${a} / ${b??'—'} 份</small><small id="percent">${pct(a,b)}%</small></div>`;
+const trialSize=()=>Math.max(0,Math.min(C().trialCount??10,d().total-d().count));
+const samePlan=(c,a)=>a&&['engine','model','effort','batch','chunk','lanes','trialCount','sentinel'].every(k=>c[k]===a[k])&&
+  JSON.stringify(scoring.mode(c))===JSON.stringify(a.mergeMode);
+function trialReady(){
+  const p=d().pilot;
+  return sample()||!!(p?.current&&p.passed&&Date.now()-p.time<=86400000&&samePlan(C(),p.config));
+}
+function pilotSummary(){
+  const p=d().pilot,m=p?.metrics,ready=trialReady(),r=p?.recommendation;
+  const applied=samePlan(C(),r);
+  const changed=p&&(!p.current||!samePlan(C(),p.config));
+  const resume=!changed&&!m&&p&&d().trials.length>0;
+  const label=ready?'已通过试评':resume?'可继续试评':p?.used?'本轮已用完':changed?'设置或进度已变':m?'需要复试':'先试评';
+  const detail=ready?'请抽看原卷。确认后可提交一批或连续阅卷。':p?.used?'每次重新开评前，先试评一次。':
+    resume?'上次已保存 '+d().trials.length+' 份。再次点试评可接着评。':
+    changed?'请用当前题目、细则和设置重新试评。':m?p.reason:
+    '共试评 '+trialSize()+' 份，成绩只保存在本机。'+(d().total-d().count<(C().trialCount??10)?'剩余不足，全部用于试评。':'通过后再确认正式阅卷。');
+  const settings=r?enc((names[r.engine]||r.engine)+' · '+r.model+' / '+r.effort+' · 并发 '+r.lanes+' · 每批 '+r.batch+' 份 · 每次看 '+r.chunk+' 份'):'';
+  const stats=m?'上次试评 '+m.count+' / '+m.requested+' 份 · 三评 '+m.thirds+' 份 · 待核 '+m.held+' 份 · 较慢一批 '+m.p95+' 秒':'';
+  const applicable=!d().checked||r&&C().engine===r.engine&&r.model===C().model&&r.effort===C().effort;
+  return `<div class="pilot-note">
+    <div class="spread">${chip(label,ready?'good':m?'hot':'')}${btn('pilotRules','怎么算的','circle-help','quiet small')}</div>
+    <p>${enc(detail)}</p>
+    ${m?'<small>'+enc(stats)+'</small>':''}
+    ${r?'<div class="pilot-choice"><strong>'+(p.verified?'实测建议':'建议复试')+'</strong><span>'+settings+'</span></div>':''}
+    ${r&&!applied&&applicable?btn('usePilot','填入建议，再试评','sliders-horizontal','small',busy()):''}
+  </div>`;
+}
+function pilotRules(){
+  const p=d().pilot,m=p?.metrics;
+  const report=m?`<div class="details">${pair('上次试评',p.config.model+' / '+p.config.effort+'，并发 '+p.config.lanes+'，每批 '+p.config.batch+' 份')}
+    ${pair('试评份数',m.count+' / '+m.requested+' 份，共 '+m.batches+' 批')}
+    ${pair('评分用时',m.p95+' 秒，正式每批可用约 '+Math.floor(m.budget)+' 秒，超时 '+(m.overBudget||0)+' 批')}
+    ${pair('两次评分',m.disputed+' 份相差超过 2 分，平均相差 '+(m.meanGap??'—')+' 分')}
+    ${pair('第三次评分',m.thirds+' 份，另有 '+m.held+' 份待核对')}
+    ${pair('本次结果',p.reason)}</div>
+    ${p.comparison?.length>1?gap+'<h3>同一组答卷的试评</h3>'+table(['模型与强度','并发 / 每批 / 每次','平均分差','三评','较慢一批','结果'],p.comparison.map(x=>[enc((names[x.engine]||x.engine)+' · '+x.model+' / '+x.effort),[x.lanes,x.batch,x.chunk].join(' / '),x.gap??'—',x.thirds+' / '+x.count,x.p95+' 秒',x.ready?'通过':'需复试']))+gap+'<h3>本次各批用时</h3>':''}
+    ${m.timing?.length?table(['批次','份数','用时','三评','按正式限时'],m.timing.map((v,i)=>[i+1,v.size,v.seconds+' 秒',v.third,v.overBudget?'超时':'按时'])):''}`+gap:'';
+  dialog('试评后怎么选设置',report+tip('先用同一组答卷试评','自己选 10 到 20 份。剩余不足就用剩下的答卷。每批份数决定分几批评。试评不提交，不占正式目标。')+sm+
+    tip('哪些情况要再试','有失败、待定分或超时，较慢一批用掉超过八成时间，两次相差超过 2 分的超过三成，或三评超过一半，都要再试。较慢一批按用时从小到大排到 95% 的那批计算。')+sm+
+    tip('如何推荐','CLI 只比较同一题、同一细则、同组答卷和相同给分规则的结果。先选分歧少的，再看速度。双评一致也可能看错，请对照原卷。')+sm+
+    tip('什么时候重试','改模型、思考强度、并发、份数或给分规则都要重试。报告保留 24 小时的开评资格，只能启动一次正式任务。改了设置不会自动发卷。'),
+    btn('close','知道了','check','primary'));
+}
 function runView(){
   const x=d(),c=C(),logs=state.logs.length?state.logs:x.lastRun?.logs||[],frozen=busy();
   const finished=x.total&&x.count===x.total;
   return head(names[x.kind],'批阅工作台',x.job.exam?x.job.exam+'　·　第 '+J().question+' 题　·　满分 '+J().maxScore+' 分':'先在题目与进度中填写考试信息。',actions(btn('go:rubric','查看细则','file-text'),btn('go:records','成绩与复核','arrow-right','primary')))+
   `<div class="split run-grid">
     ${panel(tracking()?'本次任务':'阅卷进度',(tracking()?taskMeter():progress(x.count,x.total))+sm+
-    `<div class="runs">${btn('run:trial',online()?'试评一批':'试评一批','flask-conical','',frozen||finished)+btn('run:once',online()?'提交一批':'正式一批','file-check-2','',frozen||finished)+btn('run:full',online()?'连续阅卷':'连续批阅','play','primary',frozen||finished)}</div>
+    (!sample()&&!finished&&!tracking()?`<div class="pilot-bar"><div>${field('试评总数（份）','settings.trialCount','number','',false,'min="10" max="20" step="1"')}<small>可选 10 至 20</small></div><div id="pilotSummary" aria-live="polite">${pilotSummary()}</div></div>`+sm:'')+
+    `<div class="runs">${btn('run:trial',sample()?'试评一批':'试评 '+trialSize()+' 份','flask-conical',!sample()&&!trialReady()?'primary':'',frozen||finished)+btn('run:once',online()?'提交一批':'正式一批','file-check-2','',frozen||finished)+btn('run:full',online()?'连续阅卷':'连续批阅','play',trialReady()?'primary':'',frozen||finished)}</div>
     <p class="hint">${tracking()?'进度按完成的步骤更新。等待评分时会暂时停留。':sample()?'使用虚构样卷，结果只保存在本机。':frozen?'请保持网络连接，等待任务完成。':guide.nextHint(x)}
-    ${!finished&&!sample()&&!tracking()&&!x.pendingCount?'<br>试评不提交。'+(online()?'另两个按钮经确认后会提交成绩。':'正式成绩保存在本机。'):''}</p>
+    ${!finished&&!sample()&&!tracking()&&!x.pendingCount?'<br>'+(trialReady()?(online()?'确认提交范围后，才会写入平台。':'正式成绩保存在本机。'):'试评不提交。通过后，再选正式批阅方式。'):''}</p>
     ${x.pendingCount?sm+tip('有 '+x.pendingCount+' 份待核对','请先点「核对提交」，程序不会自动重交。'):''}
     <div class="card-foot">${actions(btn('run:verify','核对提交','refresh-cw','small',frozen),btn('run:audit','抽查','scan-eye','small',frozen||!x.count),
         !sample()?btn('run:revision','按新标准重评','list-restart','small',frozen||!x.checked||!!x.audit||!!x.recalculating):'',x.pendingCount?btn('run:void','处理未提交记录','history','small',frozen):'') }</div>`,'<span id="batchSummary">'+batchSummary()+'</span>','run-progress')}
     ${panel('评分服务',serviceConfig(),'<small id="saved">'+(sample()?'体验模式':'自动保存')+'</small>','run-service')}
-    ${panel('本次进展',`${x.lastRun?.error&&!frozen?'<p class="warn">'+enc(teacherText.problem(x.lastRun.error))+'</p>'+sm:''}<div id="live" role="log">${teacherText.logView(logs,x,frozen)}</div>`,
+    ${panel('本次进展',`${x.lastRun?.error&&!frozen&&!(x.lastRun.mode==='trial'&&x.pilot?.metrics&&x.pilot.time>x.lastRun.at)?'<p class="warn">'+enc(teacherText.problem(x.lastRun.error))+'</p>'+sm:''}<div id="live" role="log">${teacherText.logView(logs,x,frozen)}</div>`,
       frozen?actions('<span class="status busy">'+modes[state.active]+'中</span>',btn('stop','停止','circle-stop','small danger')):x.lastRun?chip(modes[x.lastRun.mode]+(x.lastRun.cancelled?' · 已取消':x.lastRun.ok?' · 已完成':' · 已暂停'),x.lastRun.ok?'good':'hot'):'',sample()?'run-log wide':'run-log')}
     ${sample()?'':panel('批阅设置',batchConfig(),'<div class="row plan-title"><small id="batchPlan" role="status"></small>'+btn('guide:5','','circle-help','small quiet icon',false,'怎样设置份数和并发数')+'</div>','run-controls')}
   </div>`;
@@ -360,6 +412,7 @@ function chart(rows){
 }
 function scoreDifference(r){
   const first=r.result?.a?.total,second=r.result?.b?.total;
+  if(r.state==='试评'&&r.result?.sentinelFlag)return '分项差 '+r.result.maxItemDiff+' 分';
   if(r.review?.gap>0)return '抽查差 '+r.review.gap+' 分';
   if(Number.isFinite(first)&&Number.isFinite(second)&&first!==second)return '相差 '+Math.abs(first-second)+' 分';
   const partsDiffer=g=>g?.a?.points?.some((n,i)=>n!==g?.b?.points?.[i]);
@@ -379,12 +432,12 @@ function filteredRecords(){
   if(!rowsView.length)return blank('inbox',state.filter?'未找到匹配答卷':'暂无'+({formal:'正式成绩',trial:'试评记录',review:'抽查记录',difference:'分差记录',pending:'待核记录',issue:'待老师确认答卷'}[k]),state.filter?'换个关键词再试。':'完成批阅或抽查后，相应记录会显示在这里。',state.filter?btn('clearSearch','清空搜索','x'):btn('go:run','前往批阅工作台','arrow-right'));
   const blind=btn('blind','逐份看原图','scan-eye','small',false,'按当前清单逐卷核对，先隐藏分数和评语');
   const jump=rowsView.length>6?btn('jump:end','到页尾','chevron-down','small quiet',false,'查看列表末尾、操作按钮和分数分布'):'';
-  return '<div class="spread blind-start"><small>共 '+rowsView.length+' 份　·　先看学生写了什么，再看给分理由</small>'+actions(jump,blind)+'</div>'+table(['答卷','第一次','第二次','第三次','得分','抽查','状态',''],rowsView.map((r,i)=>{
+  return (k==='trial'&&x.pilot?pilotSummary()+sm:'')+'<div class="spread blind-start"><small>共 '+rowsView.length+' 份　·　先看学生写了什么，再看给分理由</small>'+actions(jump,blind)+'</div>'+table(['答卷','第一次','第二次','第三次','得分','抽查','状态',''],rowsView.map((r,i)=>{
     const v=r.result,a=r.review,delta=scoreDifference(r);
     const needsCheck=a?.status.includes('核实')||k==='pending';
     const watch=needsReading(r)&&!a?.teacher;
-    const status=needsCheck||a?.teacher?a?.status||r.state:delta||(watch?'请看原图':a?.status)||(v?.sentinelFlag?'步骤分不同':r.state);
-    return [enc(r.label),v?.a?.total??'—',v?.b?.total??'—',v?.c?.total??'—','<b class="num">'+enc(r.score)+'</b>',a?.review?.total??'—',chip(teacherText.status(status),needsCheck||watch||delta&&!a?.teacher?'hot':k==='formal'?'good':''),btn('detail:'+i,'详情','eye','small')];
+    const status=v?.hold?'请老师核对':needsCheck||a?.teacher?a?.status||r.state:delta||(watch?'请看原图':a?.status)||(v?.sentinelFlag?'步骤分不同':r.state);
+    return [enc(r.label),v?.a?.total??'—',v?.b?.total??'—',v?.c?.total??'—','<b class="num">'+enc(r.score??'待核')+'</b>',a?.review?.total??'—',chip(teacherText.status(status),needsCheck||watch||delta&&!a?.teacher?'hot':k==='formal'?'good':''),btn('detail:'+i,'详情','eye','small')];
   }),'roll');
 }
 function teacherWait(x=d()){
@@ -409,19 +462,30 @@ function switchRecords(tab){
   viewMotion.select(group,next);
   $('#search').value='';
   stage.querySelector('.head').outerHTML=recordHeading(d(),tab);
+  viewMotion.replace($('#recordOverview'),recordStats(d(),tab),dir);
+  $('#recordsChart').innerHTML=chart(tab==='trial'?d().trials:d().rows);
   viewMotion.replace($('#recordTable'),filteredRecords(),dir);
   controls.matchCount($('#search'));
   if(group.scrollWidth>group.clientWidth)next.scrollIntoView({block:'nearest',inline:'nearest',behavior:calm()?'instant':'smooth'});
+}
+function recordStats(x,k){
+  if(k==='trial'){
+    const scores=x.trials.map(x=>x.score).filter(Number.isFinite);
+    const avg=scores.length?(scores.reduce((a,b)=>a+b,0)/scores.length).toFixed(1):'—';
+    return stat('已试评',x.trials.length,'不计入已阅','份')+stat('试评均分',avg,'只统计已定分的答卷','分')+
+      stat('评了三次',x.trials.filter(r=>r.result?.c).length,'总分或分项有分歧','份')+stat('待核对',x.trials.length-scores.length,'尚未定分','份');
+  }
+  return stat('已核对',x.checked,'本机正式记录','份')+stat('评了三次',x.rows.filter(r=>r.result?.c).length,'两次评分差距较大','份')+stat('抽查',x.audit?.rows.length||0,'从已阅卷中选取','份')+stat('待教师核实',x.issueCount,'确认前保留原分','份');
 }
 function records(){
   const x=d(),k=state.tab;
   const tabs=[['formal','已核对',x.rows.length],['trial','试评',x.trials.length],['review','抽查',x.audit?.rows.length||0],['difference','有分差',[...x.rows,...x.external].filter(scoreDifference).length],['issue','待老师确认',x.issueCount],['pending','待核对',x.waiting.length]];
   return recordHeading(x,k)+
-    `<div class="boxes">${stat('已核对',x.checked,'本机正式记录','份')+stat('评了三次',x.rows.filter(r=>r.result?.c).length,'两次评分差距较大','份')+stat('抽查',x.audit?.rows.length||0,'从已阅卷中选取','份')+stat('待教师核实',x.issueCount,'确认前保留原分','份')}</div>
+    `<div id="recordOverview" class="boxes">${recordStats(x,k)}</div>
     ${panel('',`<div class="spread records-tools"><div class="tabs">${tabs.map(([key,text,n])=>`<button data-cmd="tab:${key}" class="${k===key?'chosen':''}" aria-pressed="${k===key}">${text} ${n}</button>`).join('')}</div>${controls.search('search',state.filter,'查找答卷或状态')}</div>${sm}
     <div id="recordTable">${filteredRecords()}</div>${sm}
     ${actions(!sample()?btn('auditRules','抽查设置','sliders-horizontal','',busy()):'',btn('run:audit','开始或继续抽查','scan-eye','',busy()||!x.count),btn('run:teacher','老师定分','pen-line','',busy()||!x.issueCount||!!teacherWait(x),teacherWait(x)),btn('run:verify','核对提交','check-check','',busy()),online()?btn('history','平台已阅清单','list-checks','',busy()):'',btn('jump:top','回到顶部','chevron-down','quiet to-top'))}`)}
-    ${chart(x.rows)}`;
+    <div id="recordsChart">${chart(k==='trial'?x.trials:x.rows)}</div>`;
 }
 function render(animate=false,dir=1){
   const scroll=animate?null:viewMotion.savePosition();
@@ -540,7 +604,7 @@ function settings(){
   <div class="spread guide-link"><div><h3>使用指南</h3><small>选考试、定分数、看试评和核对成绩</small></div>${btn('guide:0','查看指南','book-open','primary')}</div>
   ${['doubao','codebuddy'].map(k=>`<div class="spread service-row"><div class="row"><span class="tile-icon">${I(k==='doubao'?'cloud':'square-arrow-out-up-right')}</span><div><h3>${names[k]}</h3><small>${ok[k]?'已安装':'组件缺失'} · ${k==='doubao'?'豆包扫码':'微信扫码'}</small></div></div>${btn('auth:'+k,'扫码登录','scan-line','',busy()||!ok[k])}</div>`).join('')}
   <details class="service-list"><summary>查看可选模型与思考强度</summary>
-  <p>先用 DeepSeek V4.1 Flash 的常用档试一份。长解答可试最深入档，注意试评用时。</p>
+  <p>可先用 DeepSeek V4.1 Flash 的常用档试评。长解答可试最深入档，注意试评用时。</p>
   ${['doubao','codebuddy'].map(k=>'<h3>'+names[k]+'</h3><small>'+(k==='doubao'?'high、xhigh、max':'high、max（Hy4 仅 high）')+'</small>'+guide.modelsList(k)).join('')}</details>
   ${line}<div class="spread"><h3>智慧教育云</h3>${actions(btn(state.cloud?.connected?'cloud:tasks':'cloud:login',state.cloud?.connected?'阅卷任务':'平台登录','cloud'),btn('askClear','清除登录状态','','quiet small',busy()))}</div>
   <div class="login-memory">
@@ -588,7 +652,7 @@ function showJobs(destination){
   dialog(heading,`<div class="joblist">${env.list.length?env.list.map(x=>`<div class="flex"><button class="job grow" data-cmd="resumeJob:${x.id}:${target}" ${busy()?'disabled':''}><span class="tile-icon">${I(x.kind==='local'?'images':x.kind==='demo'?'book-open':'cloud')}</span><span class="grow"><span class="label ellipsis">${d()?.id===x.id?'当前 · ':''}${enc(x.exam)} ${x.question?'· '+enc(x.question)+' 题':''}</span><small>${names[x.kind]}　${x.count} / ${x.total??'—'} 份　·　${fmt(x.updated)}</small></span>${I('chevron-right')}</button>${destination?'':btn('trash:'+x.id,'','trash-2','quiet icon',busy(),'移走作业')}</div>`).join(''):blank('folder-clock','还没有作业','新建作业后，可在这里继续上次的批阅。')}</div>`,
   btn('create:demo','体验样卷','book-open-check','quiet',busy())+btn('create:local','本地作业','images','',busy())+btn('cloud:tasks','选择在线考试','cloud','primary',busy()),'drawer');
 }
-const note=(title,r)=>r?`<div class="grade-note"><h3>${title}　${r.total??'待定'} 分　</h3><div class="marks">${(r.points||[]).map((v,i)=>`<small>第 ${i+1} 项　${v} 分</small>`).join('')}</div><p>${enc(r.note)}</p></div>`:'';
+const note=(title,r)=>r?`<div class="grade-note"><h3>${title}　${r.total??'待定'} 分　</h3><div class="marks">${(r.points||[]).map((v,i)=>`<small>${enc(J().criteria[i]?.key||'第 '+(i+1)+' 项')}　${v} 分</small>`).join('')}</div><p>${enc(r.note)}</p></div>`:'';
 // Freeze the filtered list while flipping. Never pair a late image response
 // with the notes for another paper, or reopen a dialog that was dismissed.
 let sheetReader;
@@ -725,7 +789,7 @@ async function ask(mode){
   if(mode==='probe'&&C().lanes<2)throw Error('当前只能依次评分。要测试同时评分，请把并发数调到 2 或更高。');
   await save(!diagnostic&&mode!=='calibrate');
   if(!diagnostic&&online()&&!d().binding)throw Error('请先登录智慧教育云并读取当前题目。');
-  if(['trial','once','full'].includes(mode)&&d().total&&C().limit!=='all'){
+  if(['once','full'].includes(mode)&&d().total&&C().limit!=='all'){
     const range=advice.scope(C(),d().count,d().total);
     if(range.invalid||!range.remaining){
       await go('run');
@@ -734,6 +798,10 @@ async function ask(mode){
     }
   }
   if(!diagnostic&&!online()&&!d().total)throw Error('请先导入本地答卷。');
+  const needsTrial=['once','full'].includes(mode)&&!trialReady();
+  if(needsTrial)mode='trial';
+  if(mode==='trial'&&!sample()&&advice.batchSize(C(),online())>trialSize()&&d().total-d().count>trialSize())
+    throw Error('请把每批份数调到试评总数以内。');
   const c=C(),name=names[c.engine],formal=['once','full'].includes(mode);
   const where=online()?'提交至智慧教育云':'保存到本机作业';
   const size=advice.batchSize(c,online()),range=advice.scope(c,d().count,d().total||0),number=Math.min(size,range.remaining);
@@ -743,7 +811,7 @@ async function ask(mode){
   const desc={
     check:'用一张练习图检查能不能读图。会用少量额度，不领取学生答卷。',
     probe:(c.lanes>4?'先测试能否同时评 4 次，通过后再试 '+c.lanes+' 次。':'测试能否同时评 '+c.lanes+' 次。')+'使用练习图，会消耗额度，不领取学生答卷。',
-    trial:'最多试评 '+number+' 份。原图和结果保存在本机，不提交成绩。',
+    trial:sample()?'试评 '+number+' 份体验样卷。':(needsTrial?'本次正式阅卷前还需要试评。':'')+'只试评 '+trialSize()+' 份，每批最多评 '+Math.min(trialSize(),size)+' 份。原图和结果保存在本机，不提交成绩。',
     once:'只批这一次，最多 '+number+' 份。分数会'+where+'，随后逐份核对。'+more,
     full:'已阅 '+d().count+' 份，再批 '+range.remaining+' 份后停止。每批最多 '+Math.min(size,range.remaining)+' 份，分数会'+where+'。'+more,
     audit:mode==='audit'?auditNotice(c):'',
@@ -779,6 +847,7 @@ async function start(mode){
 async function command(cmd){
   const [action,arg]=cmd.split(':');
   switch(action){
+    case 'assistant':return assistantUI.action(...cmd.split(':').slice(1));
     case 'portal':return window.portalRoute(arg,{id:Number(cmd.split(':')[2])});
     case 'ref':return materials.action(...cmd.split(':').slice(1));
     case 'close':return close();
@@ -839,6 +908,15 @@ async function command(cmd){
     case 'backHist':return histDialog(true);
     case 'diff':state.onlyDiff=!state.onlyDiff;return histDialog();
     case 'histPaper':historyTop=modal.querySelector('.dialog-main').scrollTop;return inspect(state.hist.rows[arg],'history');
+    case 'pilotRules':return pilotRules();
+    case 'usePilot':{
+      const r=d().pilot?.recommendation;
+      if(!r||busy()||!env.models[r.engine]?.includes(r.model))return;
+      const {engine,model,effort,batch,chunk,lanes,trialCount}=r;
+      Object.assign(C(),{engine,model,effort,batch,chunk,lanes,trialCount});
+      dirty();await save();await go('run');render();
+      toast('已填入建议。核对后点「试评」，尚未发卷。');return;
+    }
     case 'folder':return call('folder',{id:arg==='root'?undefined:d()?.id,what:arg});
     case 'select':case 'directory':{
       await save();const snap=await use(action);if(snap)await enter(snap);return;
@@ -863,7 +941,7 @@ async function command(cmd){
     }
     case 'addcrit':J().criteria.push({key:'',points:0,rule:''});dirty();render();[...stage.querySelectorAll('.criterion')].at(-1).querySelector('input').focus();return;
     case 'delcrit':J().criteria.splice(+arg,1);dirty();return render();
-    case 'validate':if(!controls.validateRubric())return;await save(true);await go('run');toast('分值已核对。可以先试评一份。');return;
+    case 'validate':if(!controls.validateRubric())return;await save(true);await go('run');toast('分值已核对。请先试评，核对给分和用时。');return;
     case 'run':return ask(arg);
     case 'start':return start(arg);
     case 'stop':await call('stop');toast('正在停止，已发出的提交仍需核对。');return;
@@ -904,6 +982,9 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('keydown',e=>{
   if(modal.open||$('#writingDesk').open||e.defaultPrevented||e.isComposing)return;
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!e.target.closest('input,textarea,[contenteditable="true"]')){
+    e.preventDefault();command('assistant').catch(e=>toast(teacherText.problem(e.message)));return;
+  }
   if(!$('#embedded').hidden){if(e.key==='Escape')window.portalRoute('work');return;}
   if(e.metaKey||e.ctrlKey){
     if(e.key==='s'){e.preventDefault();save().then(()=>toast('已保存到本机。')).catch(e=>toast(teacherText.problem(e.message)));}
@@ -997,9 +1078,9 @@ async function onDeskEvent({type,data}){
     if(box.children.length>160)box.firstChild.remove();
     if(follow){box.scrollTop=box.scrollHeight;viewMotion.feedback(el);}
   }
-  if(type==='activity'&&tracking()){updateMeter(data);return;}
+  if(type==='activity'&&tracking()){updateMeter(data);assistantUI.meter();return;}
   if(type==='progress'&&d()){
-    Object.assign(d(),data);
+    Object.assign(d(),data);assistantUI.meter();
     updatePlan();
     if($('#confirmedCount'))$('#confirmedCount').textContent='本题已阅 '+data.count+' / '+data.total+' 份';
     const n=pct(data.count,data.total);

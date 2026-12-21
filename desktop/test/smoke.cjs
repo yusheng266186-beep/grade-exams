@@ -147,6 +147,13 @@ async function test(win) {
   await screen('editing');
   await click('validate');await until('state.page==="run"');
   assert.deepEqual(await js('[C().batch,C().chunk,C().lanes]'),[1,1,2]);
+  assert.equal(await js('C().trialCount'),10);
+  await change('settings.trialCount','17');
+  assert.match(await js(`document.querySelector('[data-cmd="run:trial"]').innerText`),/17 份/);
+  await click('pilotRules');
+  assert.match(await js('modal.innerText'),/10 到 20 份/);
+  await click('close');
+  await change('settings.trialCount','10');
   assert.equal(await js('getComputedStyle($(".service-config select")).appearance'),'base-select');
   assert.ok(await js('[...document.querySelectorAll("body, h1, h2, input, select, button, textarea, option")].every(el=>getComputedStyle(el).fontFamily.includes("Rongxian Songti"))'));
   assert.equal(await js('$("#value-settings-chunk").parentElement.querySelector("[data-step=\\"-1\\"]").disabled'),true);
@@ -224,10 +231,10 @@ async function test(win) {
   assert.ok(await js('!modal.open&&$("#toast").innerText.includes("已达到目标")'));
   await change('settings.limit','all');
   await click('run:once');await until('!!document.querySelector("#consent")');
-  assert.ok(await js(`modal.querySelector('[data-cmd="start:once"]').disabled`));
-  assert.ok(await js('modal.innerText.includes("智慧教育云")'));
+  assert.ok(await js(`modal.querySelector('[data-cmd="start:trial"]').disabled`));
+  assert.ok(await js('modal.innerText.includes("不提交成绩")&&!modal.querySelector(\'[data-cmd="start:once"]\')'));
   await js('document.querySelector("#consent").click()');
-  assert.ok(!await js(`modal.querySelector('[data-cmd="start:once"]').disabled`));
+  assert.ok(!await js(`modal.querySelector('[data-cmd="start:trial"]').disabled`));
   await click('close');
   cloud.page=originalPage;
   c.send('desk-event',{type:'online',data:{connected:false}});

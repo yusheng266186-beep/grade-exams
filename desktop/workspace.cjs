@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { save, pending, done } = require('../engine/records.cjs');
-const { hash, load } = require('../engine/policy.cjs');
+const { hash, load, identity } = require('../engine/policy.cjs');
 const { ENGINE_DEFAULTS } = require('../orchestrator/config.cjs');
 
 const models = Object.fromEntries(Object.entries(ENGINE_DEFAULTS).map(([id, x]) =>
@@ -11,7 +11,7 @@ const models = Object.fromEntries(Object.entries(ENGINE_DEFAULTS).map(([id, x]) 
 const advice=require('./ui/advice.js');
 const [,batch,chunk,lanes]=advice.presets[0];
 const scoring=require('../engine/scoring.js');
-const defaults = {...scoring.defaults,engine:'',model:'',effort:'',batch,chunk,lanes,merge:'balanced',sentinel:'third',rate:25,limit:'all',quantity:0};
+const defaults = {...scoring.defaults,trialCount:10,engine:'',model:'',effort:'',batch,chunk,lanes,merge:'balanced',sentinel:'third',rate:25,limit:'all',quantity:0};
 const emptyJob = {source:'local',exam:'',question:'',block:'',maxScore:10,step:1,prompt:'',answer:'',criteria:[{key:'',points:10,rule:''}]};
 const hex = x => /^[0-9a-f]{64}$/.test(x);
 const ensure = (ok, msg) => { if (!ok) throw Error(msg); };
@@ -142,12 +142,30 @@ function snapshot(dir) {
   const revision=json(base+'-revision.json',null);
   const approval=json(base+'-approval.json',null);
   const files=papers(dir);
+  const driver=require('../engine/pilot.cjs');
+  const report=driver.read(path.join(dir,'records'),scope);
+  const settings={...scoring.defaults,trialCount:10,...m.settings};
+  let pilot=null;
+  if(report){
+    const file=path.join(dir,'job.json');
+    const unchanged=fs.existsSync(file)&&identity(json(file))===identity(m.job)&&identity(load(file))===report.job;
+    const current=unchanged&&driver.fresh(report)&&!report.used&&report.count===(m.progress?.count||0)&&
+      report.total===(m.kind==='istudyway'?m.progress?.total:files.length);
+    const {config,metrics,recommendation,history,id,time,used}=report;
+    const reason=driver.explain(report,m.lastRun);
+    pilot={current,passed:report.ready,config,metrics,reason,recommendation,id,time,used,
+      compared:history?.length||0,verified:current&&!!history&&!!driver.best(history),
+      comparison:(history||[]).filter(x=>driver.fresh(x)).map(({config,ready,metrics})=>({
+        model:config.model,engine:config.engine,effort:config.effort,lanes:config.lanes,batch:config.batch,
+        chunk:config.chunk,ready,count:metrics.count,thirds:metrics.thirds,p95:metrics.p95,gap:metrics.meanGap
+      }))};
+  }
   const rows=[], trials=[], waiting=[];
   const reviews=new Map((audit?.rows||[]).map(x=>[x.id,x]));
   const present=new Set();
   batches.forEach((b,batch)=>{
     const group=done(b)?rows:pending(b)?waiting:b.state==='试评'?trials:null;
-    if(!group)return;
+    if(!group||group===trials&&pilot&&b.pilotId!==pilot.id)return;
     b.plan.forEach((p,index)=>{
       const review=done(b)?reviews.get(p.id):null;
       const file=files[b.start+index];
@@ -159,7 +177,7 @@ function snapshot(dir) {
   });
   const external=[...reviews.values()].filter(x=>!present.has(x.id)).map(r=>({id:r.id,review:r,label:r.label,score:r.score,external:true}));
   const cal=json(path.join(dir,'calibration','calibration-summary.json'),null);
-  return {...m,settings:{...scoring.defaults,...m.settings},...summary(dir),scope,rows,waiting,trials,external,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows,auditRate:audit.auditRate,mergeMode:audit.mergeMode,sentinelMode:audit.sentinelMode},
+  return {...m,settings,pilot,...summary(dir),scope,rows,waiting,trials,external,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows,auditRate:audit.auditRate,mergeMode:audit.mergeMode,sentinelMode:audit.sentinelMode},
     checked:rows.length,approval,files:files.map(file=>({file,label:m.labels?.[file]||file})),
     calibration:cal&&{avg:cal.avg,count:cal.samples.length},
     recalculating:!!revision?.recalculate,proposedMode:revision?.mergeMode,

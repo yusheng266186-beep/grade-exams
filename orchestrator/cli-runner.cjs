@@ -126,7 +126,7 @@ function resolveWindowsCmdJsTarget(cmdPath) {
   return null;
 }
 
-function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt) {
+function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt, textOnly = false) {
   let baseBin;
   let args;
   let stdinPrompt = null;
@@ -137,7 +137,7 @@ function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt) {
       '-C', packetDir,
       '--model', modelCliId,
       '--effort', effort,
-      '--permission-mode', 'always_allow',
+      '--permission-mode', textOnly ? 'ask_always' : 'always_allow',
       '--output-format', 'stream-json',
       '-p', prompt,
     ];
@@ -147,11 +147,11 @@ function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt) {
       '-p',
       '--model', modelCliId,
       '--effort', effort,
-      '--tools', 'ViewImage',
+      '--tools', textOnly ? '' : 'ViewImage',
       '--output-format', 'stream-json',
       '--no-session-persistence',
-      '--max-turns', '24',
-      '-y',
+      '--max-turns', textOnly ? '1' : '24',
+      ...(textOnly ? [] : ['-y']),
       prompt,
     ];
   } else {
@@ -164,7 +164,7 @@ function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt) {
     return { exe: process.execPath, args: [resolved, ...args], shell: false, stdinPrompt: null };
   }
   if (process.env.JW_CLI_ROOT && engine === 'doubao') {
-    args[args.indexOf('--permission-mode') + 1] = 'ask_risky';
+    args[args.indexOf('--permission-mode') + 1] = textOnly ? 'ask_always' : 'ask_risky';
     return { exe: resolved, args: [...args.slice(0, -1), '-'], shell: false, stdinPrompt: prompt };
   }
   if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) {
@@ -236,9 +236,9 @@ function hashTag(str) {
   return h;
 }
 
-function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effort, timeoutSec, tag, logDir, cancelSignal) {
+function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effort, timeoutSec, tag, logDir, cancelSignal, textOnly = false) {
   return new Promise(resolve => {
-    const spec = buildCliLaunchSpec(engine, workDir, modelCliId, effort, prompt);
+    const spec = buildCliLaunchSpec(engine, workDir, modelCliId, effort, prompt, textOnly);
     const realWorkDir = fs.realpathSync(workDir);
     const expectedSet = new Set(expectedFiles);
     const t0 = Date.now();
@@ -295,6 +295,11 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
             thinkingChars += String(blk.thinking || blk.text || '').length;
           } else if (bt === 'tool_use') {
             const tn = String(blk.name || '');
+            if (textOnly) {
+              otherTools.push(tn || 'tool');
+              killProcessTree(child);
+              continue;
+            }
             const tid = String(blk.id || '');
             if (['read', 'viewimage', 'view_image'].includes(tn.toLowerCase())) {
               const inp = blk.input || {};
@@ -451,7 +456,7 @@ async function runCliLane(engine, workDir, prompt, expectedFiles, modelCliId, ef
       }
       res = await runCliLaneOnce(
         engine, workDir, prompt, expectedFiles, modelCliId, effort,
-        effTimeout, attempt ? `${tag}_a${attempt}` : tag, logDir, cancelSignal
+        effTimeout, attempt ? `${tag}_a${attempt}` : tag, logDir, cancelSignal, opts.textOnly === true
       );
     } finally {
       releaseSlot();

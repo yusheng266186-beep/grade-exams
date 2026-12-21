@@ -52,6 +52,14 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
       [primaryTimeout, hedgeDelay, hedgeTimeout, prio] = [125, Number(hedgeAfter), 85, PRIO_PRIMARY];
     }
 
+    // Multi-page writing often needs more than a minute. Finish a dry run
+    // locally, and keep the hard platform deadline on every real submission.
+    if(op==='score'&&!slowMode){
+      // The pilot can finish late for inspection. Passing trials take at most
+      // 132 seconds, below either normal reader timeout. The real deadline wins.
+      primaryTimeout=req.trial?(role==='C'?185:235):140;
+      if(expectedFiles.length>1)hedgeDelay=Math.max(hedgeDelay,role==='C'?85:110);
+    }
     if (remBudget !== null) {
       if (remBudget < 18) {
         writeReply(packetDir, { ticket, ok: false, error: 'batch deadline nearly reached', retryable: false, timedOut: true });
@@ -196,6 +204,8 @@ async function runGradeSession(args, engine, modelCliId) {
     '--model', args.model,
     '--effort', args.effort,
     '--batch', String(args.batchSize),
+    '--trial-count', String(args.trialCount),
+    '--max-concurrency', String(args.maxConcurrency),
     '--chunk-size', String(args.chunkSize),
     '--merge', args.merge,
     '--sentinel', args.sentinel,
@@ -211,6 +221,7 @@ async function runGradeSession(args, engine, modelCliId) {
 
   const proc = spawn(nodeBin, cmdArgs, {
     cwd: path.dirname(args.gradeCjs),
+    env: {...process.env,JW_PILOT_ENGINE:engine||'',JW_PILOT_CLI_ID:modelCliId||'',JW_PILOT_HEDGE:String(args.hedgeAfter)},
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -222,9 +233,7 @@ async function runGradeSession(args, engine, modelCliId) {
     needConfirmS: false,
     lastPauseTimeout: false,
     lastPauseHold: false,
-    lastTrialDup: false,
     hadPauseError: false,
-    timeoutRecoveries: 0,
   };
 
   let promptQueue = Promise.resolve();
@@ -235,14 +244,13 @@ async function runGradeSession(args, engine, modelCliId) {
 
   const handleLine = line => {
     if (line) log(`[grade.cjs] ${line}`);
+    if (line.includes('需重新试评。')) state.hadPauseError=true;
     if (line.includes('请用 S 登记教师已确认的细则')) state.needConfirmS = true;
     else if (line.includes('继续使用教师已确认的细则') || line.includes('已确认本次评分标准')) state.policyConfirmed = true;
     else if (line.includes('已暂停。本批评分超时，未提交')) state.lastPauseTimeout = true;
     else if (line.includes('已暂停。')) state.hadPauseError = true;
 
-    if (line.includes('图片与本批或上一批完全相同')) {
-      state.lastTrialDup = true;
-    } else if (!line.includes('没有待核对') && ['请核实', '需要人工核对', '仍有待核对', '待核对批次', '回执未完全匹配'].some(k => line.includes(k))) {
+    if (!line.includes('没有待核对') && ['请核实', '需要人工核对', '仍有待核对', '待核对批次', '回执未完全匹配'].some(k => line.includes(k))) {
       state.lastPauseHold = true;
     } else if (line.includes('已核对进度')) {
       state.lastPauseTimeout = false;
@@ -276,31 +284,12 @@ async function runGradeSession(args, engine, modelCliId) {
       return;
     }
     if (args.mode === 'trial') {
-      if (state.lastTrialDup) {
-        log('>>> 检测到平台释放后重发了同一批试评卷，自动结束试运行避免重复盲测。');
-        sendInput('q');
-        return;
-      }
-      if (state.actionCount < args.trialRounds && !state.lastPauseHold && !state.hadPauseError) {
-        state.actionCount++;
-        log(`>>> 启动试运行第 ${state.actionCount}/${args.trialRounds} 轮（不提交）...`);
-        sendInput('1');
-        return;
-      }
-      sendInput('q');
+      sendInput(state.actionCount++===0?'1':'q');
       return;
     }
     if (state.actionCount === 0) {
       state.actionCount++;
       sendInput({ once: '2', full: '3', verify: 'v' }[args.mode] || 'q');
-      return;
-    }
-    if (args.mode === 'full' && state.lastPauseTimeout && !state.lastPauseHold && state.timeoutRecoveries < 3) {
-      state.timeoutRecoveries++;
-      state.lastPauseTimeout = false;
-      log(`>>> 本批评分超时（续批时仅复用图像和评分条件均匹配的结果），3秒后自动续跑 (${state.timeoutRecoveries}/3)...`);
-      await sleep(3000);
-      sendInput('3');
       return;
     }
     sendInput('q');

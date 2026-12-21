@@ -4,11 +4,11 @@ const advice=(()=>{
   const recommended='DeepSeek V4.1 Flash';
   // One paper per reader for long answers. A spare slot never starts another paper.
   const presets=[
-    ['先试一份',1,1,2],['长解答',2,1,4],['短答案',4,2,4],['预留重试',2,1,8]
+    ['逐份批阅',1,1,2],['长解答',2,1,4],['短答案',4,2,4],['预留重试',2,1,8]
   ];
-  const limits={batch:['每批最多领几份',1,30],chunk:['每次最多看几份',1,4],lanes:['并发数',1,24],rate:['抽查比例',1,100],quantity:['份数',0,1000000]};
+  const limits={trialCount:['试评总数',10,20],batch:['每批最多领几份',1,30],chunk:['每次最多看几份',1,4],lanes:['并发数',1,24],rate:['抽查比例',1,100],quantity:['份数',0,1000000]};
   const modelNotes={
-    'DeepSeek V4.1 Flash':'推荐先用它试评一份，看看公式和步骤分是否正确。',
+    'DeepSeek V4.1 Flash':'推荐先用它试评，核对原文、分项分数和用时。',
     'GLM 5.3 Flash':'可试读手写答案，检查数字和符号。',
     'GLM 5.3 FlashX':'可用样卷比较它和 Flash 的读图效果。',
     'GLM 5.4':'可试评长解答，检查不同解法是否都得到了分数。',
@@ -37,7 +37,7 @@ const advice=(()=>{
   }
   function error(cfg,keys=Object.keys(limits)){
     for(const k of keys){
-      const [name,min,max]=limits[k],n=cfg[k];
+      const [name,min,max]=limits[k],n=k==='trialCount'&&cfg[k]===undefined?10:cfg[k];
       if(!Number.isInteger(n)||n<min||n>max)return name+'请填 '+min+' 到 '+max+' 之间的整数。';
     }
     return '';

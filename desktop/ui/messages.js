@@ -19,6 +19,7 @@ const teacherText=(()=>{
     const batch=s.match(/^回评第 (\d+) 批完成，纯评分耗时 ([\d.]+)/);
     if(batch)return '抽查第 '+batch[1]+' 批，用时 '+batch[2]+' 秒。';
     if(/^回评抽查完成|^抽查已全部完成/.test(s))return '抽查完成。请到「成绩与复核」查看原卷和分数。';
+    if(/^(已保存 \d+ 份试评|试评完成 \d|本批已超过正式|使用相同的本机样卷|读取 \d+ 份试评样卷)/.test(s))return s;
     if(/^试评结束/.test(s))return '试评完成，未提交成绩。';
     if(/^按新细则独立回评/.test(s))return s.replace('按新细则独立回评','已按新标准重评');
     return '';
@@ -39,6 +40,7 @@ const teacherText=(()=>{
       [/用 V|先查回|查回后|记录变化|重交/,'先点「核对提交」，再对照平台已阅清单。确认前请勿重复提交。'],
       [/用 M|输入 M|重试 M|变更回评/,'给分要求有变化。请先恢复之前的设置，或点「按新标准重评」。'],
       [/用 R|输入 R/,'请先点「开始或继续抽查」。'],
+      [/连续两批超时/,'两批都超时了，已停止。请减少每批份数并重新试评。'],
       [/超时|timeout|aborted|socket|ECONN|network/i,'连接中断或等待时间太长。请检查网络，先核对已提交的成绩。'],
       [/未找到.*CLI|ENOENT|spawn /i,'没有找到需要的程序文件，请重新安装完整版本。'],
       [/json|packet-|Error:|schema|session|\b(?:HOLD|rc)=/i,'没有收到完整的评分结果。请检查服务登录和网络，再核对已阅份数。']
@@ -51,7 +53,7 @@ const teacherText=(()=>{
     if(!running&&last?.ok){
       if(last.cancelled)items.push('已取消，保留原规则和成绩。');
       else if(last.mode==='probe')items.push('练习图测试完成。真实答卷用时还要看题目难度。');
-      else if(last.mode==='check'&&!items.length)items.push('测试通过。可以先试评一份。');
+      else if(last.mode==='check'&&!items.length)items.push('测试通过。请用本题答卷试评。');
       else if(last.mode==='recalculate')items.push('已更新本题给分规则，并核对成绩。');
       else if(!items.length)items.push('操作完成。');
     }

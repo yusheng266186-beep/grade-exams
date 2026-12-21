@@ -39,6 +39,37 @@ function launch(script,args,cwd){
   ws.ensure(fs.existsSync(node),'未找到内置 Node，请重新安装。');
   return fork(path.join(__dirname,script),args,{execPath:node,execArgv:[],cwd,env:env(),silent:true,windowsHide:true,serialization:'json'});
 }
+let chat=null;
+function cancelChat(){
+  if(!chat)return;
+  chat.cancelled=true;
+  if(chat.proc.connected)chat.proc.send({type:'cancel'},()=>{});
+}
+async function chatRequest(dir,b){
+  ws.ensure(!chat&&!login&&!preparation&&!changing,'请等上次操作结束。');
+  ws.ensure(!active,'阅卷中请用本机指令查询进度，结束后再问模型。');
+  const x=dir?ws.snapshot(dir):null;
+  const data={question:b.question,history:b.history,context:require('./assistant.cjs').context(x,b.include===true),
+    engine:b.engine,model:b.model,effort:b.effort};
+  const proc=launch('assistant.cjs',[],app.getPath('temp'));
+  const task=chat={proc};
+  proc.stderr.resume();proc.stdout.resume();
+  const timer=setTimeout(()=>{if(chat===task)cancelChat();},100000);
+  const limit=setTimeout(()=>proc.kill(),105000);
+  try{
+    return await new Promise((resolve,reject)=>{
+      let result;
+      proc.once('message',r=>{result=r;});
+      proc.once('error',()=>{result={error:'无法启动阅卷助手。'};});
+      proc.once('close',()=>{
+        if(task.cancelled)return reject(Error('已取消提问。'));
+        if(result?.value)return resolve(result.value);
+        reject(Error(result?.error||'服务没有返回结果，请重试。'));
+      });
+      proc.send({type:'ask',data});
+    });
+  }finally{clearTimeout(timer);clearTimeout(limit);chat=null;}
+}
 let preparation=null;
 async function prepareMaterials(type,data){
   ws.ensure(!preparation&&!login&&!active,'请先结束当前任务或服务登录。');
@@ -205,6 +236,8 @@ async function call(op,b){
       active:active?{id:active.id,mode:active.mode,logs:active.logs,question:active.question,activity:active.activity}:null,
       components:{node:fs.existsSync(node),codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),doubao:fs.existsSync(path.join(rt,'doubao',isMac?'doubao':'doubao.exe'))}};
     case 'list':return list();
+    case 'assist':return chatRequest(dir,b);
+    case 'cancelAssist':cancelChat();return;
     case 'get':return ws.snapshot(dir);
     case 'image':return ws.imageData(dir,b.row);
     case 'folder':{
@@ -237,7 +270,7 @@ async function call(op,b){
     case 'cancelMaterials':cancelMaterials();return;
     case 'review':{
       const meta=ws.metaFor(dir);
-      ws.ensure(identity({job:['probe','check','calibrate'].includes(b.mode)?meta.job:b.job,settings:b.settings})===identity({job:meta.job,settings:{...require('../engine/scoring.js').defaults,...meta.settings}}),'当前设置与已保存的细则不一致，请重新核对。');
+      ws.ensure(identity({job:['probe','check','calibrate'].includes(b.mode)?meta.job:b.job,settings:b.settings})===identity({job:meta.job,settings:{...require('../engine/scoring.js').defaults,trialCount:10,...meta.settings}}),'当前设置与已保存的细则不一致，请重新核对。');
       return identity({id:meta.id,mode:b.mode,stamp:fingerprint(meta),proposal:b.proposal});
     }
   }
@@ -337,7 +370,7 @@ function start(){
       const res=await dialog.showMessageBox(main,{message:'任务仍在进行',detail:preparation?'中止材料处理将丢弃本次生成结果。':'停止后请核对已经发出的提交。',buttons:['继续运行','停止并退出'],cancelId:0,defaultId:0});
       inDialog=false;if(res.response===1){quitting=true;if(active)stop();else if(preparation)cancelMaterials();else app.quit();}
     }else{
-      e.preventDefault();closing=true;endLogin();cloud.cancelSave();
+      e.preventDefault();closing=true;cancelChat();endLogin();cloud.cancelSave();
       await Promise.race([cloud.flush(),new Promise(resolve=>setTimeout(resolve,1500))]);
       cloud.close();flushed=true;if(!main.isDestroyed())main.close();
     }

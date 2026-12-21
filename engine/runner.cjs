@@ -8,6 +8,8 @@ const { ledger, legacy, pending: isPending, done: isDone, nextSize, target, save
 const { sameAudit } = require('./scoring.js');
 const { audit, representativeRater } = require('./audit.cjs');
 
+// Only an in-process retry of the same unsubmitted batch can reuse the check.
+const retries=new WeakMap();
 function requireOk(ok, msg) {
   if (!ok) throw Error(msg);
 }
@@ -27,7 +29,7 @@ function readCachedPages(cache, rec) {
   return out;
 }
 
-async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, auditOptions = {auditRate,mergeMode,sentinelMode}, sessionState = null, activity, keepTrialImages = false, auditAtLimit = false }) {
+async function run({ page, dir, score, limit, n, pilot, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, auditOptions = {auditRate,mergeMode,sentinelMode}, sessionState = null, activity, keepTrialImages = false, auditAtLimit = false }) {
   const info = await page('info');
   const scope = info.scope;
   const call = (op, arg = {}) => page(op, { ...arg, scope, binding: info.binding });
@@ -212,10 +214,26 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
     }
     throw Error('本题已完成，不重复阅卷');
   }
+  requireOk(pilot || (policy.source==='local' && info.demo===true), '请先设置试评份数，并完成一次试评。');
+  if (pilot) {
+    const driver = require('./pilot.cjs');
+    driver.validate(pilot);
+    requireOk(pilot.chunk===chunkSize&&pilot.split===split&&pilot.model===policy.model&&pilot.effort===policy.effort&&
+      pilot.sentinel===sentinelMode&&JSON.stringify(pilot.mergeMode)===JSON.stringify(mergeMode)&&curBatch<=pilot.batch,
+      '设置与当前批阅任务不一致，请重新试评。');
+    if (!formal) return driver.trial({dir,info,policy,config:pilot,n:curBatch,call,judge,check,prepare,
+      activity,stop,log,journal,images,used,readCachedPages});
+  }
   const goal = target(info.total, { until, leave });
   if (count >= goal) {
     log('已达到停批目标 ' + goal + ' 份，没有领卷。');
     return;
+  }
+  const attemptKey=(start,checksum)=>hash(JSON.stringify([dir,info.scope,policy.id,pilot,curBatch,goal,start,checksum]));
+  if (formal && pilot) {
+    const retry=retries.get(runtime);
+    retries.delete(runtime);
+    if (retry!==attemptKey(count,prior)) require('./pilot.cjs').guard({dir,info,policy,config:pilot,records});
   }
   const planned = Math.min(goal - count, limit === Infinity ? Infinity : curBatch);
   const partialAudit = auditAtLimit === true && limit === Infinity && goal < info.total;
@@ -287,7 +305,10 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
         const expired = controller.signal.aborted && (e === controller.signal.reason || e.name === 'AbortError');
         if (!stop.aborted && (expired || ratingTimedOut(e))) {
           runtime.consecutiveTimeouts = (runtime.consecutiveTimeouts || 0) + 1;
-          if (runtime.consecutiveTimeouts >= 2 && curBatch > 1) {
+          if (pilot && limit===Infinity) {
+            if (runtime.consecutiveTimeouts>=2) throw Error('连续两批超时，已停止。请减少每批份数，再重新试评。');
+            retries.set(runtime,attemptKey(count,prior));
+          } else if (!pilot && runtime.consecutiveTimeouts >= 2 && curBatch > 1) {
             const nextN = Math.ceil(curBatch / 2);
             log('连续两批超时，接下来每批最多领 ' + nextN + ' 份。');
             curBatch = nextN;
@@ -383,4 +404,4 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
   }
 }
 
-module.exports = { run };
+module.exports = { run, readCachedPages };

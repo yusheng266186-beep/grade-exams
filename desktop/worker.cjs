@@ -74,7 +74,7 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
       const progress={count:value.count,total:value.total};
       ws.update(home,{progress});notify('progress',progress);
     }
-    return {...value,jobHash,step,maxScore,scoring:{engine,model,effort},mergeMode,sentinelMode,auditRate,formalRate,auditOptions};
+    return {...value,demo:sample,jobHash,step,maxScore,scoring:{engine,model,effort},mergeMode,sentinelMode,auditRate,formalRate,auditOptions};
   };
   const meta=await call('info');
   const page=(op,arg)=>call(op,{...arg,scope:meta.scope,binding:meta.binding});
@@ -125,14 +125,15 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
   // Do not claim a second wave of papers while the platform clock is running.
   const cap=online&&['trial','once','full'].includes(mode)?require('./ui/advice.js').batchSize(cfg):n;
   if(cap<n)console.log('为避免排队超时，本次每批最多领 '+cap+' 份。');
+  const pilot=sample?null:require('../engine/pilot.cjs').config({...cfg,cliId});
   const sessionState={n:cap,consecutiveTimeouts:0,trialImages:new Set()};
   for(let attempt=0;;attempt++){
     try{
-      await run({...common,score,prepare,...limits,auditAtLimit:mode==='full'&&cfg.limit!=='all'&&cfg.auditAtLimit===true,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
+      await run({...common,score,prepare,pilot,...limits,auditAtLimit:mode==='full'&&cfg.limit!=='all'&&cfg.auditAtLimit===true,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
       return;
     } catch(e){
-      if(mode!=='full'||e.code!=='RATING_TIMEOUT'||stop.aborted||attempt>=3)throw e;
-      console.log('本批评分超时，未提交。3 秒后核对进度并重试（'+(attempt+1)+'/3）。');
+      if(mode!=='full'||e.code!=='RATING_TIMEOUT'||stop.aborted||attempt>=1)throw e;
+      console.log('本批评分超时，未提交。3 秒后核对进度并重试（'+(attempt+1)+'/1）。');
       await require('node:timers/promises').setTimeout(3000,null,{signal:stop});
     }
   }

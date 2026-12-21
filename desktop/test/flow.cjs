@@ -20,6 +20,13 @@ if(!live){
   fs.symlinkSync(path.join(process.env.JW_CLI_ROOT,node),path.join(temp,node),'file');
   fs.writeFileSync(fixture,`
     const fs=require('node:fs'),send=m=>console.log(JSON.stringify(m));
+    if(process.argv.includes('--tools')&&process.argv[process.argv.indexOf('--tools')+1]===''){
+      if(process.argv.includes('-y')||!process.argv.includes('--strict-mcp-config'))process.exit(2);
+      const reference=process.argv.at(-1).includes('参考解答');
+      const result=reference?{reply:'可通过配方和因式分解检查。',action:'reference',reference:'顶点为 (2, −1)，两个零点为 1 和 3。'}:
+        {reply:'抽查三成，先看不同分数段的答卷。',action:'configure',settings:{rate:30}};
+      send({type:'result',session_id:require('node:crypto').randomUUID(),result:JSON.stringify(result)});process.exit(0);
+    }
     const req=fs.existsSync('request.json')?JSON.parse(fs.readFileSync('request.json')):null;
     if(process.argv.includes('--version')){console.log('offline fixture');process.exit(0);}
     const probe=!req&&fs.existsSync('01.png');
@@ -42,10 +49,12 @@ const platform=site();
 platform.state.examName='高三数学 · 合成样卷';
 platform.state.blockList[0].totalCount=live?2:5;
 const picks=[];
+let historyFaults=0,historyReads=0;
 cloud.open=()=>{throw Error('Real cloud disabled');};
 cloud.restore=()=>{};
 cloud.pick=async i=>{picks.push(i);return true;};
 cloud.page=async(op,arg)=>{
+  if(op==='history'){historyReads++;if(historyFaults>0){historyFaults--;throw Error('连接中断');}}
   const v=await platform.call(op,arg);
   if(v.error)throw Error(v.error);
   return v;
@@ -145,11 +154,12 @@ async function run(win,c){
   await screen('criteria-preview');
   await click('ref:view:answer:0');await until('!!$(".ref-preview")');await click('ref:back');
   assert.equal(await js('J().answer'),'');
-  await click('ref:confirm');
+  await click('ref:trial');
   await until('!!$("#consent")');
   assert.equal(await js('J().criteria.reduce((n,x)=>n+x.points,0)'),10);
   assert.equal(await js('J().criteria.length'),2);
-  assert.ok(await js(`modal.querySelector('[data-cmd="start:full"]').disabled`));
+  assert.ok(await js(`modal.querySelector('[data-cmd="start:trial"]').disabled`));
+  assert.ok(await js('!modal.querySelector(\'[data-cmd="start:full"]\')'));
   assert.ok(platform.events.every(e=>e==='hasReadList'));
   console.log('Before approval',JSON.stringify(platform.events),JSON.stringify(await js('J().criteria')));
   await screen('approval');
@@ -179,12 +189,50 @@ async function run(win,c){
     assert.match(stale.error,/重新核对/);
     assert.ok(platform.events.every(e=>e==='hasReadList'));
   }
-  if(!live){
+  if(live){
+    await click('run:trial');await js('$("#consent").click()');await click('start:trial');
+    await until('!busy()&&d().lastRun?.mode==="trial"',360000);
+    assert.ok(await js('trialReady()'));await click('go:run');
+  }else{
     win.setContentSize(965,675);await click('ref:open');await screen('materials-compact');
     await click('close');win.setContentSize(1360,910);
     await click('run:trial');await js('$("#consent").click()');await click('start:trial');
     await until('!busy()&&d().lastRun?.mode==="trial"',30000);
     assert.equal(await js('d().trials.length'),5);
+    assert.ok(await js('trialReady()'));
+    assert.match(await js('$("#recordOverview").innerText'),/试评均分/);
+    await screen('trial-results');
+    await click('assistant');await click('assistant:quick:status');
+    await click('assistant:quick:recommend');
+    assert.match(await js('modal.innerText'),/已阅 0 .*5 份/);
+    await screen('assistant');
+    win.setContentSize(965,675);
+    await set('#assistText','并发 4，每批 2，试评 12');
+    await click('assistant:send');
+    assert.match(await js('modal.innerText'),/试评份数/);
+    assert.equal(await js('C().trialCount'),10);
+    await screen('assistant-compact');
+    await click('assistant:clear');win.setContentSize(1360,910);
+    const before=historyReads;
+    historyFaults=1;await set('#assistText','重连平台');await click('assistant:send');
+    await until('modal.innerText.includes("按最近一次同步")');
+    assert.equal(historyReads,before+2);
+    assert.equal(platform.marks.length,0);
+    await js('$("#assistAttach").click()');
+    await set('#assistText','给出一份参考解答');await click('assistant:ask');
+    await until('modal.innerText.includes("替换参考答案草稿")');
+    assert.ok(await js('!$("#assistAttach").checked&&J().answer.includes("配方")'));
+    await set('#assistText','抽查三成');await click('assistant:ask');
+    await until('modal.innerText.includes("确认应用")');
+    assert.notEqual(await js('C().rate'),30);
+    await js('$("#assistLog article:last-child button").click()');
+    await until('!modal.open&&C().rate===30');
+    assert.equal(await js('use("get").then(x=>x.settings.rate)'),30);
+    await click('assistant');await click('assistant:quick:recovery');await click('close');
+    await click('go:records');await click('tab:trial');
+    await click('pilotRules');await screen('pilot-rules');
+    assert.match(await js('modal.innerText'),/本次结果/);
+    await click('close');
     assert.equal(platform.marks.length,0);
     await click('go:rubric');
   }

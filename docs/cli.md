@@ -23,7 +23,7 @@
 - **跨浏览器静默专窗（绝不抢占焦点）**：自动发现本机 Chromium 系浏览器（macOS: Edge / Chrome / Brave / Arc / Chromium；Windows: Edge / Chrome / Brave），以隔离配置启动 CDP 调试专窗；登录后全程后台静默交互，彻底消除反复弹窗打断桌面工作。
 - **严格单主引擎 + 按题型模型/档位选型**：单次任务严守单一主力执行端，绝不混跑双 CLI 或擅自换模型/`Auto`；细则确认哈希与分片缓存同时绑定 `policy.id + model + effort`，杜绝跨模型串用；预置多款原生多模态模型映射，并按题型复杂度在 `high / xhigh / max` 间精准匹配。
 - **高吞吐防风控并发调度**：
-  - 默认 **8 路独立会话 = 4 组双评（4 A + 4 B）× 每组 3 份 = 12 份/批**（简单短题可提 `4 份 → 16 份/批`，多页/极复杂压轴题可降 `2 份 → 8 份/批`）；
+  - 默认并发 4，每批 2 份，每次读 1 份。正式运行以同组样卷的实测表现为准。
   - 无锁优先级并发池严格执行 **`三评 C (0) > 主路 A/B (1) > 慢路对冲 (2)`**，对冲仅使用空闲槽位且在 `710022004 / 429` 限流退避期内禁发；
   - **尾数自动均分并发**：最后一轮不满一整批（如 7 份）自动均匀摊分为 `[2+2+2+1]`，全并发同时收尾。
 - **评分超时后如何恢复**　评分须在批次时限内完成，程序不按推理字数中断评分。正批各组完成时写入 `evalCache`。评分超时且本批尚未提交时，续批先核对进度。平台可能重新分配答卷，仅复用图像、评分标准和评分设置均匹配的结果。回评超时后，保留已完成结果，超时卷转为单卷 `slowMode` 独立慢审（主路 280s，三评 180s）。
@@ -72,7 +72,8 @@ grade-exams/
 │   ├── bridge.cjs                    # exchange 双通道协议、结构化失败回执与 O(N) 会话去重
 │   ├── grading.cjs                   # 尾数均分分片、A/B/C 盲评、合分、分项哨兵与单卷 slowMode
 │   ├── audit.cjs                     # 20%-30% 全量分层抽样、断点续评、同口径回评与报告生成
-│   ├── runner.cjs                    # 正式主循环、165s 预算、增量 evalCache 与提交核账
+│   ├── pilot.cjs                     # 试评、比较配置、正式开评前核对
+│   ├── runner.cjs                    # 正式阅卷、限时、已完成评分缓存与提交核对
 │   └── post-actions.cjs              # 细则变更回评（M）与教师人工裁定改分（T）
 ├── orchestrator/                     # 调度编排层（6 个独立模块）
 │   ├── config.cjs                    # 默认参数、原生多模态模型 ID 映射与跨平台 CLI 发现
@@ -148,24 +149,42 @@ node commander.cjs --mode probe-concurrency --job-dir "../jobs/q18" --engine aut
   --chunk-size 3 --levels 4,8 --probe-cooldown 20
 ```
 
-### 4. 试运行验收（不提交）与首单验收入账
-```bash
-# 按默认黄金规格（8 路 = 4 组双评 × 3 份 = 12 份/批）试跑 2 轮，不向平台提交
-node commander.cjs --mode trial --job-dir "../jobs/q18" --engine auto --confirm-policy \
-  --batch-size 12 --chunk-size 3 --max-concurrency 8 --trial-rounds 2
+## 试评与推荐
 
-# 确认质量无误后，正式提交 1 批验收入账
-node commander.cjs --mode once --job-dir "../jobs/q18" --engine auto \
-  --batch-size 12 --chunk-size 3 --max-concurrency 8
+老师先确认服务、模型、思考强度和评分标准。下面以每批两份、每次看一份、并发四次评分为例。把作业路径和模型换成老师实际选定的值。只有确认了标准才使用 `--confirm-policy`。
+
+```bash
+node commander.cjs --mode trial --job-dir "../jobs/q18" --engine doubao \
+  --model "DeepSeek V4.1 Flash" --effort high --trial-count 10 \
+  --batch-size 2 --chunk-size 1 --max-concurrency 4 --confirm-policy
+
+node commander.cjs --mode recommend --job-dir "../jobs/q18"
 ```
 
-### 5. 全速连续正批（批完自动进入 25% 同口径回评）
+- `--trial-count` 是本轮试评总数，默认 10，可选 10 到 20 的整数，替代过去的 `--trial-rounds`。剩余不足时只试评剩余卷。一次读取整组，用实际批量分批独立评分。试评不提交、不占正式目标，不把试评分带入正式评分。
+- 试评原图留在本机。24 小时内同题、同账号、进度未变时优先复用同组样卷。遇到程序中断，已完整保存的批次可以接着用，未完成的批次重新评分。改变配置会从头独立评分。原卷标识、图片或进度有冲突时暂停核对。
+- `recommend` 在本机读取试评报告，输出 JSON，不打开网站、不调用评分模型。`measured` 是实测配置，`metrics.timing` 是每批耗时、三评数和超时情况，`comparison` 列出同组试评记录，`recommendation` 是推荐的配置。`verified` 表示有可供参考的实测配置。是否能开评还要检查本轮状态、配置和实时进度。
+
+| 依据 | 处理方式 |
+| --- | --- |
+| 未评完、出现待定分、请求失败或平台进度变化 | 不能开评。检查原卷、服务和进度。遇到限流时降低并发再试 |
+| 任何一批超时，或按用时从小到大排到 95% 的那一批耗时超过预算的 80% | 先减半每批份数，每次看一份，收紧并发。仍然过慢且分歧较少时，试较低的思考强度 |
+| 两次评分总分差大于 2 分的超过 30%，或三评超过 50% | 核对原图和分项细则。保留质量优先，必要时建议更强的思考档或同服务的其他模型 |
+| 同组多种设置通过 | 只比较同一题、进度、细则、给分规则和相同答卷。按总分差大于 2 分的份数、平均分差、三评数、需核对提示数从少到多排序，接着比较每分钟完成份数。每种设置只取最近一次 |
+
+以上是程序采用的经验门槛。双评一致不能证明打分准确。建议查看原卷，尤其是高低分和分歧大的答卷。只有一个配置通过时，结论限于这个配置。未经验证的建议只能用于复试，不会自动切换模型。试评未通过时 `trial` 返回非零状态，仍可读取已生成的报告。
+
+### 5. 正式阅卷
+
+通过后核对给分和范围，选择 `once`（提交一批）或 `full`（连续批阅）。同一轮连续批阅不逐批重复试评。每份报告限用一次，有效期 24 小时。更换试评配置、服务、模型或思考强度需要复试。已存在正式成绩时保留已确认的评分标准，变更走回评流程。
+
 ```bash
-node commander.cjs --mode full --job-dir "../jobs/q18" --engine auto \
-  --batch-size 12 --chunk-size 3 --max-concurrency 8 --hedge-after 60 \
-  --merge balanced --sentinel third --audit-rate 0.25
+node commander.cjs --mode full --job-dir "../jobs/q18" --engine doubao \
+  --model "DeepSeek V4.1 Flash" --effort high --trial-count 10 \
+  --batch-size 2 --chunk-size 1 --max-concurrency 4
 ```
-可选限量参数：`--until 100`（批至第 100 份停）或 `--leave 10`（保留最后 10 份不批）。
+
+可选 `--until 100` 批至累计 100 份，或 `--leave 10` 保留最后 10 份。续批时带上原目标。
 
 ### 6. 独立全量同口径回评 & 核账
 ```bash
@@ -190,45 +209,33 @@ node commander.cjs --mode verify --job-dir "../jobs/q18"
 | 题型 / 科目特征 | 推荐原生多模态模型 | 豆包 CLI 推荐档位 | CodeBuddy CLI 推荐档位 | 选型依据 |
 |---|---|---|---|---|
 | **高难理科压轴题**（数学解析几何/导数/证明、物理多过程、一题多解） | **`DeepSeek V4.1 Flash`**（默认首选） | **`max`**（防超时可选 **`xhigh`**） | **`max`** | 逐字符代数验算与分类讨论最稳；偶发超 125s 的满字卷由增量缓存与单卷 `slowMode` 兜底 |
-| **常规解答题 / 中档计算 / 简答题 / 文科论述** | **`DeepSeek V4.1 Flash`** | **`high`**（甜点档） | **`high`**（甜点档） | 速度比 `max` 快约 35%–50%，极少过度思考超时，配合双评+哨兵+三评综合性价比最高 |
+| **常规解答题 / 中档计算 / 简答题 / 文科论述** | **`DeepSeek V4.1 Flash`** | **`high`**（甜点档） | **`high`**（甜点档） | 在本题上比较用时和分歧后决定，不预设固定的速度提升。 |
 | **重视觉辨识题**（字迹潦草、大面积涂改、读图题、化学结构式） | **`DeepSeek V4.1 Flash`** 或 **`GLM 5.3 Flash`** / **`GLM 5.3 FlashX`**（CodeBuddy） | **`high`** / **`max`** | **`high`** / **`max`** | `GLM 5.3 Flash` 侧重原生视觉细节，建议在 `--mode trial` 中与默认模型对比择优 |
 | **竞赛级 / 极少数极难压轴精评** | 豆包：**`DeepSeek V4 Pro`** / **`GLM 5.4`** / **`Qwen 4 Max`**<br>CodeBuddy：**`GLM 5.4`** / **`Hy4`** | `high` / `xhigh` / `max` | `high` / `max`（`Hy4` 固定 `high`） | 积分倍率高 3–6 倍、延迟更长，不适合大批量日常正批，仅按需用于小批量精评或争议复核 |
 
 ---
 
-## 并发规格、优先级与超时预算（权威口径）
+## 并发、重试与限时
 
-### 并发调档表（平台单批支持 `1–30` 份，租约 `180s`，评分预算 `165s`）
+| 起步设置 | 并发上限 | 每次看 | 每批评 |
+| --- | ---: | ---: | ---: |
+| 逐份批阅 | 2 | 1 | 1 |
+| 长解答和多页题 | 4 | 1 | 2 |
+| 短答案 | 4 | 2 | 4 |
 
-| 场景档位 | `--max-concurrency` | `--chunk-size` | `--batch-size` | 适用说明 |
-|---|---:|---:|---:|---|
-| **常规默认档（推荐）** | **`8`**（4 A + 4 B） | **`3`** | **`12`** | 兼顾速度、防账号风控与三评余量 |
-| **简单/短题提速档** | **`8`**（4 A + 4 B） | **`4`** | **`16`** | 仅限单页字少清晰题；连超 2 批自动温和缩批 |
-| **复杂压轴/多页档** | **`8`**（4 A + 4 B） | **`2`** | **`8`** | 多页图或步骤繁杂长卷，保证单路图数 ≤ 4 张 |
-
-### 并发优先级与超时表
-
-| 任务角色 | 优先级 | 慢路对冲触发 | 单路兜底超时 | 备注 |
-|---|---:|---:|---:|---|
-| **常规一评 `A` / 二评 `B`** | `1`（常规主路） | `60s`（`--hedge-after`） | `125s` | 批内随剩余 `deadlineMs` 动态裁剪 |
-| **常规三评 `C`** | **`0`（最高优先）** | `30s` | `60s` | 某分片 A/B 一完成立即释放槽并启动该片 C |
-| **慢路对冲（Hedge）** | `2`（仅空闲槽） | — | `85s`（C 为 `40s`） | 绝不与主路/三评抢槽；限流退避期禁发 |
-| **回评超时单卷 `slowMode`（A/B）** | `1` | `130s` | **`280s`** | 对冲兜底 `160s`；无 180s 租约限制 |
-| **回评超时单卷 `slowMode`（C）** | `0` | `90s` | **`180s`** | 对冲兜底 `120s`；绝不按字数掐断深度思考 |
-
----
+每份先独立评两次，出现分歧需要第三评时优先处理。重试只使用空闲位置。正式阅卷从平台的 180 秒中扣除取图等耗时，再留 15 秒给提交。试评按同一时间预算记录风险，超时后可在本机继续看完样卷。限时内能完成几份，取决于试评实测和网络状态。
 
 ## 离线本地目录模式 & 无 CLI 降级协议
 
 ### 本地扫描图离线阅卷（无需浏览器，跨 macOS / Windows / Linux）
-1. 在与作业目录同级创建 `papers/` 目录（即 `<job-dir>/../papers/`），放入匿名编号的单页 PNG/JPG（文件名匹配 `^[a-z0-9][-_a-z0-9]*\.(png|jpe?g)$`，单图 ≤ 5.9 MB，无重复图）；
-2. 将 `<job-dir>/job.json` 中的 `"source"` 设为 `"local"`（参考 [`examples/job.example.json`](../examples/job.example.json)）；
-3. 直接执行 `node commander.cjs --mode full --job-dir "<job-dir>" ...`，结果自动核对并生成 `<scope>-scores.csv`。
+1. 在作业目录内创建 `papers/`，放入匿名编号的单页 PNG 或 JPG。文件名仅用英文字母、数字、连字符或下划线，首字符用字母或数字。每张最多 5.9 MB，图片不可重复。
+2. 将 `<job-dir>/job.json` 中的 `"source"` 设为 `"local"`，参考[示例](../examples/job.example.json)。
+3. 依次用 `trial` 和 `recommend`。通过后，在相同配置下运行 `once` 或 `full`。正式分数保存到本地的 `<scope>-scores.csv`。
 
 ### 无 CLI 环境降级接手（任意 AI Agent 子代理）
 若宿主机未安装 `doubao` 或 `codebuddy` CLI，可直接启动底层引擎（独立启动须显式传入 `--model` 与 `--effort`）：
 ```bash
-node grade.cjs "../jobs/q18" --model "DeepSeek V4.1 Flash" --effort "max" --batch 12 --chunk-size 3
+node grade.cjs "../jobs/q18" --model "DeepSeek V4.1 Flash" --effort "max" --trial-count 10 --batch 2 --chunk-size 1 --max-concurrency 4
 ```
 监听标准输出中的 `独立任务就绪 "<path/to/request.json>"`，为每个任务包派发**全新独立会话**读取同目录图片，并原子写入 `result.tmp → result.json`（失败时可写 `{"ticket":"...","ok":false,"error":"...","retryable":true}`）。
 

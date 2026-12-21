@@ -393,3 +393,14 @@ dialog[open]::backdrop{opacity:1;pointer-events:auto}
 .run-grid>.panel{padding-block:13px}
 .run-grid .guide-presets{margin-block:3px 8px}
 .run-controls #laneHelp,.run-controls #scopeHelp{margin:5px 0 8px}
+
+.pilot-bar{display:grid;grid-template-columns:minmax(132px,28%) minmax(0,1fr);gap:16px;align-items:start}
+.pilot-bar>div:first-child>small{display:block;text-align:center;margin-top:6px}
+.pilot-note{min-width:0;display:grid;gap:6px;padding:12px 14px;border:1px solid #bbd2e260;background:var(--wash,#e9f2f98c);border-radius:15px;line-height:1.6}
+.pilot-note p{margin:0;font-size:14px}
+.pilot-note .spread button{min-height:24px;padding:0 4px}
+.pilot-note>button{justify-self:start}
+.pilot-choice{font-size:14px;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+.pilot-choice span{overflow-wrap:anywhere;color:var(--school-blue)}
+.pilot-note small{line-height:1.6}
+@media(max-width:1090px){.pilot-bar{grid-template-columns:125px minmax(0,1fr);gap:10px}.pilot-note{padding:10px}}

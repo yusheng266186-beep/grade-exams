@@ -9,9 +9,10 @@
  *   check-env         Verify Node, chosen single CLI auth, model & synthetic image vision
  *   probe-concurrency Gentle ladder probe (default 4,8 with cooldown) using synthetic PNGs only
  *   calibrate         Read-only export of 5-8 already-graded samples to calibrate rubric boundaries
- *   trial             Run 2-3 dry-run trial rounds (no submit) with duplicate-batch detection
+ *   trial             Benchmark 10–20 distinct papers without submitting
+ *   recommend         Show the local comparison, without opening the site or running models
  *   once              Run 1 formal batch + automatic post-submit verification
- *   full              Run full continuous grading (default 8 lanes = 4 pairs x 3 papers = 12/batch) + 25% audit
+ *   full              Run full continuous grading (default 4 lanes = 2 pairs x 1 paper = 2/batch) + 25% audit
  *   audit-all         Run standalone 20%-30% full A/B/C stratified audit (slowMode 280s/180s retry on timeout)
  *   verify            Verify any pending submission records (no CLI required)
  */
@@ -22,7 +23,7 @@ const { DEFAULT_EFFORT, DEFAULT_MODEL_DISPLAY, resolveEngine, resolveModelCliId,
 const { cmdCheckEnv, cmdProbeConcurrency } = require('./orchestrator/diagnostics.cjs');
 const { runGradeSession } = require('./orchestrator/session.cjs');
 
-const MODES = new Set(['browser', 'check-env', 'probe-concurrency', 'calibrate', 'trial', 'once', 'full', 'audit-all', 'verify']);
+const MODES = new Set(['browser', 'check-env', 'probe-concurrency', 'calibrate', 'trial', 'recommend', 'once', 'full', 'audit-all', 'verify']);
 const ENGINES = new Set(['auto', 'doubao', 'codebuddy']);
 const MERGES = new Set(['balanced', 'high']);
 const SENTINELS = new Set(['third', 'flag']);
@@ -34,7 +35,7 @@ const HELP = `Universal Exam Grading Commander v3.0 (Pure Node.js · Single-Prim
 
 必需参数:
   --mode <mode>               browser | check-env | probe-concurrency | calibrate |
-                              trial | once | full | audit-all | verify
+                              trial | recommend | once | full | audit-all | verify
 
 常用选项:
   --job-dir <dir>             作业目录（含 job.json，默认当前目录）
@@ -43,14 +44,14 @@ const HELP = `Universal Exam Grading Commander v3.0 (Pure Node.js · Single-Prim
   --model <name>              传给 grade.cjs 的模型显示名（默认 "${DEFAULT_MODEL_DISPLAY}"）
   --model-cli-id <id>         真实 CLI 模型 ID（表外模型必填，防静默回退）
   --effort <level>            思考程度（默认 "${DEFAULT_EFFORT}"）
-  --batch-size <1..30>        单批份数（默认 12 = 4 组双评 × 3 份）
-  --chunk-size <1..4>         每组双评份数（默认 3；简题可 4，复杂/多页可 2）
-  --max-concurrency <int>     全局最大并发会话数（默认 8 = 4 A + 4 B）
+  --batch-size <1..30>        单批份数（默认 2）
+  --chunk-size <1..4>         每次看几份（默认 1，多页建议 1）
+  --max-concurrency <int>     全局最大并发会话数（默认 4，每份同时评两次）
   --merge <balanced|high>     合分策略（默认 balanced）
   --sentinel <third|flag>     分项偏差哨兵 ≥2 处理方式（默认 third）
   --audit-rate <0.05..1>      批后抽查比例（默认 0.25）
   --hedge-after <sec>         A/B 慢路对冲触发秒数（默认 60）
-  --trial-rounds <int>        试评轮数（默认 2）
+  --trial-count <10..20>      试评总数（默认 10，剩余不足时全部试评，不提交）
   --levels <list|auto>        并发探测档位（默认 4,8）
   --probe-timeout <sec>       并发探测单路超时（默认 110）
   --probe-p95-limit <sec>     并发探测 P95 上限（默认 95）
@@ -71,14 +72,14 @@ function parseCliArgs(argv) {
     model: DEFAULT_MODEL_DISPLAY,
     modelCliId: null,
     effort: DEFAULT_EFFORT,
-    batchSize: 12,
-    chunkSize: 3,
+    batchSize: 2,
+    chunkSize: 1,
     merge: 'balanced',
     sentinel: 'third',
     auditRate: 0.25,
     hedgeAfter: 60,
-    maxConcurrency: 8,
-    trialRounds: 2,
+    maxConcurrency: 4,
+    trialCount: 10,
     levels: '4,8',
     probeTimeout: 110,
     probeP95Limit: 95,
@@ -105,7 +106,7 @@ function parseCliArgs(argv) {
     '--audit-rate': ['auditRate', 'float'],
     '--hedge-after': ['hedgeAfter', 'float'],
     '--max-concurrency': ['maxConcurrency', 'int'],
-    '--trial-rounds': ['trialRounds', 'int'],
+    '--trial-count': ['trialCount', 'int'],
     '--levels': ['levels', 'str'],
     '--probe-timeout': ['probeTimeout', 'float'],
     '--probe-p95-limit': ['probeP95Limit', 'float'],
@@ -185,8 +186,12 @@ async function main() {
     console.error('参数错误：--chunk-size 须为 1、2、3 或 4');
     return 2;
   }
-  if (args.maxConcurrency < 1) {
-    console.error('参数错误：--max-concurrency 必须为 >= 1 的正整数');
+  if (args.trialCount<10||args.trialCount>20) {
+    console.error('--trial-count 请填 10 到 20 之间的整数');
+    return 2;
+  }
+  if (args.maxConcurrency < 1||args.maxConcurrency>24) {
+    console.error('参数错误：--max-concurrency 请填 1 到 24 之间的整数');
     return 2;
   }
   if (args.hedgeAfter <= 0) {
@@ -203,6 +208,11 @@ async function main() {
   args.gradeCjs = path.resolve(args.gradeCjs);
   const nodeBin = resolveNodeBin(path.dirname(args.gradeCjs));
 
+  if (args.mode === 'recommend') {
+    const report=require('./engine/pilot.cjs').recommend(args.jobDir);
+    console.log(JSON.stringify(report,null,2));
+    return 0;
+  }
   if (args.mode === 'browser') {
     const r = spawnSync(nodeBin, [args.gradeCjs, '--browser'], { stdio: 'inherit' });
     return r.status ?? 1;

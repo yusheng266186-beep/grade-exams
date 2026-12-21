@@ -20,7 +20,7 @@ const materials=(()=>{
   function reviewBar(){
     const finished=busy()||d().count>=d().total||!!d().pendingCount;
     return `<section class="ref-bar"><div class="grow"><h3>第 ${enc(J().question)} 题　·　${J().maxScore} 分</h3><small>${C().model?enc(C().model)+' · '+enc(C().effort)+'　·　'+batchSummary():'先到「批阅设置」选择已登录的服务和模型。'}</small></div>
-      ${actions(editable()?btn('ref:open','试卷与答案','upload','',busy()):'',btn('go:run','批阅设置','sliders-horizontal'),btn('run:trial','先试评','flask-conical','',finished),btn('run:full','确认并开评','play','primary',finished))}</section>`;
+      ${actions(editable()?btn('ref:open','试卷与答案','upload','',busy()):'',btn('go:run','批阅设置','sliders-horizontal'),btn('run:trial','试评 '+trialSize()+' 份','flask-conical',trialReady()?'':'primary',finished),trialReady()?btn('run:full','确认并开评','play','primary',finished):'')}</section>`;
   }
   function reset(){
     if(editor&&modal.open&&modal.classList.contains('materials'))close();
@@ -223,7 +223,7 @@ const materials=(()=>{
       </div><div>${job.criteria.map((x,i)=>`<article><div class="spread"><h3>${enc(x.key)}</h3>${chip(x.points+' 分')}</div><p>${enc(x.rule)}</p>${quote(evidence[i])}</article>`).join('')}</div></div>
       <p class="sub ref-tip">${mode==='original'?'请对照原答案逐项核对分数，注意累计分。':'请检查其他正确解法能否得分，以及每一步给几分。'}采用后会替换本题草稿。正式提交前还需确认。</p>`,
       btn('ref:again','调整材料','arrow-left')+btn('ref:apply','采用并编辑','pen-line')+
-      (d().count<d().total?btn('ref:trial','采用并试评 '+Math.min(2,advice.batchSize(C()),Math.max(0,advice.scope(C(),d().count,d().total).remaining))+' 份','flask-conical')+btn('ref:confirm','采用并准备开评','arrow-right','primary'):''));
+      (d().count<d().total?btn('ref:trial','采用并试评 '+trialSize()+' 份','flask-conical','primary'):''));
     typeset(modal.querySelector('.ref-review'));
   }
   async function generate(p){
@@ -279,14 +279,13 @@ const materials=(()=>{
       case 'again':p.result=null;break;
       case 'next':return generate(p);
       case 'manual':return go('rubric');
-      case 'apply':case 'trial':case 'confirm':{
+      case 'apply':case 'trial':{
         if(!p.result||p.id!==d()?.id||blocked()||p.stamp!==JSON.stringify(J()))throw Error('关联题块已变化，请重新核对。');
         state.d.job=p.result.job;
-        if(op==='trial'&&C().batch>2)C().batch=2;
         dirty();
         await save();
         p.result=null;await go('rubric');
-        if(op==='confirm'||op==='trial')await ask(op==='confirm'?'full':'trial');
+        if(op==='trial')await ask('trial');
         return;
       }
     }

@@ -11,7 +11,8 @@ const ruleEditor=(()=>{
       (['high','low'].includes(r.merge)?'':' · '+scoring.rounds.find(([v])=>v===r.rounding)[1]);
   }
   function explain(result,step,rule){
-    if(!result||result.hold)return '';
+    if(!result)return '';
+    if(result.hold)return result.errorReason||'分数暂时无法确定，请对照原卷核对。';
     try{
       const p=scoring.fromRecord(result,step,rule);
       const source=p.extra?'最接近的两个分数是 ':'两次给分是 ';

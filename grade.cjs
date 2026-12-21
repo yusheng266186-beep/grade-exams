@@ -52,7 +52,7 @@ function parseArgs(argv) {
   const current = argv.includes('--current');
   const split = argv.includes('--split');
   const limits = {}, flags = [], scoring = {};
-  const opts = { batch: 12, chunkSize: 3, mergeMode: 'balanced', sentinelMode: 'third', auditRate: 0.25, calibrateCount: 6 };
+  const opts = { trialCount:10, lanes:4, batch: 2, chunkSize: 1, mergeMode: 'balanced', sentinelMode: 'third', auditRate: 0.25, calibrateCount: 6 };
   for (let i = 0; i < argv.length; i++) {
     const f = argv[i];
     if (f === '--current' || f === '--split') continue;
@@ -60,6 +60,12 @@ function parseArgs(argv) {
       const key = f.slice(2), value = argv[++i]?.trim();
       if (!value || value.startsWith('--') || key in scoring) throw Error(f + ' 需要一个明确的值');
       scoring[key] = value;
+      continue;
+    }
+    if (f === '--trial-count' || f === '--max-concurrency') {
+      const v = Number(argv[++i]);
+      if (!Number.isInteger(v) || (f==='--trial-count' ? (v<10||v>20) : (v<1||v>24))) throw Error(f+' 超出范围，试评 10 至 20 份，并发 1 至 24。');
+      opts[f==='--trial-count'?'trialCount':'lanes']=v;
       continue;
     }
     if (f === '--batch') {
@@ -302,7 +308,7 @@ async function start() {
     const action = online ? '正式提交到平台' : '只保存到本地';
 
     while (edge.alive()) {
-      const s = (await input.question('\n' + action + '　每批 ' + sessionState.n + ' 份（输入 b<1-30> 可调；分片 ' + opts.chunkSize + ' / 合分 ' + opts.mergeMode + ' / 哨兵 ' + opts.sentinelMode + '）\nS 确认细则　1 试评不提交　2 正式一批　3 连续批完\nV 查回　X 核销未入账批次　M 细则变更回评\nR 抽查(' + Math.round(opts.auditRate * 100) + '%)　T 教师裁定　Q 退出\n请选择 > ')).trim().toLowerCase();
+      const s = (await input.question('\n' + action + '　每批 ' + sessionState.n + ' 份（输入 b<1-30> 可调；分片 ' + opts.chunkSize + ' / 合分 ' + opts.mergeMode + ' / 哨兵 ' + opts.sentinelMode + '）\nS 确认细则　1 试评 ' + opts.trialCount + ' 份（不提交）　2 正式一批　3 连续批完\nV 查回　X 核销未入账批次　M 细则变更回评\nR 抽查(' + Math.round(opts.auditRate * 100) + '%)　T 教师裁定　Q 退出\n请选择 > ')).trim().toLowerCase();
       if (s === 'q') break;
       if (/^b([1-9]|[12]\d|30)$/.test(s) || /^([4-9]|[12]\d|30)$/.test(s)) { sessionState.n = Number(s.replace(/^b/, '')); continue; }
       if (s === 'x') { try { await recordsMod.voidBatch({ dir, page, input }); } catch (e) { console.log(e.message); } continue; }
@@ -312,7 +318,12 @@ async function start() {
       controller = new AbortController();
       try {
         const { prepareCh, scoreFn } = makeScorer(controller.signal);
-        const cfg = { page, dir, score: scoreFn, prepare: prepareCh, n: sessionState.n, split, stop: controller.signal, chunkSize: opts.chunkSize, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate, sessionState, ...limits };
+        const pilot = require('./engine/pilot.cjs').config({
+          model,effort,hedgeAfter:Number(process.env.JW_PILOT_HEDGE||60),engine:process.env.JW_PILOT_ENGINE || (scoring.adapter?'adapter':'exchange'),
+          cliId:process.env.JW_PILOT_CLI_ID || scoring.adapter || null,split,
+          batch:sessionState.n,chunk:opts.chunkSize,lanes:opts.lanes,trialCount:opts.trialCount,
+          mergeMode:opts.mergeMode,sentinel:opts.sentinelMode});
+        const cfg = { page, dir, pilot, score: scoreFn, prepare: prepareCh, n: sessionState.n, split, stop: controller.signal, chunkSize: opts.chunkSize, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate, sessionState, ...limits };
         if (s === 'm') await revise({ ...cfg, input });
         else await run({ ...cfg, limit: { 1: 0, 2: 1, 3: Infinity, v: -1, r: -2 }[s] });
       } catch (e) {
