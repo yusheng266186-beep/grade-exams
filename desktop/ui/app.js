@@ -163,8 +163,8 @@ function landing(){
     <div class="welcome-copy">${school()}
     <h1>在线阅卷，<br><span>逐份核对。</span></h1>
     <p>从你的阅卷任务中选择考试和题块。<br>按细则独立双评，提交后逐份查回成绩。</p>
-    ${actions(btn('cloud:'+(cloud.loading?'resume':'login'),cloud.loading?'正在连接平台':'登录智慧教育云','log-in','primary',busy()),btn('cloud:tasks','阅卷任务','clipboard-list'))}
-    <div class="hint">支持账号与扫码登录，登录后自动同步阅卷任务</div></div>
+    ${actions(btn('cloud:'+(cloud.loading?'resume':'login'),cloud.loading?'正在恢复登录':cloud.expired?'重新登录智慧教育云':'登录智慧教育云','log-in','primary',busy()),btn('cloud:tasks','阅卷任务','clipboard-list'))}
+    <div class="hint">${cloud.expired?'平台登录已过期。':'登录后自动同步阅卷任务。'}${cloud.remembered?'本机已记住账号和密码。':'支持账号和扫码登录。'}</div></div>
     <div class="welcome-art"><img alt="" src="assets/folio.svg"></div>
     <div class="welcome-route">
     ${[['选择考试','同步阅卷任务，识别题号和满分'],['准备评分细则','上传试卷和答案，核对分项分值'],['确认开评','可先试评，正式提交后逐卷查回']].map(([a,b],i)=>`<div><b>0${i+1}</b><div><strong>${a}</strong><small>${b}</small></div></div>`).join('')}</div>
@@ -366,6 +366,46 @@ async function enter(snapshot,page='source'){
   changeId++;render(true);
 }
 
+async function accountDialog(fromLogin){
+  if(busy())return;
+  if(fromLogin)await window.portalRoute('work');
+  const saved=state.cloud?.remembered;
+  let form,saving=false;
+  dialog(saved?'更新本机账号和密码':'记住账号和密码',
+    `<form id="localAccount" class="col" autocomplete="off">
+      <div class="login-memory"><span class="tile-icon">${I('shield-check')}</span>
+      <div><h3>智慧教育云 · 仅此设备</h3><small>由系统加密保存，仅填入 www.istudyway.com.cn 官方登录页。验证码和扫码验证仍由你完成。</small></div></div>
+      <label class="field"><span>智慧教育云账号</span><input id="localName" autocomplete="off" placeholder="请输入账号" maxlength="256" spellcheck="false" required></label>
+      <label class="field"><span>密码</span><input id="localPassword" type="password" autocomplete="off" placeholder="请输入密码" maxlength="512" required></label>
+      <small>${saved?'保存后将替换原账号和密码。':''}同一系统用户可以使用自动填入。请勿在公用电脑上保存。可在「账号与设置」中随时忘记。</small>
+      <div class="warn" id="accountError" role="alert" hidden></div>
+    </form>`,
+    btn('close','取消')+`<button type="submit" form="localAccount" class="primary" id="storeAccount">${I('lock-keyhole')}${fromLogin?'加密保存并填入':'加密保存'}</button>`,'local-account',()=>{
+      if(saving)call('cancelCloudSave').catch(()=>{});
+      form?.reset();
+      if(fromLogin)call('openCloud',{key:'login'}).catch(err=>toast(err.message));
+    });
+  form=$('#localAccount');
+  $('#localName').focus();
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(saving||!modal.open)return;
+    const submit=$('#storeAccount'),error=$('#accountError');
+    saving=true;submit.disabled=true;
+    error.className='sub';error.hidden=false;
+    error.textContent=env.platform==='darwin'?'正在加密保存。如果 macOS 提示访问钥匙串，请核对应用名称后授权。':'正在使用系统加密保存…';
+    try{
+      await call('saveCloudAccount',{account:$('#localName').value,password:$('#localPassword').value,consent:true,fill:fromLogin});
+      saving=false;state.cloud.remembered=true;
+      if($('#localAccount')!==form||!modal.open)return;
+      if(fromLogin)close();
+      else{settings();toast('已加密保存。下次打开智慧教育云登录页时自动填入。');}
+    }catch(err){
+      form.querySelector('#localPassword').value='';
+      error.className='warn';error.hidden=false;error.textContent=err.message;
+    }finally{saving=false;submit.disabled=false;}
+  };
+}
 function settings(){
   const ok=env.components;
   const fromMaterials=online()&&modal.open&&modal.classList.contains('materials');
@@ -378,7 +418,13 @@ function settings(){
   <p>日常建议 DeepSeek V4.1 Flash · high。多步推导可试 max。选好服务后，在批阅工作台做识图预检。</p>
   ${['doubao','codebuddy'].map(k=>'<h3>'+names[k]+'</h3><small>'+(k==='doubao'?'high、xhigh、max':'high、max（Hy4 仅 high）')+'</small>'+guide.modelsList(k)).join('')}</details>
   ${line}<div class="spread"><h3>智慧教育云</h3>${actions(btn(state.cloud?.connected?'cloud:home':'cloud:login',state.cloud?.connected?'教师首页':'平台登录','cloud'),btn('askClear','清除登录状态','','quiet small',busy()))}</div>
-  <small>网页登录由智慧教育云处理，会话保留在本机。两款评分服务分别管理自己的登录状态。</small>
+  <div class="login-memory">
+    <span class="tile-icon">${I(state.cloud?.remembered?'shield-check':'lock-keyhole')}</span>
+    <div class="grow"><h3>${state.cloud?.remembered?'账号和密码已在本机加密保存':'记住账号和密码'}</h3>
+    <small>启动时恢复有效登录。${state.cloud?.remembered?'过期后自动填入，仍需确认登录。':'可选，仅建议在个人电脑开启。'}</small></div>
+    ${actions(btn('cloudAccount:settings',state.cloud?.remembered?'更新':'设置','','small',busy()),state.cloud?.remembered?btn('askForget','忘记','','quiet small',busy()):'')}
+  </div>
+  <small>智慧教育云、豆包和 CodeBuddy 分别管理登录。共享设备使用后请清除登录状态。</small>
   ${line}<div class="spread"><h3>阅读与动效</h3><label class="row"><input id="calm" type="checkbox" ${document.body.classList.contains('calm')?'checked':''}>静读模式</label></div>
   <small>默认跟随系统的减少动态效果设置。静读模式会关闭切页、抽屉与按钮动画。</small>
   <div class="spread">${btn('about','自动阅卷 '+env.version,'info','small quiet')}<span class="sub">${ok.node?'Node 24.22.3 已内置':'Node 缺失'}</span>${btn('folder:root','作业目录','folder-open','small')}</div>
@@ -510,8 +556,11 @@ async function command(cmd){
     case 'preset':return guide.choose(arg);
     case 'modelHelp':return dialog('模型与思考强度'+(C().engine?' · '+names[C().engine]:''),guide.modelOptions(C()),btn('close','返回批阅设置','arrow-left','primary'),'model-choices');
     case 'recommend':guide.recommend(arg);close();return render();
-    case 'askClear':return dialog('清除平台登录状态',tip('智慧教育云','将关闭平台页面并清除本机登录会话。已保存的作业和两个评分服务的登录状态不受影响。'),btn('settings','取消')+btn('clear','确认清除','','danger'));
-    case 'clear':await call('clearCloud');state.portalList=null;state.hist=null;close();render();return toast('平台登录状态已清除。');
+    case 'cloudAccount':return accountDialog(arg==='login');
+    case 'askForget':return dialog('忘记本机保存的账号和密码',tip('当前登录仍然有效','移除自动阅卷保存的账号和密码，下次不再自动填入。如需同时退出智慧教育云，请选择「清除登录状态」。'),btn('settings','取消')+btn('forgetAccount','确认忘记','','danger'));
+    case 'forgetAccount':await call('forgetCloudAccount');state.cloud.remembered=false;settings();return toast('已忘记本机保存的账号和密码。');
+    case 'askClear':return dialog('清除平台登录状态',tip('智慧教育云','将关闭平台页面，清除本机的平台会话、网页数据和保存的账号密码。已保存的作业和两个评分服务的登录状态不受影响。'),btn('settings','取消')+btn('clear','确认清除','','danger'));
+    case 'clear':await call('clearCloud');state.cloud=await call('online');state.portalList=null;state.hist=null;close();render();return toast('已清除智慧教育云登录状态和本机保存的账号密码。');
     case 'onlineTab':state.onlineTab=arg;render();return;
     case 'syncTasks':try{await call('cloudList',{kind:'tasks'});toast('已同步平台当前页的阅卷任务。');}catch{await call('openCloud',{key:'tasks'});}return;
     case 'pick':if(!await call('pickTask',{index:Number(arg)}))toast('当前页没有唯一匹配的考试，请在平台核对学期、月份和名称。');return;

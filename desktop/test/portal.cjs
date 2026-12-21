@@ -34,6 +34,16 @@ async function run(win,c){
   assert.equal(BrowserWindow.getAllWindows().length,1);
   assert.equal(new URL(p.getURL()).hostname,'www.istudyway.com.cn');
   assert.equal(await p.executeJavaScript('typeof window.desk'),"undefined");
+  // Check the login form structure without reading any entered data.
+  assert.ok(await p.executeJavaScript(`!!document.querySelector('#login .login_box .loginbox input.ivu-input[placeholder="请输入账号"]')`));
+  assert.ok(await p.executeJavaScript(`!!document.querySelector('#login .login_box .loginbox input.ivu-input[type=password][placeholder="请输入密码"]')`));
+  assert.ok(require(path.join(process.env.JW_TEST_APP||path.join(__dirname,'..'),'cloud-account.cjs')).isAccountPage(p.getURL()));
+  assert.ok(await js('!!document.querySelector(".login-memory button")'));
+  assert.ok(await p.executeJavaScript(`['请输入账号','请输入密码'].every(t=>{
+    const input=document.querySelector('#login .login_box .loginbox input.ivu-input[placeholder="'+t+'"]');
+    const r=input.getBoundingClientRect();
+    return !input.disabled&&!input.readOnly&&input.checkVisibility({visibilityProperty:true,opacityProperty:true})&&r.left>=-1&&r.left<innerWidth&&r.width>10&&r.height>10;
+  })`),'Official sign-in controls are visible and editable');
   await p.insertCSS('iframe,canvas,.ivu-input,img{visibility:hidden!important}');
   const screen=async name=>{
     await wait(650);

@@ -207,6 +207,7 @@ async function call(op,b){
     case 'pickTask':return cloud.pick(b.index);
     case 'authKey':if(login?.connected&&typeof b.key==='string'&&b.key.length<8192)login.send({type:'key',data:b.key});return;
     case 'authClose':endLogin();return;
+    case 'cancelCloudSave':cloud.cancelSave();return;
     case 'answer':if(active?.question?.id===b.token&&active.proc.connected){active.question=null;active.proc.send({type:'reply',id:b.token,value:String(b.value||'')});}return;
     case 'stop':stop();return;
     case 'cancelMaterials':cancelMaterials();return;
@@ -263,6 +264,8 @@ async function call(op,b){
         if(res.response===1){await shell.trashItem(dir);return true;}return false;
       }
       case 'auth':auth(b.engine,b.terminal===true);return;
+      case 'saveCloudAccount':await cloud.saveAccount(b);return;
+      case 'forgetCloudAccount':cloud.forgetAccount();return;
       case 'clearCloud':await cloud.clear();return;
       case 'cloudList':return cloud.readList(b.kind);
       case 'capture':return capture(dir);
@@ -297,12 +300,19 @@ function start(){
     {label:'编辑',submenu:['undo','redo','cut','copy','paste','selectAll'].map(role=>({role}))},
     {label:'视图',submenu:['resetZoom','zoomIn','zoomOut','togglefullscreen'].map(role=>({role}))},{role:'windowMenu'}]));
   main.once('ready-to-show',()=>{main.show();cloud.restore()});
+  let closing=false,flushed=false;
   main.on('close',async e=>{
+    if(flushed)return;
+    if(closing){e.preventDefault();return;}
     if(active||preparation){
       e.preventDefault();if(inDialog)return;inDialog=true;
       const res=await dialog.showMessageBox(main,{message:'任务仍在进行',detail:preparation?'中止材料处理将丢弃本次生成结果。':'停止后请核对已经发出的提交。',buttons:['继续运行','停止并退出'],cancelId:0,defaultId:0});
       inDialog=false;if(res.response===1){quitting=true;if(active)stop();else if(preparation)cancelMaterials();else app.quit();}
-    }else{endLogin();cloud.close();}
+    }else{
+      e.preventDefault();closing=true;endLogin();cloud.cancelSave();
+      await Promise.race([cloud.flush(),new Promise(resolve=>setTimeout(resolve,1500))]);
+      cloud.close();flushed=true;if(!main.isDestroyed())main.close();
+    }
   });
   main.on('closed',()=>app.quit());
   main.loadFile(path.join(__dirname,'ui','index.html'));

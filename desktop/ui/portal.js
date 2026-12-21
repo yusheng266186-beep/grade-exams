@@ -35,9 +35,15 @@ const integratedCloud=(()=>{
       ${data.login?`<div class="login-layout">
         <div class="login-intro">${school().replace('data-cmd="about"','disabled')}
           <h1>登录智慧教育云</h1>
-          <p>账号登录或微信扫码后，自动同步阅卷任务。<br>如需验证码，请在右侧完成验证。</p>
+          <p>${state.cloud?.expired?'平台登录已过期，请重新验证。':'登录后自动同步任务，重启时恢复有效登录。'}<br>右侧支持账号或微信扫码登录。</p>
           <img class="login-paper" alt="" src="assets/folio.svg">
-          <div class="row">${I('lock-keyhole')}<span>由 www.istudyway.com.cn 提供身份验证</span></div>
+          <section class="login-memory">
+            <span class="tile-icon">${I(state.cloud?.remembered?'shield-check':'lock-keyhole')}</span>
+            <div class="grow"><h3>${state.cloud?.remembered?'本机已记住账号和密码':'下次免输入'}</h3>
+            <small>${state.cloud?.remembered?'账号登录时自动填入，由你确认登录。':'先在本机保存一次，登录时自动填入。'}</small></div>
+            ${btn('cloudAccount:login',state.cloud?.remembered?'更新密码':'记住账号和密码','','small')}
+          </section>
+          <div class="row">${I('lock-keyhole')}<span>验证由 www.istudyway.com.cn 完成。验证码不会保存。</span></div>
         </div><div class="login-panel">${slot}</div></div>`:
       `<div class="platform-body"><aside>${nav}</aside><div class="platform-page">${slot}</div></div>`}`;
     observer=new ResizeObserver(adjust);

@@ -177,3 +177,51 @@ test('Only a compatible probe recommendation can be applied, with no writes to e
   assert.equal(advice.probeResult(saved,{...probe,max_safe_concurrency:25}),null);
   assert.deepEqual(ws.snapshot(dir).settings,saved);
 });
+
+const {accountStore,isAccountPage}=require('../cloud-account.cjs');
+test('Autofill is restricted to the exact official HTTPS sign-in documents',()=>{
+  const site='https://www.istudyway.com.cn',base=site+'/zhihuiyun/login/';
+  assert.ok(isAccountPage(base+'index.html'));
+  assert.ok(isAccountPage(base+'pc/login.html#/'));
+  for(const other of ['about:blank','not a URL',site+'/zhihuiyun/home/index.html',base+'reset.html',
+    base+'index.html?return=1',base+'index.html#/reset',base.replace('https:','http:')+'index.html',
+    base.replace('www.','verify.')+'index.html',base.replace('.cn/','.cn.example.org/')+'index.html',
+    base.replace('www.','user@www.')+'index.html',base.replace('.cn/','.cn:7777/')+'index.html']){
+    assert.equal(isAccountPage(other),false);
+  }
+});
+test('Saved accounts use the OS provider with no plaintext fallback and support forgetting',async t=>{
+  const dir=temp(t);
+  let cleartext;
+  const fake={
+    isAsyncEncryptionAvailable:async()=>true,
+    encryptStringAsync:async value=>{cleartext=value;return Buffer.from([5,6,7]);},
+    decryptStringAsync:async cipher=>{assert.deepEqual(cipher,Buffer.from([5,6,7]));return {result:cleartext};}
+  };
+  const store=accountStore(dir,fake,'win32');
+  await assert.rejects(store.save(' ','abc'),/账号/);
+  assert.ok(!store.has());
+  await store.save('  mock  ',' fake-secret ');
+  assert.deepEqual(fs.readFileSync(path.join(dir,'cloud-account.bin')),Buffer.from([5,6,7]));
+  assert.deepEqual(await store.load(),{account:'mock',password:' fake-secret '});
+  const locked=accountStore(dir,{isAsyncEncryptionAvailable:async()=>false},'darwin');
+  await assert.rejects(locked.save('mock','new'),/加密存储/);
+  await assert.rejects(locked.load(),/无法解锁/);
+  assert.equal((await store.load()).password,' fake-secret ');
+  cleartext=JSON.stringify({version:1,origin:'https://example.org',account:'untrusted',password:'no'});
+  await assert.rejects(store.load(),/无法解锁/);
+  store.forget();assert.equal(await store.load(),null);
+  assert.deepEqual(fs.readdirSync(dir),[]);
+});
+test('Cancelling or forgetting during an OS prompt cannot resurrect saved credentials',async t=>{
+  const dir=temp(t);
+  let finish;
+  const fake={isAsyncEncryptionAvailable:async()=>true,encryptStringAsync:()=>new Promise(resolve=>{finish=resolve;})};
+  const store=accountStore(dir,fake,'darwin');
+  for(const cancel of [store.cancelSave,store.forget]){
+    const writing=store.save('mock','sample');await new Promise(resolve=>setImmediate(resolve));
+    cancel();await assert.rejects(writing,/加密存储/);
+    finish(Buffer.from([0]));await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(!store.has());
+  }
+});

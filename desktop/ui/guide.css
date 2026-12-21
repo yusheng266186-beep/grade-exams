@@ -94,3 +94,16 @@ dialog.qr-window{width:min(710px,92vw)}
 .model-choices .model-tips .actions{margin:14px 0}
 .model-choices .model-tips .actions button{flex:1;min-height:38px}
 .model-choices .model-tips .actions button:disabled{opacity:1;background:#dcebf6;border-color:#99bacf;color:var(--school-blue)}
+
+.login-memory{display:flex;align-items:center;gap:12px;width:100%;padding:14px;border:1px solid #d4e4ef;background:var(--card);border-radius:16px}
+.login-memory h3{font-size:14px;margin-bottom:2px}
+.login-memory small{display:block;line-height:1.65}
+.login-memory .actions{gap:5px;flex:none}
+.login-intro .login-paper{height:clamp(100px,26vh,300px)}
+.login-intro .login-memory{box-shadow:var(--material-shadow)}
+.login-intro .login-memory button{min-height:36px;color:var(--navy);border-color:var(--line)}
+.local-account{width:min(515px,90vw)}
+.local-account .field span{font-size:13px}
+.local-account .warn{font-size:13px}
+@media(max-width:1100px){.login-memory{padding:11px;gap:9px}.login-intro .tile-icon{display:none}.login-intro .row{font-size:11px}}
+@media(max-height:750px){.login-intro .login-paper{height:18vh}.login-intro .row{margin-top:10px}.login-intro p{margin-block:11px}}

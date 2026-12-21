@@ -7,7 +7,7 @@
 <p align="center">选定智慧教育云考试，上传试卷与答案，核对评分细则后自动双评、提交和查回。</p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.1">v3.2.1 发布说明</a> ·
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.2">v3.2.2 发布说明</a> ·
   <a href="docs/guide.md">九步使用指南</a> ·
   <a href="desktop/README.md">桌面端操作说明</a> ·
   <a href="docs/cli.md">命令行手册</a> ·
@@ -18,16 +18,24 @@
 
 | 系统 | 安装包 | 安装方法 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 340 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.1/grade-exams-v3.2.1-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
-| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 529 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.1/grade-exams-v3.2.1-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
+| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG · 340 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.2/grade-exams-v3.2.2-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
+| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE · 529 MiB](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.2/grade-exams-v3.2.2-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
 
 两版均已内置浏览器、Node.js 24.22.3、豆包 CLI 2.40.2 和 CodeBuddy CLI 2.191.3。安装时可以离线，线上阅卷和模型评分需要联网并登录对应账号。
 
-Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.1/SHA256SUMS.txt)
+Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.2/SHA256SUMS.txt)
 
 ![“我的阅卷任务”界面，展示题块识别、已阅进度、考试筛选和评阅监控](docs/images/online-tasks.png)
 
 *图中的考试、进度和成绩均为演示数据。*
+
+## 记住智慧教育云登录
+
+成功登录后，程序会在下次启动时尝试恢复有效的登录状态。即使还没打开考试列表或列表为空，也会记录恢复标记。平台决定登录有效期。
+
+在个人电脑上，首次登录前可点登录页左侧的 **记住账号和密码**，输入一次后选择 **加密保存并填入**。已登录的用户可从「账号与设置 → 智慧教育云 → 记住账号和密码」开启。登录失效时，核对自动填入的账号，再点官方登录按钮。验证码、滑块或微信扫码仍由本人完成。
+
+只在本机保存一组账号密码。可随时更新或忘记。共用电脑请勿保存，使用完毕后选择「清除登录状态」。[查看保存和清除说明](desktop/README.md#登录恢复和密码管理)
 
 ## 第一次在线阅卷
 
@@ -95,7 +103,7 @@ npm test --prefix desktop
 
 [从源码构建桌面安装包](desktop/README.md#从源码复现) · [持续集成](https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml)
 
-v3.2.1 在 Apple 芯片 Mac 上检查了三种窗口尺寸的卡片对齐、首次引导和登录区域。使用合成材料、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交和查回。Windows 安装包已解包逐文件核对，未在 Windows 实机安装。平台业务依赖官方站点和账号权限。
+v3.2.2 在 Apple 芯片 Mac 上检查了三种窗口尺寸的卡片对齐、首次引导和登录区域。用独立测试配置和模拟账号跨四次启动验证保存、空列表恢复、过期回填和清除。使用合成材料、模拟 CLI 和模拟平台验证了生成细则、识图预检、并发建议、试评、正式提交和查回。Windows 安装包已解包逐文件核对，未在 Windows 实机安装。平台业务依赖官方站点和账号权限。
 
 ## 许可
 

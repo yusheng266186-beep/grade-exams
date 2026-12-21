@@ -1,6 +1,7 @@
 'use strict';
 const path=require('node:path');
-const {WebContentsView,session,ipcMain,app}=require('electron');
+const {WebContentsView,session,ipcMain,app,safeStorage}=require('electron');
+const {accountStore,isAccountPage}=require('./cloud-account.cjs');
 const fs=require('node:fs');
 const {allowed,onPaper}=require('../engine/platform.cjs');
 const windowIcon=process.platform==='win32'&&app.isPackaged?path.join(process.resourcesPath,'app.ico'):undefined;
@@ -23,7 +24,8 @@ const routes={
 const catalog=Object.fromEntries(Object.entries(routes).map(([key,[title,,icon]])=>[key,{title,icon}]));
 const partition='persist:jw-istudyway';
 let host,view,configured=false,goBack,emit,started=false;
-let desk={connected:false,tasks:null,monitor:null,paper:null,loading:false};
+let desk={connected:false,tasks:null,monitor:null,paper:null,loading:false,remembered:false,expired:false};
+let account,fillId=0,clearing=false;
 let resumeAfterLogin=false, busy=()=>false,watching=false,afterLogin=false;
 let destination='tasks';
 const flag=()=>path.join(app.getPath('userData'),'cloud-session');
@@ -31,21 +33,41 @@ function publish(patch){
   if(Object.keys(patch).every(k=>JSON.stringify(patch[k])===JSON.stringify(desk[k])))return;
   Object.assign(desk,patch);emit('online',desk);
 }
-function resetSession(){
+async function flush(){
+  if(!configured)return;
+  try{
+    const ses=session.fromPartition(partition);
+    ses.flushStorageData();
+    await ses.cookies.flushStore();
+  }catch{if(host&&!host.isDestroyed())emit('notice','登录信息暂时无法写入本机。重启后可能需要重新验证。');}
+}
+function connected(patch={}){
+  if(clearing)return;
+  const changed=!desk.connected;
+  if(changed||!fs.existsSync(flag())){
+    try{fs.writeFileSync(flag(),'resume',{mode:0o600});}
+    catch{if(changed)emit('notice','无法保存启动状态，下次请手动打开智慧教育云。');}
+  }
+  publish({...patch,connected:true,expired:false});
+  if(changed)void flush();
+}
+function resetSession(expired=desk.connected||desk.expired||fs.existsSync(flag())){
   resumeAfterLogin=false;
   fs.rmSync(flag(),{force:true});
-  publish({connected:false,tasks:null,monitor:null,paper:null,loading:false});
+  publish({connected:false,tasks:null,monitor:null,paper:null,loading:false,expired});
 }
 function onRoute(c){
   if(c.isDestroyed())return;
   const url=c.getURL();
   if(url.startsWith(base+'login/')){
+    if(c!==view?.webContents)return;
     resetSession();afterLogin=true;
     return;
   }
   if(!url.startsWith(base))return;
   if(url.startsWith(base+'home/index.html')){
-    publish({connected:true});
+    if(c!==view?.webContents)return;
+    connected();
     if(afterLogin&&c===view?.webContents){
       afterLogin=false;
       const next=destination;
@@ -114,8 +136,56 @@ function layout(b){
   const isLogin=pageKey(selected.getURL())==='login';
   selected.setZoomFactor(isLogin?Math.min(1.08,width/410,height/512):Math.min(1.05,width/1120));
   p.view.setVisible(true);
+  if(isLogin)prepareFill(selected,p);
+}
+// A fill request belongs to one visible, first-party login document. Popups and
+// third-party sign-in verification frames have neither a bridge nor a saved secret.
+function canFill(c,frame,p){
+  return !!p&&!clearing&&!busy()&&visible&&selected===c&&view?.webContents===c&&
+    !c.isDestroyed()&&!p.loading&&!p.error&&p.view.getVisible()&&frame&&frame===c.mainFrame&&
+    isAccountPage(frame.url)&&isAccountPage(c.getURL())&&account.has();
+}
+function prepareFill(c,p){
+  if(p.fill||!canFill(c,c.mainFrame,p))return;
+  p.fill={id:++fillId,phase:'ready',replace:!!p.replaceOnFill};
+  p.replaceOnFill=false;
+  c.mainFrame.send('cloud:prepare',p.fill.id,p.fill.replace);
+}
+async function deliverFill(e,id){
+  const c=e.sender,frame=e.senderFrame,p=panes.get(c);
+  if(!canFill(c,frame,p)||p.fill?.id!==id||p.fill.phase!=='ready')return;
+  const request=p.fill;
+  request.phase='reading';
+  try{
+    const value=await account.load();
+    if(!value||p.fill!==request||!canFill(c,frame,p))return;
+    request.phase='sent';
+    frame.send('cloud:fill',id,value,request.replace);
+  }catch{
+    if(p.fill===request&&canFill(c,frame,p))emit('notice','本机保存的账号无法解锁。请手动登录或重新保存。');
+  }
+}
+async function saveAccount({account:name,password,consent,fill}){
+  if(consent!==true||busy()||clearing)throw Error('请确认要在本机记住账号和密码。');
+  await account.save(name,password);
+  for(const [c,p] of panes){
+    p.replaceOnFill=fill===true&&c===view?.webContents&&isAccountPage(c.getURL());
+    p.fill=null;
+  }
+  publish({remembered:true});
+}
+function forgetAccount(){
+  account.forget();
+  for(const [c,p] of panes){
+    const filled=['sent','filled'].includes(p.fill?.phase);
+    p.fill=null;p.replaceOnFill=false;
+    if(filled&&!c.isDestroyed()&&isAccountPage(c.getURL()))c.reload();
+  }
+  publish({remembered:false});
 }
 function hide(capture=false){
+  const p=panes.get(selected);
+  if(p&&['ready','reading'].includes(p.fill?.phase))p.fill=null;
   visible=false;sync();
   if(host&&!host.isDestroyed())host.webContents.focus();
   if(capture)goBack(true);
@@ -140,6 +210,7 @@ function createPane(options={},key='more'){
   // Official popups retain their opener and session, but live inside this same window.
   const webPreferences={...options.webPreferences,...prefs()};
   delete webPreferences.preload;
+  if(!options.webContents)webPreferences.preload=path.join(__dirname,'cloud-fill.cjs');
   const pane=new WebContentsView({webPreferences,...(options.webContents?{webContents:options.webContents}:{})});
   const c=pane.webContents;
   const p={id:++sequence,view:pane,key,loading:true};
@@ -160,7 +231,7 @@ function createPane(options={},key='more'){
   c.once('destroyed',()=>removePane(c));
   c.on('did-start-navigation',(_,url,inPage,mainFrame)=>{
     if(!mainFrame||inPage||!panes.has(c))return;
-    p.epoch=(p.epoch||0)+1;p.loading=true;p.error=false;
+    p.epoch=(p.epoch||0)+1;p.loading=true;p.error=false;p.fill=null;p.replaceOnFill=false;
     p.key=pageKey(url)||p.key;
     if(c===selected)sync();
   });
@@ -223,6 +294,15 @@ function open(key='resume',background=false){
 }
 function register(send,back,isBusy,mainWindow){
   emit=send;goBack=back;busy=isBusy;host=mainWindow;
+  account=accountStore(app.getPath('userData'),safeStorage);
+  desk.remembered=account.has();
+  ipcMain.on('cloud:ready',deliverFill);
+  ipcMain.on('cloud:filled',(e,id)=>{
+    const p=panes.get(e.sender);
+    if(!canFill(e.sender,e.senderFrame,p)||p.fill?.id!==id||p.fill.phase!=='sent')return;
+    p.fill.phase='filled';
+    emit('notice','已填入本机保存的账号和密码。请核对账号，按平台提示完成登录。');
+  });
   ipcMain.handle('portal',({sender,senderFrame},key,body={})=>{
     if(!host||host.isDestroyed()||sender!==host.webContents||senderFrame!==sender.mainFrame)return;
     if(key==='layout'){layout(body);return;}
@@ -302,23 +382,22 @@ async function readList(kind,quiet=false){
   const target=pages().find(w=>listed(w,kind));
   if(!target)throw Error('请先在平台中打开「'+routes[kind][0]+'」，选择学期和考试后再读取。');
   const rows=await target.executeJavaScript('('+visibleRows.toString()+')('+JSON.stringify(kind)+')');
+  if(target.isDestroyed()||!panes.has(target)||!listed(target,kind))return [];
   if(rows==='expired'){
-    resetSession();
+    resetSession(true);
     if(target===view?.webContents&&listed(target,kind))open('login',!visible);
     if(!quiet)throw Error('智慧教育云登录已过期，请重新登录。');
     return [];
   }
-  if(target.isDestroyed()||!listed(target,kind))return [];
   if(rows==='empty'){
-    publish({[kind]:[],loading:false,connected:true});
+    connected({[kind]:[],loading:false});
     if(kind==='tasks'&&resumeAfterLogin&&!busy()){resumeAfterLogin=false;if(visible)hide();}
     return [];
   }
   if(!Array.isArray(rows))return [];
   if(rows.length){
-    if(!fs.existsSync(flag()))fs.writeFileSync(flag(),'resume',{mode:0o600});
     const wasLoading=desk.loading;
-    publish({[kind]:rows,connected:true,loading:false});
+    connected({[kind]:rows,loading:false});
     if(kind==="tasks" && wasLoading && resumeAfterLogin && !busy()){resumeAfterLogin=false;if(visible)hide();}
   }else if(!quiet)throw Error('当前页面没有可读取的数据。请检查筛选条件，或在平台内直接查看。');
   return rows;
@@ -340,7 +419,7 @@ async function refresh(){
       const pv=await page('preview');
       if(pv.binding===located.binding){
         const paper={scope:pv.scope,binding:pv.binding,exam:pv.exam,question:pv.question,block:pv.block,maxScore:pv.maxScore,count:pv.count,total:pv.total};
-        publish({paper,connected:true});
+        if(panes.has(papers[0]))connected({paper});
         if(visible&&!busy())hide();
       }
     }
@@ -374,8 +453,12 @@ function close(){
   view=selected=null;
 }
 async function clear(){
-  close();resetSession();destination='tasks';afterLogin=false;
-  const ses=session.fromPartition(partition);
-  await ses.clearStorageData();await ses.clearCache();
+  clearing=true;
+  try{
+    close();resetSession(false);destination='tasks';afterLogin=false;
+    forgetAccount();
+    const ses=session.fromPartition(partition);
+    await ses.clearStorageData();await ses.clearCache();await flush();
+  }finally{clearing=false;}
 }
-module.exports={open,page,clear,close,register,catalog,readList,visibleRows,restore,pick,hide,updateProgress,windowIcon,state:()=>desk};
+module.exports={open,page,clear,close,register,saveAccount,forgetAccount,cancelSave:()=>account?.cancelSave(),flush,catalog,readList,visibleRows,restore,pick,hide,updateProgress,windowIcon,state:()=>desk};

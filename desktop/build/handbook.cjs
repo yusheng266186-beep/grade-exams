@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {version}=require('../package.json');
 const pages=require('../ui/guide.js');
 const root=path.resolve(__dirname,'../..');
-const photos={0:['guide','首次使用引导'],1:['online-tasks','在线考试列表'],2:['model-options','日常与复杂题的模型选择建议'],3:['materials','为选定的考试准备材料'],4:['review-draft','核对按原答案提取的评分细则'],5:['workbench','批阅工作台的并发估算与一键设置']};
+const photos={0:['guide','首次使用引导'],1:['remember-account','自愿开启本机加密保存'],2:['model-options','日常与复杂题的模型选择建议'],3:['materials','为选定的考试准备材料'],4:['review-draft','核对按原答案提取的评分细则'],5:['workbench','批阅工作台的并发估算与一键设置'],8:['online-tasks','考试列表和平台功能']};
 const md=['# 自动阅卷 · 教师使用指南','桌面版 v'+version+'　·　[安装与账号](../desktop/README.md)　·　[下载最新版](https://github.com/yusheng266186-beep/grade-exams/releases/latest)',
   '首次启动会自动展示指南。以后可在「账号与设置 → 使用指南」重新打开。以下截图均使用合成考试和示例数据。'];
 const sections=[];
