@@ -159,6 +159,14 @@ function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt) {
   }
 
   const resolved = findBin(baseBin) || baseBin;
+  if (process.env.JW_CLI_ROOT && engine === 'codebuddy') {
+    args.unshift('--strict-mcp-config', '--setting-sources', 'user');
+    return { exe: process.execPath, args: [resolved, ...args], shell: false, stdinPrompt: null };
+  }
+  if (process.env.JW_CLI_ROOT && engine === 'doubao') {
+    args[args.indexOf('--permission-mode') + 1] = 'ask_risky';
+    return { exe: resolved, args: [...args.slice(0, -1), '-'], shell: false, stdinPrompt: prompt };
+  }
   if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) {
     const jsTarget = resolveWindowsCmdJsTarget(resolved);
     if (jsTarget) {

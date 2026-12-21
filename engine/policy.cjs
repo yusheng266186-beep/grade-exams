@@ -73,7 +73,8 @@ function draft(dir, info) {
     ' 分整数倍，等距交教师。抽查比例 ' + Math.round(auditRate * 100) +
     '%（正批同口径一二三评，超时卷单卷放宽重评），分差超过 2 分交教师。';
   const { scope, binding } = info;
-  const id = hash(JSON.stringify({ scope, binding, job, rules, model, effort }));
+  const engine = info.scoring?.engine;
+  const id = hash(JSON.stringify({ scope, binding, job, rules, model, effort, engine }));
   return {
     file,
     text,
@@ -87,6 +88,7 @@ function draft(dir, info) {
     receipt: path.join(dir, scope + '-approval.json'),
     scope,
     binding,
+    engine,
     model,
     effort,
   };

@@ -55,6 +55,13 @@ function log(msg) {
 }
 
 function findBin(name) {
+  if (process.env.JW_CLI_ROOT && ['codebuddy','doubao'].includes(name)) {
+    const file = path.join(process.env.JW_CLI_ROOT, name === 'codebuddy'
+      ? 'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'
+      : 'doubao/doubao' + (process.platform === 'win32' ? '.exe' : ''));
+    if (!fs.existsSync(file)) throw Error('内置组件缺失，请重新安装程序。');
+    return file;
+  }
   const pathEnv = process.env.PATH || process.env.Path || '';
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
   const isWin = process.platform === 'win32';

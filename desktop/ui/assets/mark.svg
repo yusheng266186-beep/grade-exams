@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="fold" x1=".8" y1=".01" x2=".12" y2=".97">
+      <stop stop-color="#c6e1f0"/><stop offset=".45" stop-color="#accde1"/>
+      <stop offset="1" stop-color="#618bab"/>
+    </linearGradient>
+    <linearGradient id="quill" x1="1" y1="0" x2="0" y2=".78">
+      <stop stop-color="#82aec9"/><stop offset=".34" stop-color="#437ba0"/>
+      <stop offset="1" stop-color="#1e4461"/>
+    </linearGradient>
+    <linearGradient id="nib" x1=".88" y1="0" x2=".12" y2=".9">
+      <stop stop-color="#588cad"/><stop offset=".61" stop-color="#2e5f82"/>
+      <stop offset="1" stop-color="#193f5b"/>
+    </linearGradient>
+    <linearGradient id="wash" x1=".2" y1=".16" x2="1" y2=".6">
+      <stop stop-color="#b1d2e4"/><stop offset="1" stop-color="#517fa2"/>
+    </linearGradient>
+  </defs>
+  <path d="M12 67Q27 59 44 65L58 89L38 107Z" fill="url(#wash)"/>
+  <path d="M12 67Q28 58 46 73Q47 95 38 107C35 87 24 74 12 67Z" fill="url(#nib)"/>
+  <path d="M38 107C41 80 49 47 74 33C87 25 101 26 116 19C80 45 60 76 38 107Z" fill="url(#quill)"/>
+  <path d="M38 107Q73 53 116 19Q109 42 90 56L103 51C93 73 78 81 62 84L80 83Q63 99 38 107Z" fill="url(#fold)"/>
+  <path d="M38 107Q69 50 116 19C91 41 72 65 57 88Z" fill="#f5fbff"/>
+</svg>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="canvas" x1=".14" y1="0" x2=".8" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".48" stop-color="#f2f9fd"/>
+      <stop offset=".93" stop-color="#dcebf5"/><stop offset="1" stop-color="#e7f3fb"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".4" y1="0" x2=".6" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".7" stop-color="#f2f9ff"/><stop offset="1" stop-color="#c2d8e7"/>
+    </linearGradient>
+    <path id="base" d="M64 1C92 1 106 1 116 11S127 36 127 64S127 106 117 116S92 127 64 127S22 127 12 117S1 92 1 64S1 22 11 12S36 1 64 1Z"/>
+    <filter id="soft" x="-50%" y="-40%" width="200%" height="210%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <use href="#base" fill="url(#rim)" stroke="#91afc3" stroke-width=".6" stroke-opacity=".32"/>
+  <use href="#base" transform="translate(2.2 1.5) scale(.965)" fill="url(#canvas)" stroke="#fff" stroke-width=".9"/>
+  <g transform="translate(6 6) scale(.91)"><!--glyph--></g>
+</svg>

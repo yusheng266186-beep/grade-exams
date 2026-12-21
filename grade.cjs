@@ -19,7 +19,11 @@ const jobDir = path.resolve(process.argv[2] || '.');
 const dir = path.join(jobDir, 'records');
 const owner = crypto.randomUUID();
 
-function acquireLock() {
+function acquireLock(dirOverride = dir) {
+  return lockRecords(dirOverride);
+}
+
+function lockRecords(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, '.active');
   if (fs.existsSync(file)) {
@@ -103,7 +107,7 @@ function parseArgs(argv) {
   return { current, split, limits, flags, scoring, opts };
 }
 
-async function runCalibrate(edge, opts) {
+async function runCalibrate(edge, opts, destination = jobDir) {
   console.log('只读样卷尺度校准：连接专窗读取平台已阅分布并导出样卷原图（绝不领卷、绝不改分）。');
   const pv = await edge.page('preview');
   const target = { question: pv.question, block: pv.block, maxScore: pv.maxScore, step: pv.hasHalfScores ? 0.5 : 1 };
@@ -113,7 +117,7 @@ async function runCalibrate(edge, opts) {
     console.log('平台尚无已阅答卷，无需样卷校准。');
     return;
   }
-  const calDir = path.join(jobDir, 'calibration');
+  const calDir = path.join(destination, 'calibration');
   fs.mkdirSync(calDir, { recursive: true, mode: 0o700 });
   const dist = {};
   for (const m of meta.marks) dist[m.score] = (dist[m.score] || 0) + 1;
@@ -323,7 +327,8 @@ async function start() {
   }
 }
 
-start().catch(e => {
+module.exports = { acquireLock, runCalibrate };
+if (require.main === module) start().catch(e => {
   console.error(e.message);
   process.exitCode = 1;
 });

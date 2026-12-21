@@ -1,0 +1,259 @@
+'use strict';
+const {app,BrowserWindow,Menu,dialog,shell,ipcMain,powerSaveBlocker}=require('electron');
+const fs=require('node:fs'),path=require('node:path');
+const {fork}=require('node:child_process');
+const ws=require('./workspace.cjs'), cloud=require('./cloud.cjs'),demo=require('./demo.cjs');
+const {operations,rating}=require('./worker.cjs');
+const {identity,load}=require('../engine/policy.cjs');
+const {save}=require('../engine/records.cjs');
+const {version}=require('./package.json');
+const isMac=process.platform==='darwin';
+const rt=app.isPackaged?path.join(process.resourcesPath,'runtime'):process.env.JW_CLI_ROOT||path.resolve(__dirname,'build/.cache/darwin-arm64');
+const node=path.join(rt,isMac?'bin/node':'node.exe');
+function env(){
+  const e={...process.env,JW_CLI_ROOT:rt,DISABLE_AUTOUPDATER:'1',CODEBUDDY_DISABLE_AUTOUPDATE:'1'};
+  for(const k of Object.keys(e)) if(/^(path|node_options|node_path|electron_run_as_node|node_channel_fd)$/i.test(k))delete e[k];
+  return {...e,PATH:path.dirname(node)+path.delimiter+(process.env.PATH||process.env.Path||'')};
+}
+let main,root,active,login,inDialog=false,quitting=false,changing=false;
+function send(type,data){
+  if(main&&!main.isDestroyed())main.webContents.send('desk-event',{type,data});
+}
+function toFront(){
+  if(main.isMinimized())main.restore();
+  main.show();main.focus();
+}
+function resolveDir(id) {
+  ws.ensure(typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id),'请先选择作业。');
+  const p=path.join(root,id);
+  ws.ensure(fs.lstatSync(p).isDirectory()&&ws.metaFor(p).id===id,'找不到该作业。');
+  return p;
+}
+function list(){
+  return fs.readdirSync(root).flatMap(id=>{
+    try{return [ws.summary(resolveDir(id))];}catch{return [];}
+  }).sort((a,b)=>b.updated-a.updated);
+}
+function launch(script,args,cwd){
+  ws.ensure(fs.existsSync(node),'未找到内置 Node，请重新安装。');
+  return fork(path.join(__dirname,script),args,{execPath:node,execArgv:[],cwd,env:env(),silent:true,windowsHide:true,serialization:'json'});
+}
+function endLogin(){
+  const proc=login;login=null;
+  if(proc?.connected){
+    proc.send({type:'stop'});
+    setTimeout(()=>{if(proc.exitCode==null)proc.kill();},1800).unref();
+  }
+}
+function auth(engine){
+  ws.ensure(['doubao','codebuddy'].includes(engine),'请选择服务。');
+  ws.ensure(!login&&!active,'请先结束当前任务。');
+  const cwd=path.join(app.getPath('userData'),'account');ws.mkdir(cwd);
+  const proc=launch('auth.cjs',[engine],cwd);login=proc;
+  proc.on('message',text=>{if(proc===login)send('terminal',text);});
+  proc.on('error',e=>send('notice',e.message));
+  proc.stderr.on('data',()=>{});
+  proc.on('close',code=>{if(proc===login){login=null;send('authEnd',code);}});
+}
+function run(dir,mode,ok){
+  ws.ensure(!active&&!login&&operations.includes(mode),'请先结束进行中的任务。');
+  const data=ws.metaFor(dir);
+  if(rating.includes(mode)||['check','probe'].includes(mode)){
+    ws.ensure(ok===true,'请核对任务后确认。');
+    ws.validateOptions(data.settings,data.kind!=='demo');
+  }
+  const proc=launch('worker.cjs',[],dir);
+  const blocker=powerSaveBlocker.start('prevent-app-suspension');
+  const task=active={proc,id:data.id,mode,logs:[]};
+  const log=line=>{
+    const text=line.replace(/\bsid=\S+/g,'').replaceAll(dir,'作业目录').trim().slice(0,800);
+    if(!text)return;
+    task.logs.push(text);if(task.logs.length>160)task.logs.shift();
+    send('line',text);
+  };
+  for(const stream of [proc.stdout,proc.stderr]){
+    const lines=require('node:readline').createInterface({input:stream});
+    lines.on('line',line=>log(line));
+  }
+  let result;
+  proc.on('message',async ({type,data})=>{
+    if(active!==task)return;
+    if(type==='result'){result=data;return;}
+    if(type==='page'){
+      try{
+        const write=data.op==='submit'||data.op==='correct';
+        ws.ensure(!write||data.op==='submit'&&['once','full'].includes(mode)||data.op==='correct'&&['teacher','revision'].includes(mode),'当前操作范围不允许写入。');
+        const value=await cloud.page(data.op,data.arg);
+        if(proc.connected)proc.send({type:'reply',id:data.id,value});
+      }catch(e){
+        if(proc.connected)proc.send({type:'reply',id:data.id,value:{error:e.message,notSent:e.notSent===true}});
+      }
+    }else{
+      if(type==='question')task.question=data;
+      if(type==='progress'&&task.binding)cloud.updateProgress(task.binding,data);
+      send(type,data);
+    }
+  });
+  proc.once('error',e=>{result={ok:false,error:e.message}});
+  proc.once('close',()=>{
+    if(powerSaveBlocker.isStarted(blocker))powerSaveBlocker.stop(blocker);
+    if(active===task)active=null;
+    result??={ok:false,error:'进程提前结束，请先核对本批记录。'};
+    try{ws.update(dir,{lastRun:{mode,at:Date.now(),...result,logs:task.logs.slice(-100)}});}catch{}
+    send('finished',{...result,mode,id:data.id});
+    if(quitting)app.quit();
+  });
+  const ack=identity({job:data.job,cfg:data.settings,mode});
+  task.binding=data.binding;
+  proc.send({type:'start',data:{dir,mode,ack}});
+}
+function stop(){
+  if(!active?.proc.connected)return;
+  const proc=active.proc;
+  proc.send({type:'stop'});
+  active.question=null;
+  if(['check','probe'].includes(active.mode))setTimeout(()=>{if(proc.connected)proc.kill()},3000).unref();
+}
+async function capture(dir){
+  const preview=await cloud.page('preview',{});
+  if(!dir){
+    const old=list().find(v=>v.kind==='istudyway'&&ws.metaFor(resolveDir(v.id)).binding===preview.binding);
+    dir=old?resolveDir(old.id):ws.init(root,'istudyway');
+  }
+  ws.bindOnline(dir,preview);
+  cloud.updateProgress(preview.binding,{count:preview.count,total:preview.total});
+  return ws.snapshot(dir);
+}
+async function cloudHistory(dir){
+  const info=ws.metaFor(dir);
+  ws.ensure(info.binding,'请先关联在线题目。');
+  const {question,block,maxScore,step}=info.job;
+  const history=await cloud.page('history',{scope:info.scope,binding:info.binding,target:{question,block,maxScore,step}});
+  ws.ensure(history.binding===info.binding&&history.scope===info.scope,'平台题目已变化。');
+  const progress={count:history.count,total:history.total};
+  ws.update(dir,{progress});
+  cloud.updateProgress(info.binding,progress);
+  const local=new Map(ws.snapshot(dir).rows.map(r=>[r.id,r.score]));
+  const rows=history.marks.map((x,i)=>({id:x.id,number:i+1,score:x.score,local:local.get(x.id)??null}));
+  const found=new Set(rows.map(x=>x.id));
+  for(const [id,score] of local)if(!found.has(id))rows.push({id,number:null,score:null,local:score});
+  return {rows,progress};
+}
+async function saveAs(name,content){
+  const res=await dialog.showSaveDialog(main,{defaultPath:name,showOverwriteConfirmation:true});
+  if(res.canceled)return false;
+  fs.writeFileSync(res.filePath,content,{mode:0o600});return true;
+}
+async function call(op,b){
+  const dir=b.id?resolveDir(b.id):null;
+  switch(op){
+    case 'init':return {version,models:ws.models,catalog:cloud.catalog,list:list(),platform:process.platform,
+      active:active?{id:active.id,mode:active.mode,logs:active.logs,question:active.question}:null,
+      components:{node:fs.existsSync(node),codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),doubao:fs.existsSync(path.join(rt,'doubao',isMac?'doubao':'doubao.exe'))}};
+    case 'list':return list();
+    case 'get':return ws.snapshot(dir);
+    case 'image':return ws.imageData(dir,b.row);
+    case 'folder':{
+      const folder=dir?path.join(dir,({records:'records',papers:'papers',calibration:'calibration'})[b.what]||''):root;
+      const err=await shell.openPath(folder);if(err)throw Error(err);
+      return;
+    }
+    case 'export':{
+      const m=ws.metaFor(dir);
+      if(b.kind==='rubric')return saveAs('评分细则.json',JSON.stringify(m.job,null,2));
+      if(b.kind==='report'){
+        const scope=ws.currentScope(dir,m);ws.ensure(/^[a-f0-9]{64}$/.test(scope),'题目无效。');
+        return saveAs('分层抽查报告.md',fs.readFileSync(path.join(dir,'records',scope+'-抽查.md')));
+      }
+      return saveAs(b.kind==='trial'?'试评记录.csv':'阅卷成绩.csv',ws.csv(dir,b.kind==='trial'));
+    }
+    case 'openCloud':cloud.open(b.key);return;
+    case 'online':return cloud.state();
+    case 'pickTask':return cloud.pick(b.index);
+    case 'authKey':if(login?.connected&&typeof b.key==='string'&&b.key.length<8192)login.send({type:'key',data:b.key});return;
+    case 'authClose':endLogin();return;
+    case 'answer':if(active?.question?.id===b.token&&active.proc.connected){active.question=null;active.proc.send({type:'reply',id:b.token,value:String(b.value||'')});}return;
+    case 'stop':stop();return;
+  }
+  ws.ensure(!active&&!changing,'当前任务进行中，请稍候。');
+  changing=true;
+  try{
+    switch(op){
+      case 'create':{
+        ws.ensure(['local','istudyway','demo'].includes(b.kind),'未知作业类型。');
+        const d=b.kind==='demo'?demo.create(root):ws.init(root,b.kind);
+        return ws.snapshot(d);
+      }
+      case 'save':ws.saveJob(dir,b.job,b.settings,b.final);return ws.snapshot(dir);
+      case 'importRubric':{
+        const res=await dialog.showOpenDialog(main,{properties:['openFile'],filters:[{name:'评分细则',extensions:['json']}]});
+        if(res.canceled)return null;
+        ws.ensure(fs.statSync(res.filePaths[0]).size<1500000,'评分细则文件过大。');
+        const from=load(res.filePaths[0]);delete from.model;delete from.effort;
+        return from;
+      }
+      case 'select':case 'drop':case 'directory':{
+        let paths=b.paths;
+        if(op!=='drop'){
+          const res=await dialog.showOpenDialog(main,{title:'选择答卷图片',properties:op==='directory'?['openDirectory']:['openFile','multiSelections'],filters:[{name:'答卷图片',extensions:['png','jpg','jpeg']}]});
+          if(res.canceled)return null;
+          paths=res.filePaths;
+          if(op==='directory')paths=fs.readdirSync(paths[0]).filter(f=>!f.startsWith('.')&&/\.(jpe?g|png)$/i.test(f)).map(f=>path.join(res.filePaths[0],f));
+        }
+        ws.ensure(paths?.length,'请先选择 PNG 或 JPG 答卷图片。');
+        const d=dir||ws.init(root,'local');
+        await ws.addPapers(d,paths);return ws.snapshot(d);
+      }
+      case 'remove':ws.removePaper(dir,b.file);return ws.snapshot(dir);
+      case 'trash':{
+        const m=ws.summary(dir);
+        const res=await dialog.showMessageBox(main,{type:'warning',message:'移至废纸篓或回收站？',detail:m.exam+' 的作业副本、细则和本地记录都会移走，原始文件与平台成绩保持不变。',buttons:['取消','移走作业'],cancelId:0,defaultId:0});
+        if(res.response===1){await shell.trashItem(dir);return true;}return false;
+      }
+      case 'auth':auth(b.engine);return;
+      case 'clearCloud':await cloud.clear();return;
+      case 'cloudList':return cloud.readList(b.kind);
+      case 'capture':return capture(dir);
+      case 'history':return cloudHistory(dir);
+      case 'fetchImage':{
+        const {binding,scope,job:{question,block,maxScore,step}}=ws.metaFor(dir);
+        ws.ensure(binding&&/^[0-9a-f]{64}$/.test(b.paper),'请选择一份已阅答卷。');
+        const resp=await cloud.page('fetchImage',{binding,scope,id:b.paper,target:{question,block,maxScore,step}});
+        return resp.pngs;
+      }
+      case 'start':run(dir,b.mode,b.ok);return;
+      default:throw Error('不支持的操作。');
+    }
+  }finally{changing=false;}
+}
+function start(){
+  root=path.join(app.getPath('userData'),'jobs');ws.mkdir(root);
+  if(!isMac)app.setAppUserModelId('cn.yusheng.autograding');
+  main=new BrowserWindow({width:1360,height:910,minWidth:960,minHeight:675,title:'自动阅卷',icon:cloud.windowIcon,show:false,backgroundColor:'#eaf1f6',autoHideMenuBar:true,
+    titleBarStyle:isMac?'hiddenInset':'default',trafficLightPosition:isMac?{x:24,y:40}:undefined,
+    webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,preload:path.join(__dirname,'preload.cjs'),webviewTag:false}});
+  main.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  main.webContents.on('will-navigate',e=>e.preventDefault());
+  main.webContents.session.setPermissionRequestHandler((w,p,cb)=>cb(false));
+  ipcMain.handle('desk',async(e,op,b={})=>{
+    if(e.sender!==main.webContents||e.senderFrame!==main.webContents.mainFrame)throw Error('无权访问。');
+    try{return {value:await call(op,b)}} catch(err){return {error:err.message};}
+  });
+  cloud.register(send,captureNow=>{toFront();if(captureNow)send('capture')},()=>!!active);
+  Menu.setApplicationMenu(Menu.buildFromTemplate([...(isMac?[{role:'appMenu'}]:[]),
+    {label:'文件',submenu:[{label:'返回工作台',accelerator:'CmdOrCtrl+1',click:toFront},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>cloud.open()},{type:'separator'},{role:'close',label:'关闭窗口'}]},
+    {label:'编辑',submenu:['undo','redo','cut','copy','paste','selectAll'].map(role=>({role}))},
+    {label:'视图',submenu:['resetZoom','zoomIn','zoomOut','togglefullscreen'].map(role=>({role}))},{role:'windowMenu'}]));
+  main.once('ready-to-show',()=>{main.show();cloud.restore()});
+  main.on('close',async e=>{
+    if(active){
+      e.preventDefault();if(inDialog)return;inDialog=true;
+      const res=await dialog.showMessageBox(main,{message:'任务仍在进行',detail:'停止后请核对已经发出的提交。',buttons:['继续运行','停止并退出'],cancelId:0,defaultId:0});
+      inDialog=false;if(res.response===1){quitting=true;if(active)stop();else app.quit();}
+    }else{endLogin();cloud.close();}
+  });
+  main.on('closed',()=>app.quit());
+  main.loadFile(path.join(__dirname,'ui','index.html'));
+}
+if(!app.requestSingleInstanceLock())app.quit();
+else{app.on('second-instance',()=>{if(main)toFront()});app.whenReady().then(start);}

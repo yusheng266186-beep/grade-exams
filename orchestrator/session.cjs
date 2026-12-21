@@ -17,7 +17,7 @@ function writeReply(packetDir, payload) {
   fs.renameSync(tmpPath, outPath);
 }
 
-async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCliId, effort, logDir, hedgeAfter) {
+async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCliId, effort, logDir, hedgeAfter, stop) {
   const packetDir = path.dirname(reqPath);
   const tag = path.basename(packetDir);
   try {
@@ -77,7 +77,7 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
 
     const runLane = async (name, ac, toSec, lanePrio, idleOnly) => {
       try {
-        const r = await runCliLane(engine, packetDir, prompt, expectedFiles, modelCliId, effort, toSec, `${tag}_${name}`, logDir, ac.signal, {
+        const r = await runCliLane(engine, packetDir, prompt, expectedFiles, modelCliId, effort, toSec, `${tag}_${name}`, logDir, stop ? AbortSignal.any([stop, ac.signal]) : ac.signal, {
           priority: lanePrio,
           idleOnly,
         });
@@ -121,7 +121,7 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
     await Promise.race([winPromise, pPrimary, sleep(hedgeDelay * 1000)]);
 
     let pHedge = null;
-    if (!winner && fs.existsSync(packetDir)) {
+    if (!winner && !stop?.aborted && fs.existsSync(packetDir)) {
       if (primaryRl || inRateLimitBackoff()) {
         log(`[${tag}] 🛑 检测到限流退避期，严格禁止补发对冲。`);
       } else {

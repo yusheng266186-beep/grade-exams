@@ -26,9 +26,12 @@ jobs:
       - name: Syntax check all modules
         shell: bash
         run: |
-          for f in grade.cjs commander.cjs engine/*.cjs orchestrator/*.cjs test/*.cjs; do
+          for f in grade.cjs commander.cjs engine/*.cjs orchestrator/*.cjs test/*.cjs desktop/*.cjs desktop/build/*.cjs desktop/test/*.cjs desktop/ui/*.js; do
             node --check "$f"
           done
 
       - name: Run unit test suite
         run: npm test
+      - name: Test the desktop grading flow against an offline platform fixture
+        if: matrix.node-version == 22
+        run: node --test desktop/test/desktop.test.cjs

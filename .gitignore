@@ -25,3 +25,9 @@ job.json
 *.log
 *.tmp
 node_modules/
+
+# Desktop installer staging, build cache and isolated UI snapshots
+/desktop/build/.art/
+/desktop/build/.dist/
+/desktop/build/.cache/
+/desktop/build/.qa/

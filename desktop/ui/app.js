@@ -1,0 +1,567 @@
+'use strict';
+const $=s=>document.querySelector(s);
+const stage=$('#stage'),bar=$('#bar'),dock=$('#dock'),modal=$('#modal');
+const enc=x=>String(x??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+const I=id=>icons[id]||'';
+const btn=(cmd,label,icon='',cls='',off=false,title='')=>`<button data-cmd="${enc(cmd)}" class="${cls}" ${off?'disabled':''} ${title?'title="'+enc(title)+'" aria-label="'+enc(title)+'"':''}>${I(icon)}${enc(label)}</button>`;
+const chip=(v,style='')=>`<span class="chip ${style}">${enc(v)}</span>`;
+const actions=(...xs)=>'<div class="actions">'+xs.join('')+'</div>';
+const pair=(name,v)=>`<div class="pair"><span>${enc(name)}</span><b>${enc(v)}</b></div>`;
+const blank=(icon,title,desc,act='')=>`<div class="blank">${I(icon)}<h3>${enc(title)}</h3><p>${enc(desc)}</p>${act}</div>`;
+const line='<div class="line"></div>',gap='<div class="gap"></div>',sm='<div class="gap-sm"></div>';
+const panel=(title,body,tool='',cls='')=>`<section class="panel ${cls}">${title?`<div class="titleline"><h2>${enc(title)}</h2>${tool}</div>`:''}${body}</section>`;
+const head=(cap,title,desc,tools='')=>`<div class="head"><div><div class="overline">${enc(cap)}</div><h1>${enc(title)}</h1><p class="sub">${enc(desc)}</p></div>${tools}</div>`;
+const stat=(name,note,sub='',t='')=>`<div class="stat"><label>${enc(name)}</label><strong>${enc(note)}<small>${enc(t)}</small></strong><small>${enc(sub)}</small></div>`;
+const tip=(title,txt)=>`<div class="inset"><h3>${enc(title)}</h3><p>${enc(txt)}</p></div>`;
+const table=(headers,rows,cls='')=>`<div class="table-wrap ${cls}"><table><thead><tr>${headers.map(x=>'<th>'+enc(x)+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
+const pages=[['source','题目与进度','layers-3'],['rubric','评分细则','file-pen-line'],['run','批阅工作台','scan-line'],['records','成绩与复核','clipboard-check'],['cloud','智慧教育云','cloud']];
+const modes={trial:'试评一批',once:'正式一批',full:'连续批阅',audit:'分层抽查',teacher:'教师裁定',revision:'变更回评',verify:'查回核对',void:'核销待核记录',calibrate:'提取校准样卷',check:'识图预检',probe:'并发探测'};
+const names={local:'本地答卷',istudyway:'智慧教育云',demo:'体验样卷',doubao:'豆包 CLI',codebuddy:'CodeBuddy CLI',sample:'离线演示'};
+const state={page:'home',d:null,active:null,dirty:false,logs:[],tab:'formal',hist:null,filter:'',portalList:null};
+let env,toastTimer,term,dialogCleanup,filesView=[],rowsView=[],fly=null,changeId=0,saveTimer,writing=Promise.resolve(),zoom=100;
+const d=()=>state.d, J=()=>d().job,C=()=>d().settings;
+const sample=()=>d()?.kind==='demo',online=()=>d()?.kind==='istudyway',busy=()=>!!state.active;
+const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches||document.body.classList.contains('calm');
+const fmt=t=>new Date(t).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+async function call(op,body={}){
+  const r=await desk.call(op,body);if(r.error)throw Error(r.error);return r.value;
+}
+const use=(op,b={})=>call(op,{id:d()?.id,...b});
+function toast(text){
+  const e=$('#toast');e.textContent=text;e.hidden=false;
+  if(modal.open)modal.appendChild(e);else document.body.appendChild(e);
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>{e.hidden=true;document.body.appendChild(e);},4600);
+}
+function close(){
+  const e=$('#toast');if(e&&e.parentElement===modal)document.body.appendChild(e);
+  if(modal.open)modal.close();
+  if(dialogCleanup){const fn=dialogCleanup;dialogCleanup=null;fn();}
+}
+function dialog(title,html,foot='',cls='',cleanup){
+  close();modal.className=cls;
+  modal.innerHTML=`<div class="dialog-head"><h2 id="dialogTitle">${enc(title)}</h2>${btn('close','','x','icon quiet',false,'关闭')}</div><div class="dialog-main">${html}</div>${foot?'<div class="dialog-foot">'+foot+'</div>':''}`;
+  dialogCleanup=cleanup;modal.showModal();modal.querySelector('.dialog-main').scrollTop=0;
+}
+modal.addEventListener('cancel',e=>{e.preventDefault();close()});
+modal.onclick=e=>{if(e.target===modal){const r=modal.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();}};
+function dirty(){
+  state.dirty=true;changeId++;
+  clearTimeout(saveTimer);saveTimer=setTimeout(()=>save().catch(e=>toast(e.message)),700);
+  if($('#saved'))$('#saved').textContent='正在保存…';
+}
+async function save(final=false){
+  clearTimeout(saveTimer);
+  if(!d()||sample()||busy()||!state.dirty&&!final)return writing;
+  const version=changeId,id=d().id;
+  const payload=structuredClone({id,job:J(),settings:C(),final});
+  const next=writing.then(()=>call('save',payload));
+  writing=next.catch(()=>{});
+  const data=await next;
+  if(d()?.id===id&&version===changeId){
+    state.dirty=false;
+    if(final)state.d=data;
+    if($('#saved'))$('#saved').textContent=final?'细则已校验':'草稿已保存';
+  }
+}
+function get(prop){return prop.split('.').reduce((a,k)=>a?.[k],d())}
+function set(prop,value){const p=prop.split('.'),last=p.pop();p.reduce((a,k)=>a[k],d())[last]=value;dirty();}
+function field(name,prop,kind='text',hint='',lock=false,extra=''){
+  const v=get(prop)??'',attrs=`data-bind="${prop}" ${lock||sample()||busy()?'disabled':''} ${extra}`;
+  let control;
+  if(Array.isArray(kind))control=`<select ${attrs}>${kind.map(x=>{const [val,t]=Array.isArray(x)?x:[x,x];return `<option value="${enc(val)}" ${String(val)===String(v)?'selected':''}>${enc(t)}</option>`}).join('')}</select>`;
+  else if(kind==='area')control=`<textarea rows="3" ${attrs} placeholder="${enc(hint)}">${enc(v)}</textarea>`;
+  else control=`<input type="${kind}" ${attrs} value="${enc(v)}" placeholder="${enc(hint)}">`;
+  return `<label class="field"><span>${enc(name)}</span>${control}</label>`;
+}
+function renderBar(){
+  const current=d()&&state.page!=='home';
+  bar.innerHTML=`<button class="brand" data-cmd="home" aria-label="自动阅卷首页"><img src="assets/mark.svg" alt=""><span>自动阅卷<small>AUTO GRADING</small></span></button>
+    ${current?`<div class="location ellipsis">${enc(J().exam||'未命名作业')}${J().question?'　·　'+enc(J().question)+' 题':''}</div>`:''}
+    <div class="bar-tools">${busy()?`<button class="quiet small" data-cmd="go:run"><span class="status busy">${modes[state.active]}中</span></button>`:''}
+    ${btn('jobs','作业夹','folder-clock') }${btn('settings','账号与设置','sliders-horizontal')}
+    ${state.page!=='home'?btn('home','我的阅卷','clipboard-list','primary',busy()):btn('go:cloud','平台功能','layout-grid','',busy())}</div>`;
+}
+function renderDock(){
+  if(!dock.innerHTML)dock.innerHTML='<div id="indicator"></div>'+pages.map(([k,l,i])=>btn('go:'+k,l,i)).join('');
+  dock.hidden=state.page==='home'||!d();
+  if(dock.hidden)return;
+  const idx=pages.findIndex(([k])=>k===state.page);
+  dock.querySelectorAll('button').forEach((b,i)=>i===idx?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+  $('#indicator').style.transform='translateX('+(111*idx)+'px)';
+}
+function paperCard(action=true){
+  const p=state.cloud?.paper;
+  if(!p)return '';
+  const old=env.list.find(x=>x.kind==='istudyway'&&x.binding===p.binding);
+  return `<div class="linked"><div class="tile-icon">${I('scan-line')}</div><div class="grow">
+    <div class="row"><h3>已识别第 ${enc(p.question)} 题</h3>${chip('满分 '+p.maxScore+' 分')+chip('题块 '+p.block)}</div>
+    <p class="sub">${enc(old?.exam||p.exam||'普通单份批阅页')}　·　剩余 ${p.total-p.count} 份</p>
+    ${progress(p.count,p.total)}</div>${action?btn('capture',old?'继续本题':'使用本题','arrow-right','primary',busy()):''}</div>`;
+}
+function onlineTable(){
+  const cloud=state.cloud;
+  const monitor=state.onlineTab==='monitor';
+  if(monitor){
+    const rows=cloud.monitor;
+    if(!rows?.length)return blank('activity','尚未同步评阅监控','打开平台监控，选择考试。同步后可在这里查看各学科的扫描、分配、阅卷进度和疑难卷。',btn('cloud:monitor','选择监控考试','arrow-up-right','primary'));
+    return table(['科目','阶段','扫描进度','任务分配','阅卷进度','疑难卷'],rows.map(r=>r.map(enc)));
+  }
+  const all=cloud.tasks||[];
+  const rows=all.map((t,i)=>({t,i})).filter(({t})=>t.join(' ').toLowerCase().includes((state.taskQuery||'').trim().toLowerCase())&&(!state.undone||!['已完成','已结束','已关闭','已截止'].includes(t[3])));
+  if(!rows.length)return blank('clipboard-list',all.length?'没有符合筛选条件的任务':'未读取到本学期的任务',all.length?'更改考试名称或取消未完成筛选。':'进入专窗核对学期、月份、考试状态与账号权限。',btn('cloud:tasks','打开阅卷任务','arrow-up-right'));
+  return `<div class="task-list">${rows.map(({t:[title,subject,date,status],i})=>`<div class="task-tile"><span class="tile-icon">${I('file-pen-line')}</span>
+    <div class="grow"><h3>${enc(title)}</h3><small>${enc(subject)}　·　${enc(date)}</small></div>
+    ${chip(status,['已完成','已结束'].includes(status)?'good':'')}
+    ${btn('pick:'+i,'定位考试','arrow-up-right','small',busy())}</div>`).join('')}</div>`;
+}
+function onlineDesk(){
+  const cloud=state.cloud,all=cloud.tasks||[],remaining=all.filter(t=>!['已完成','已结束','已关闭','已截止'].includes(t[3])).length;
+  const recent=env.list.filter(r=>r.kind==='istudyway').slice(0,4);
+  const monitor=state.onlineTab==='monitor';
+  return `<div class="online-head"><div class="grow"><div class="school-line">${school()}<h1>我的阅卷任务</h1></div>
+    <div class="row">${chip(cloud.loading?'同步中':'平台已连接','good')}<span class="sub">${all.length?'当前页 '+all.length+' 场考试，'+(remaining?remaining+' 场未完成':'已全部结束或完成'):'请在平台选择学期和考试'}</span></div></div>
+    <img alt="" src="assets/folio.svg">
+    ${actions(btn('syncTasks','同步任务','refresh-cw','',busy()),btn('cloud:tasks','选择考试与题块','arrow-up-right','primary',busy()))}</div>
+    ${paperCard()}<div class="split desk-grid"><div class="panel"><div class="titleline"><div class="tabs">
+    ${btn('onlineTab:tasks','阅卷任务','clipboard-list',monitor?'':'chosen')+btn('onlineTab:monitor','评阅监控','activity',monitor?'chosen':'')}</div>
+    ${btn('cloud:'+(monitor?'monitor':'tasks'),monitor?'切换考试':'学期与月份','sliders-horizontal','quiet small',busy())}</div>
+    ${!monitor?`<div class="row"><div class="grow"><input id="taskQuery" placeholder="搜索考试名称或科目" value="${enc(state.taskQuery)}" aria-label="搜索考试名称或科目"></div><label class="row sub"><input type="checkbox" id="undone" ${state.undone?'checked':''}>只看未完成</label></div>${sm}`:''}
+    <div id="tasksTable">${onlineTable()}</div></div>
+    <div class="col">
+    ${panel('继续批阅',recent.length?`<div class="joblist">${recent.map(r=>`<button class="job" data-cmd="open:${r.id}"><span class="grow"><span class="label">${enc(r.exam)} · ${enc(r.question)} 题</span><small>上次已阅 ${r.count} / ${r.total??'—'}　·　${fmt(r.updated)}</small></span>${I('chevron-right')}</button>`).join('')}</div>`:
+      `<p class="sub">在专窗进入普通单份批阅页。识别题块后，回到这里确认细则并试评。</p>`,
+      btn('capture','读取当前题','scan-line','small',busy()))}
+    ${panel('常用功能',`<div class="quick">${['monitor','analysis','lessons','resources'].map(k=>btn('cloud:'+k,env.catalog[k].title,env.catalog[k].icon,'')).join('')}</div>`,
+        btn('go:cloud','全部','layout-grid','quiet small'))}
+    </div></div>`;
+}
+function school(){
+  return '<button class="school" data-cmd="about" title="关于自动阅卷"><img src="assets/school-crest.png" width="62" height="62" alt="荣县第一中学校徽"><span>荣县第一中学<small>智慧教育云 · 教师工作台</small></span></button>';
+}
+function about(){
+  dialog('关于自动阅卷','<div class="about"><img src="assets/school-crest-full.png" width="142" height="142" alt="荣县第一中学校徽"><h2>荣县第一中学</h2><p>自动阅卷　·　'+enc(env.version)+'</p><small>智慧教育云在线阅卷与成绩复核</small></div>',btn('settings','账号与设置','settings')+btn('close','完成','check','primary'));
+}
+function landing(){
+  const cloud=state.cloud||{};
+  if(cloud.connected||cloud.paper)return onlineDesk();
+  const last=env.list.find(r=>r.kind==='istudyway');
+  return `<section class="welcome">
+    <div class="welcome-copy">${school()}
+    <h1>在线阅卷，<br><span>逐份核对。</span></h1>
+    <p>从你的阅卷任务中选择考试和题块。<br>按细则独立双评，提交后逐份查回成绩。</p>
+    ${actions(btn('cloud:'+(cloud.loading?'resume':'login'),cloud.loading?'正在连接平台':'登录智慧教育云','log-in','primary',busy()),btn('cloud:tasks','阅卷任务','clipboard-list'))}
+    <div class="hint">支持账号与扫码登录，登录后自动同步阅卷任务</div></div>
+    <div class="welcome-art"><img alt="" src="assets/folio.svg"></div>
+    <div class="welcome-route">
+    ${[['选择考试','同步阅卷任务，识别题号和满分'],['拉卷试评','确认给分细则，先试评不提交'],['提交与查回','正式批阅，逐卷核对并分层抽查']].map(([a,b],i)=>`<div><b>0${i+1}</b><div><strong>${a}</strong><small>${b}</small></div></div>`).join('')}</div>
+    <footer><span class="status">登录由智慧教育云处理，关联题目不会自动提交成绩</span>
+    ${actions(last?btn('open:'+last.id,'继续上次阅卷','history','quiet small'):'',btn('cloud:monitor','评阅监控','activity','quiet small',busy()),btn('cloud:analysis','成绩分析','chart-column','quiet small',busy()))}</footer>
+  </section>`;
+}
+function source(){
+  const x=d(),fixed=x.sealed,attached=!!x.binding;
+  const attrs=`<div class="grid">
+    <div class="wide">${field('考试名称','job.exam','text','例如 高三数学期末考试',fixed)}</div>
+    ${field('题号','job.question','text','例如 18',fixed||attached)}
+    ${field('题块','job.block','text','默认同题号',fixed||attached)}
+    ${field('满分','job.maxScore','number','',fixed||attached,'min="0.5" step="0.5"')}
+    ${field('给分步长','job.step',[[1,'1 分'],[0.5,'0.5 分']],'',fixed,'data-number="1"')}
+    </div>`;
+  let right;
+  if(online()){
+    right=panel('平台题目',`<div class="col">${attached?`<div class="details">${pair('当前题目',J().question+'　·　'+J().maxScore+' 分')+pair('已阅 / 总份数',x.count+' / '+x.total)+pair('任务编号',x.binding.slice(0,10))}</div>${actions(btn('capture','刷新题目','refresh-cw','',busy()),btn('history','已阅答卷','list-checks','',busy()),btn('run:calibrate','导出校准样卷','download','',busy()))}`:
+      tip('连接目标考试','在专窗完成登录，打开阅卷任务，进入目标题的普通单份批阅页。返回这里读取题号、满分和进度。')}
+      ${actions(btn('cloud:'+(attached?'resume':'tasks'),attached?'返回平台':'选择考试与题块','cloud'),!attached?btn('capture','读取当前题目','scan-line','primary',busy()):btn('go:cloud','平台功能','layout-grid'))}
+      ${x.calibration?tip('已校准 '+x.calibration.count+' 份','已阅均分 '+x.calibration.avg)+btn('folder:calibration','查看校准样卷','folder-open'):''}
+    </div>`,chip(attached?'已关联':'待关联',attached?'good':''));
+  }else{
+    filesView=x.files;
+    right=panel('本地答卷',`${!fixed&&!sample()?`<div class="dropzone">${I('images')}<h3>拖入答卷图片</h3><div class="sub">每份一张 PNG 或 JPG，单张不超过 5.9 MB</div>${actions(btn('select','选择图片','plus','primary',busy()),btn('directory','选择文件夹','folder-open','',busy()))}</div><p class="hint">导入时自动编号。请先遮挡图片中的姓名与考号。</p>`:tip(sample()?'离线体验':'答卷已绑定',sample()?'本作业使用八份虚构答卷和预设分项。可直接到批阅工作台体验。':'已留存原图和答卷编号。恢复批阅时会核对清单。')}
+      ${x.files.length?sm+table(['编号','原文件名',''],x.files.map(({file,label},i)=>[enc(file),enc(label),actions(btn('paper:'+i,'预览','eye','small quiet'),!fixed&&!sample()?btn('remove:'+i,'','x','small quiet',busy(),'移除作业中的副本'):'')]),'compact'):''}`,chip(x.files.length+' 份'));
+  }
+  return head(names[x.kind],online()?'题目与进度':'答卷与题目',online()?'核对题块和进度，确认细则后直接从平台拉取答卷。':'每道题单独保存，批阅记录可随时从作业夹继续。',actions(btn('folder:','打开目录','folder-open'),btn('rubricFile','导入细则','file-text','',busy()||sample())))+
+    `<div class="split equal"><div class="col">${panel('考试信息',attrs+line+actions(btn('go:rubric','查看评分细则','arrow-right','primary'),sample()?btn('go:run','体验批阅','play'):''),`<small id="saved">${sample()?'内置示例':'自动保存'}</small>`)}</div>${right}</div>`;
+}
+function total(){
+  const sum=J().criteria.reduce((n,r)=>n+(Number(r.points)||0),0);
+  return chip(sum+' / '+J().maxScore+' 分',sum===J().maxScore?'good':'hot');
+}
+function rubric(){
+  const disabled=busy()||sample();
+  return head('评分准备','评分细则','逐项写明给分证据，分项合计与满分一致后可试评。',actions(btn('export:rubric','导出细则','download'),btn('rubricFile','导入细则','upload','',disabled)))+
+    `<div class="split equal">${panel('题目与答案',`<div class="col">${field('完整题干','job.prompt','area','填写条件、设问和图中信息')+field('参考答案与等价解法','job.answer','area','写出标准答案，注明其他可接受的解法')+field('补充说明（可选）','job.notes','area','例如 前一问的错误是否影响后续步骤给分')}</div>`,`<small id="saved">${sample()?'体验样卷':'自动保存'}</small>`)}
+    ${panel('分项给分',J().criteria.map((r,i)=>`<div class="criterion"><div class="grid">${field('评分项 '+(i+1),'job.criteria.'+i+'.key','text','例如 关键推导')+field('分值','job.criteria.'+i+'.points','number','',false,'min="0" step="'+J().step+'"')+btn('delcrit:'+i,'','trash-2','icon quiet',disabled||J().criteria.length===1,'移除评分项')}<div class="wide">${field('给分依据','job.criteria.'+i+'.rule','area','每个步骤如何给分，何时扣分')}</div></div></div>`).join('')+
+      `<div class="spread">${btn('addcrit','增加评分项','plus','',disabled)}${btn('validate','校验并继续','check','primary',busy())}</div>`,'<span id="total">'+total()+'</span>')}
+    </div>`;
+}
+function config(){
+  const c=C();
+  if(sample())return tip('离线体验 · 预设评分','只对本作业的虚构样卷重放评分。双评合分、三评、抽查与核对均调用原阅卷引擎。');
+  const modelList=[['','选择模型'],...(env.models[c.engine]||[])];
+  const effortList=[['','选择思考强度'],'high',...(c.model==='Hy4'?[]:c.engine==='doubao'?['xhigh','max']:['max'])];
+  const levels=(name,k,min,max)=>field(name,'settings.'+k,'number','',false,'step="1" min="'+min+'" max="'+max+'"');
+  return `<div class="grid">
+    <div class="wide">${field('评分服务','settings.engine',[['','选择一个服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}</div>
+    ${field('模型','settings.model',modelList,'',!c.engine)+field('思考强度','settings.effort',effortList,'',!c.model)}
+    <div class="wide">${actions(btn('settings','登录服务','circle-user-round','small'),btn('run:check','识图预检','scan-eye','small',busy()),btn('run:probe','并发探测','activity','small',busy()))}</div>
+    </div>${line}
+    <div class="grid three">${levels('每批份数','batch',1,30)+levels('每组份数','chunk',1,4)+levels('并发会话','lanes',1,24)}</div>
+    ${sm}<div class="grid">${field('停批方式','settings.limit',[['all','批完剩余'],['until','累计批至'],['leave','保留未阅']])+(c.limit!=='all'?levels('目标份数','quantity',0,1000000):levels('分层抽查（%）','rate',5,100))}</div>
+    ${sm}<details ${state.options?'open':''} id="moreSettings"><summary class="sub">合分与质控设置</summary>${sm}
+    <div class="grid">${field('总分差 1 至 2 分时','settings.merge',[['balanced','超过 1 分取均值进位'],['high','取较高分']])+
+      field('分项差 ≥ 2 分时','settings.sentinel',[['third','触发三评'],['flag','标记为必查']])+(c.limit!=='all'?levels('分层抽查（%）','rate',5,100):'')}</div>
+    <p class="hint">总分差超过 2 分时始终三评。等距争议交教师核实。</p></details>`;
+}
+function limitDesc(){
+  const c=C();
+  return c.limit==='all'?'批完剩余':c.limit==='until'?'累计至 '+c.quantity+' 份':'保留 '+c.quantity+' 份未阅';
+}
+function batchSummary(){
+  return chip(d().total&&d().count===d().total?'已批完':C().batch+' 份 / 批　·　'+limitDesc(),d().total&&d().count===d().total?'good':'');
+}
+const pct=(a,b)=>b?Math.min(100,Math.round(100*a/b)):0;
+const progress=(a,b)=>`<div class="progress"><i id="progressbar" style="width:${pct(a,b)}%"></i></div><div class="spread"><small id="progressText">已阅 ${a} / ${b??'—'} 份</small><small id="percent">${pct(a,b)}%</small></div>`;
+function runView(){
+  const x=d(),c=C(),logs=state.logs.length?state.logs:x.lastRun?.logs||[],frozen=busy();
+  const finished=x.total&&x.count===x.total;
+  return head(names[x.kind],'批阅工作台',x.job.exam?x.job.exam+'　·　第 '+J().question+' 题　·　满分 '+J().maxScore+' 分':'先在题目与进度中填写考试信息。',actions(btn('go:rubric','查看细则','file-text'),btn('go:records','成绩与复核','arrow-right','primary')))+
+  `<div class="split">
+    <div class="col">${panel('阅卷进度',progress(x.count,x.total)+gap+
+    `<div class="runs">${btn('run:trial',online()?'拉卷试评':'试评一批','flask-conical','',frozen||finished)+btn('run:once',online()?'提交一批':'正式一批','file-check-2','',frozen||finished)+btn('run:full',online()?'连续阅卷':'连续批阅','play','primary',frozen||finished)}</div>
+    <p class="hint">试评不会提交。${online()?'正式批阅会向智慧教育云提交成绩。':'正式成绩保存在本机。'}结卷后自动分层抽查。</p>
+    ${x.pendingCount?sm+tip('有 '+x.pendingCount+' 份待核对','先查回核对，程序不会自动重交。'):''}
+    ${line}${actions(btn('run:verify','查回核对','refresh-cw','small',frozen),btn('run:audit','分层抽查','scan-eye','small',frozen||!x.count),
+        !sample()?btn('run:revision','变更回评','list-restart','small',frozen||!x.checked||!!x.audit):'',x.pendingCount?btn('run:void','核销未入账','history','small',frozen):'') }`,'<span id="batchSummary">'+batchSummary()+'</span>')}
+    ${panel('运行记录',`${x.lastRun?.error&&!frozen?'<p class="warn">'+enc(x.lastRun.error)+'</p>'+sm:''}<div id="live" role="log">${logs.length?logs.map(l=>'<div>'+enc(l)+'</div>').join(''):'<p class="sub">启动后会显示每批份数、双评结果和核对进度。</p>'}</div>`,
+      frozen?actions('<span class="status busy">'+modes[state.active]+'中</span>',btn('stop','停止','circle-stop','small danger')):x.lastRun?chip(modes[x.lastRun.mode]+(x.lastRun.ok?' · 已完成':' · 已暂停'),x.lastRun.ok?'good':'hot'):'')}
+    </div>${panel('评分设置',config(),'<small id="saved">'+(sample()?'体验模式':'自动保存')+'</small>')}
+  </div>`;
+}
+function chart(rows){
+  const vals=rows.map(x=>x.score).filter(Number.isFinite);
+  if(!vals.length)return '';
+  const bins={};for(const v of vals)bins[v]=(bins[v]||0)+1;
+  const max=Math.max(...Object.values(bins));
+  return panel('分数分布',`<div class="distribute">${Object.keys(bins).map(Number).sort((a,b)=>a-b).map(k=>`<div title="${k} 分 · ${bins[k]} 份"><span>${bins[k]}</span><i style="height:${Math.max(6,bins[k]*90/max)}px"></i><span>${k}</span></div>`).join('')}</div>`,
+    chip('均分 '+(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(2)+'　·　'+vals.length+' 份'));
+}
+function filteredRecords(){
+  const x=d(),k=state.tab;
+  const all=[...x.rows,...x.external];
+  const rows={formal:x.rows,trial:x.trials,pending:x.waiting,review:all.filter(r=>r.review),issue:all.filter(r=>r.review?.status.includes('核实')&&!r.review.teacher||r.review?.teacher?.pending)}[k]||[];
+  rowsView=rows.filter(r=>[r.label,r.number,r.review?.status].join(' ').toLowerCase().includes(state.filter.trim().toLowerCase()));
+  if(!rowsView.length)return blank('inbox',state.filter?'未找到匹配答卷':'暂无'+({formal:'正式成绩',trial:'试评记录',review:'抽查记录',pending:'待核记录',issue:'待裁定答卷'}[k]),state.filter?'换个关键词再试。':'完成批阅或抽查后，相应记录会显示在这里。',btn('go:run','前往批阅工作台','arrow-right'));
+  return table(['答卷','一评','二评','三评','合分','抽查','状态',''],rowsView.map((r,i)=>{
+    const v=r.result,a=r.review;
+    return [enc(r.label),v?.a?.total??'—',v?.b?.total??'—',v?.c?.total??'—','<b class="num">'+enc(r.score)+'</b>',a?.review?.total??'—',chip(a?.status||(v?.sentinelFlag?'分项差异':r.state),a?.status.includes('核实')||k==='pending'?'hot':k==='formal'?'good':''),btn('detail:'+i,'详情','eye','small')];
+  }));
+}
+function records(){
+  const x=d(),k=state.tab;
+  const tabs=[['formal','已核对',x.rows.length],['trial','试评',x.trials.length],['review','分层抽查',x.audit?.rows.length||0],['issue','待裁定',x.issueCount],['pending','待核对',x.waiting.length]];
+  const controls=actions(btn('folder:records','记录目录','folder-open'),x.audit?btn('export:report','抽查报告','file-text'):'',btn('export:'+(k==='trial'?'trial':'formal'),k==='trial'?'导出试评':'导出成绩','download','primary',k==='trial'?!x.trials.length:!x.rows.length));
+  return head('教师终审','成绩与复核','点开答卷可对照原图、一二三评的分项依据和抽查结论。',controls)+
+    `<div class="boxes">${stat('已核对',x.checked,'本机正式记录','份')+stat('争议三评',x.rows.filter(r=>r.result?.c).length,'含分项差异','份')+stat('分层抽查',x.audit?.rows.length||0,'含平台已阅记录','份')+stat('待教师核实',x.issueCount,'原分保留至教师裁定','份')}</div>
+    ${panel('',`<div class="spread"><div class="tabs">${tabs.map(([key,text,n])=>btn('tab:'+key,text+' '+n,'',k===key?'chosen':'')).join('')}</div><div style="width:188px"><input id="search" aria-label="查找答卷" placeholder="查找答卷或状态" value="${enc(state.filter)}"></div></div>${sm}
+    <div id="recordTable">${filteredRecords()}</div>${sm}
+    ${actions(btn('run:audit','开始或继续抽查','scan-eye','',busy()||!x.count),btn('run:teacher','教师裁定','pen-line','',busy()||!x.issueCount),btn('run:verify','查回核对','check-check','',busy()),online()?btn('history','平台已阅清单','list-checks','',busy()):'')}`)}
+    ${chart(x.rows)}`;
+}
+const moduleDescriptions={login:'账号或扫码登录',home:'常用功能与业务入口',overview:'考试概况与平台通知',tasks:'按学期、月份和状态筛选',monitor:'扫描、任务分配与疑难卷',analysis:'考试报告与学科分析',legacy:'原版考试分析',lessons:'已考知识点与命题资料',homework:'作业批改与学情分析',resources:'试题与教学资料',timetable:'查看授课安排',more:'教研、作业、资源与教务'};
+function moduleButton(k){
+  const {title,icon}=env.catalog[k];
+  return `<button class="module" data-cmd="cloud:${k}"><span class="tile-icon">${I(icon)}</span><span class="grow"><span class="label">${title}</span><small>${moduleDescriptions[k]}</small></span>${I('arrow-up-right')}</button>`;
+}
+function portal(){
+  const l=state.portalList;
+  return head('在线工作区','智慧教育云','在官方页面登录并选择考试。进入单份批阅页后，即可关联题目。',actions(!d()?btn('home','返回首页','arrow-left'):'',btn('cloud:resume','打开专窗','external-link'),btn('capture','关联当前题目','scan-line','primary',busy())))+
+  paperCard()+panel('阅卷与分析',`<div class="nav-panel">${['login','tasks','monitor','overview','analysis','legacy'].map(moduleButton).join('')}</div>`,chip('官网专窗'))+
+  panel('同步当前列表',`<p class="sub">先在专窗筛选学期或考试，再读取当前页面。这里只显示当前页可见的内容。</p>${l?sm+table(l.kind==='tasks'?['考试名称','科目','考试日期','状态']:['科目','阶段','扫描进度','任务分配','阅卷进度','疑难卷'],l.rows.map(r=>r.map(enc))):''}`,actions(btn('read:tasks','读取阅卷任务','clipboard-list','small',busy()),btn('read:monitor','读取评阅监控','activity','small',busy())))+
+  panel('教学与资源',`<div class="nav-panel">${['lessons','homework','resources','timetable','home','more'].map(moduleButton).join('')}</div>`);
+}
+function render(animate=false,dir=1){
+  const y=window.scrollY;
+  const old=stage.firstElementChild;
+  const previous=stage.getBoundingClientRect();
+  let copy;
+  if(animate&&old&&!calm()){
+    fly?.remove();
+    copy=document.createElement('div');copy.inert=true;copy.setAttribute('aria-hidden','true');
+    copy.style.cssText=`position:fixed;pointer-events:none;left:${previous.left}px;top:${previous.top}px;width:${previous.width}px;padding:${getComputedStyle(stage).padding};z-index:0`;
+    const offset=getComputedStyle(stage).transform;
+    if(offset!=='none')copy.style.transform=offset;
+    const opacity=Number(getComputedStyle(stage).opacity);
+    while(stage.firstChild)copy.appendChild(stage.firstChild);
+    copy.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));
+    document.body.appendChild(copy);fly=copy;
+    copy.animate([{opacity,translate:'0'},{opacity:0,translate:-dir*58+'px'}],{duration:210,easing:'cubic-bezier(.25,.56,.27,1)',fill:'forwards'}).onfinish=()=>copy.remove();
+  }
+  stage.getAnimations().forEach(a=>a.cancel());
+  renderBar();renderDock();
+  stage.className=state.page==='home'?'landing':'';
+  stage.innerHTML=({home:landing,source,rubric,run:runView,records,cloud:portal})[state.page]();
+  if(animate){window.scrollTo(0,0);stage.focus({preventScroll:true});if(!calm())stage.animate([{opacity:0,transform:'translate('+dir*50+'px,6px)'},{opacity:1,transform:'none'}],{duration:410,easing:'cubic-bezier(.2,.78,.22,1)'});}
+  else window.scrollTo(0,y);
+  if($('#live'))$('#live').scrollTop=$('#live').scrollHeight;
+  if($('#moreSettings'))$('#moreSettings').ontoggle=e=>{state.options=e.currentTarget.open};
+}
+async function go(page){
+  await save();close();
+  if(page==='home'){env.list=await call('list');if(!busy())state.d=null;}
+  const index=k=>pages.findIndex(p=>p[0]===k);
+  const dir=index(page)>=index(state.page)?1:-1;
+  state.page=page;render(true,dir);
+}
+async function enter(snapshot,page='source'){
+  if(!snapshot)return;
+  close();clearTimeout(saveTimer);
+  Object.assign(state,{d:snapshot,dirty:false,tab:'formal',logs:[],filter:'',hist:null,page});
+  changeId++;render(true);
+}
+
+function settings(){
+  const ok=env.components;
+  dialog('账号与设置',`<div class="col">
+  ${tip('首次使用','选择一个评分服务完成官方登录。准备好题目后，可在批阅工作台用合成数字图检查识图能力。')}
+  ${['doubao','codebuddy'].map(k=>`<div class="spread"><div class="row"><span class="tile-icon">${I(k==='doubao'?'cloud':'square-arrow-out-up-right')}</span><div><h3>${names[k]}</h3><small>${ok[k]?'已内置 '+(k==='doubao'?'2.40.2':'2.191.3'):'组件缺失'} · ${k==='doubao'?'扫码登录':'官方交互登录'}</small></div></div>${btn('auth:'+k,'登录 / 管理','log-in','',busy()||!ok[k])}</div>`).join('')}
+  ${line}<div class="spread"><h3>智慧教育云</h3>${actions(btn('cloud:login','平台登录','cloud'),btn('askClear','清除登录状态','','quiet small',busy()))}</div>
+  <small>网页登录由智慧教育云处理，会话保留在本机专窗。两款评分服务分别管理自己的登录状态。</small>
+  ${line}<div class="spread"><h3>阅读与动效</h3><label class="row"><input id="calm" type="checkbox" ${document.body.classList.contains('calm')?'checked':''}>静读模式</label></div>
+  <small>默认跟随系统的减少动态效果设置。静读模式会关闭切页、抽屉与按钮动画。</small>
+  <div class="spread">${btn('about','自动阅卷 '+env.version,'info','small quiet')}<span class="sub">${ok.node?'Node 24.22.3 已内置':'Node 缺失'}</span>${btn('folder:root','作业目录','folder-open','small')}</div>
+  <small>答卷原图、评分依据和记录保存在本机作业目录。正式使用前请确认学生资料可以由所选服务处理。平台账户和模型额度由对应服务提供。</small></div>`,'','drawer');
+}
+async function auth(k){
+  dialog(names[k]+' · 官方登录',`<p class="sub">${k==='doubao'?'按下方提示扫码，登录完成后返回设置。':'在下方选择官方登录方式。用方向键选择，回车确认。已有会话可在提示符输入 /login 切换账号。'}</p>${sm}<div id="term"></div><div class="hint" id="termStatus">此区域直接连接内置 CLI。关闭后可在批阅工作台运行识图预检。</div>`,btn('settings','返回设置','arrow-left','primary'),'large',()=>{term?.dispose();term=null;call('authClose')});
+  term=new Terminal({cols:94,rows:32,fontSize:13,lineHeight:1.06,fontFamily:'Menlo,Consolas,monospace',theme:{background:'#172e40',foreground:'#e9f3fa',cursor:'#e6f3ff'},allowProposedApi:false});
+  term.open($('#term'));term.focus();term.onData(key=>call('authKey',{key}));
+  await call('auth',{engine:k});
+}
+function showJobs(){
+  dialog('作业夹',`<div class="joblist">${env.list.length?env.list.map(x=>`<div class="flex"><button class="job grow" data-cmd="open:${x.id}" ${busy()?'disabled':''}><span class="tile-icon">${I(x.kind==='local'?'images':x.kind==='demo'?'book-open':'cloud')}</span><span class="grow"><span class="label ellipsis">${enc(x.exam)} ${x.question?'· '+enc(x.question)+' 题':''}</span><small>${names[x.kind]}　${x.count} / ${x.total??'—'} 份　·　${fmt(x.updated)}</small></span>${I('chevron-right')}</button>${btn('trash:'+x.id,'','trash-2','quiet icon',busy(),'移走作业')}</div>`).join(''):blank('folder-clock','还没有作业','新建作业后，可在这里继续上次的批阅。')}</div>`,
+  btn('create:demo','体验样卷','book-open-check','quiet',busy())+btn('create:local','本地作业','images','',busy())+btn('cloud:tasks','选择在线考试','cloud','primary',busy()),'drawer');
+}
+const note=(title,r)=>r?`<div class="grade-note"><h3>${title}　${r.total??'待定'} 分　<small>${enc((r.points||[]).join(' + '))}</small></h3><p>${enc(r.note)}</p></div>`:'';
+async function inspect(r,kind){
+  zoom=100;
+  const images=kind==='history'?await use('fetchImage',{paper:r.id}):await use('image',{row:{batch:r.batch,index:r.index,file:r.file,id:r.id}});
+  const g=r.result,a=r.review,review=a?.graded;
+  dialog(r.label||'平台已阅 · 第 '+r.number+' 份',`${images?.length?`<div class="spread"><span class="sub">原图 · ${images.length} 页</span>${actions(btn('shrink','','zoom-out','small',false,'缩小'),btn('grow','','zoom-in','small',false,'放大'))}</div>${sm}<div class="paper-view">${images.map(x=>`<img alt="答卷原图" src="${enc(x)}">`).join('')}</div>`:'<p class="sub">当前记录未保存原图，请到平台核对。</p>'}
+    ${r.score!=null?gap+`<div class="spread"><h2>${kind==='history'?'平台成绩':r.state==='试评'?'试评分':'核对成绩'}　${r.score} 分</h2>${chip(r.state||'平台已阅')}</div>`:''}
+    ${g?note('一评',g.a)+note('二评',g.b)+note('三评',g.c)+`<small>${enc(r.model)} · ${enc(r.effort)}　${fmt(r.time)}</small>`:''}
+    ${a?line+`<h3>分层抽查　${enc(a.status)}</h3>`+note('回评一',review?.a)+note('回评二',review?.b)+note('回评三',review?.c):''}`,
+    (kind==='history'?btn('backHist','返回已阅清单','arrow-left'):'')+(a?.status.includes('核实')&&!r.external?btn('run:teacher','教师裁定','pen-line','primary',busy()):btn('close','完成','check','primary')),'large');
+}
+function histDialog(){
+  const {rows,progress:p}=state.hist;
+  const diffs=rows.filter(r=>r.local!==null&&r.local!==r.score).length;
+  const chosen=rows.map((r,i)=>({...r,i})).filter(r=>!state.onlyDiff||r.local!==null&&r.local!==r.score);
+  dialog('平台已阅清单',progress(p.count,p.total)+sm+chart(rows)+sm+`<div class="spread"><p class="sub">本机与平台分数不符或缺失 ${diffs} 份</p>${btn('diff',state.onlyDiff?'查看全部':'只看差异','list-filter','small')}</div>`+sm+table(['平台序号','平台分','本机分','状态',''],chosen.map(r=>[r.number??'—',r.score??'—',r.local??'—',r.local==null?chip('仅平台'):r.local===r.score?chip('一致','good'):chip('需核对','hot'),btn('histPaper:'+r.i,'查看原图','eye','small',!r.number)])),btn('history','重新读取','refresh-cw')+btn('close','完成','check','primary'),'large');
+}
+function questionDialog(data){
+  const audit=d().audit?.rows?.filter(x=>x.status.includes('核实')&&!x.teacher)||[];
+  const list=data.prompt.includes('选择待核实')?table(['编号','位置','原分','回评'],audit.map((a,i)=>[i+1,enc(a.label),a.score,a.review?.total??'—'])):'';
+  let reply=false;
+  const revision=data.prompt.includes('应用改分')&&d().revision?table(['序号','原分','建议分'],d().revision.map((a,i)=>[i+1,a.old,a.now])):'';
+  dialog(modes[state.active]||'教师确认',list+revision+sm+`<p>${enc(data.prompt.replace(/ > $/,''))}</p>${sm}<input id="response" aria-label="教师输入" autocomplete="off">`,
+    btn('close','取消')+btn('answer','确认','check','primary'),'',
+    ()=>{if(!reply)call('answer',{token:data.id,value:''})});
+  const answer=()=>{reply=true;const value=$('#response').value;close();call('answer',{token:data.id,value})};
+  $('#response').focus();
+  $('#response').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)answer()};
+  $('[data-cmd="answer"]').onclick=e=>{e.stopPropagation();answer()};
+}
+async function ask(mode){
+  if(busy())return;
+  const diagnostic=['check','probe'].includes(mode),scoring=['trial','once','full','revision','audit'].includes(mode);
+  if(!sample()&&(diagnostic||scoring)&&(!C().engine||!C().model||!C().effort)){
+    await go('run');throw Error('请先选择评分服务、模型和思考强度。');
+  }
+  await save(!diagnostic&&mode!=='calibrate');
+  if(!diagnostic&&online()&&!d().binding)throw Error('请先登录智慧教育云并读取当前题目。');
+  if(!diagnostic&&!online()&&!d().total)throw Error('请先导入本地答卷。');
+  const c=C(),name=names[c.engine],formal=['once','full'].includes(mode);
+  const where=online()?'提交至智慧教育云':'保存到本机作业';
+  const desc={
+    check:'向所选服务发送一张合成数字图，检查登录和识图能力。不使用真实答卷，会消耗模型额度。',
+    probe:'使用合成图探测至多 '+c.lanes+' 个并发会话，会消耗模型额度，不使用真实答卷。',
+    trial:'试评最多 '+c.batch+' 份，保存评审记录，不提交成绩。',
+    once:'最多处理 '+c.batch+' 份并'+where+'，逐份查回核对。',
+    full:limitDesc()+'。每批最多 '+c.batch+' 份并'+where+'，逐份查回核对。',
+    audit:'按分段抽查已阅答卷，标记异常并交给教师，不自动改分。',
+    revision:'按新细则对旧批次重新评分，生成差异表。需要你另行确认后才会改分。若已有授权的回评中断，将继续未完成的改分。',
+    verify:'仅读取已有提交的入账状态，不领卷，不重交。',
+    void:'仅处理未入账的本机待核记录，查回无误后需教师确认。',
+    teacher:'请先在成绩与复核中核对原图与分项，选择待核实编号后须再次确认实际分数。',
+    calibrate:'从已阅答卷的不同分数段提取至多 6 份样卷，保存原图与分数分布，不领取新答卷。'
+  }[mode];
+  const id=sample()?'内置样卷 · 预设评分，离线运行':name+'　·　'+c.model+' / '+c.effort;
+  dialog('确认'+modes[mode],tip(modes[mode],desc)+gap+`<div class="details">${!diagnostic?pair('考试与题目',J().exam+' · '+J().question+' 题 / '+J().maxScore+' 分'):''}${scoring||diagnostic?pair('评分方式',id):''}
+    ${scoring?pair('质控',c.rate+'% 分层抽查　·　分项差 ≥ 2 时'+(c.sentinel==='third'?'三评':'标记必查'))+pair('合分',c.merge==='balanced'?'分差超过 1 至 2 分取均值进位，超过 2 分三评':'分差不超过 2 分取高分，超过 2 分三评')+pair('评分细则',J().criteria.map(x=>x.key+'　'+x.points+' 分　'+x.rule).join('\n'))+pair('补充说明',J().notes||'无'):''}</div>
+    ${scoring&&!sample()?line+`<label class="row start"><input type="checkbox" id="consent"><span>已核对题目、细则和操作范围，允许把本次答卷图和评分要求发送给${enc(name)}。${formal&&online()?'同意按上述范围提交成绩。':''}</span></label>`:''}`,
+    btn('close','取消')+btn('start:'+mode,formal&&online()?'确认并提交':'开始'+modes[mode],'play','primary',scoring&&!sample()));
+}
+async function start(mode){
+  close();await save();state.logs=[];state.active=mode;
+  try{await use('start',{mode,ok:true});state.page='run';render(true);}
+  catch(e){state.active=null;render();throw e;}
+}
+
+async function command(cmd){
+  const [action,arg]=cmd.split(':');
+  switch(action){
+    case 'close':return close();
+    case 'go':return go(arg);
+    case 'home':return go('home');
+    case 'open':if(busy())throw Error('请先完成或停止当前批阅。');await save();return enter(await call('get',{id:arg}));
+    case 'jobs':await save();env.list=await call('list');return showJobs();
+    case 'trash':if(await call('trash',{id:arg})){if(arg===d()?.id){state.d=null;await go('home')}env.list=await call('list');showJobs()}return;
+    case 'new':await save();return call('openCloud',{key:state.cloud?.connected?'tasks':'login'});
+    case 'create':await save();return enter(await call('create',{kind:arg}));
+    case 'about':return about();
+    case 'settings':return settings();
+    case 'auth':return auth(arg);
+    case 'askClear':return dialog('清除平台登录状态',tip('智慧教育云','将关闭专窗并清除专窗的本地会话。已保存的作业和两个评分服务的登录状态不受影响。'),btn('settings','取消')+btn('clear','确认清除','','danger'));
+    case 'clear':await call('clearCloud');state.portalList=null;state.hist=null;close();render();return toast('专窗登录状态已清除。');
+    case 'onlineTab':state.onlineTab=arg;render();return;
+    case 'syncTasks':try{await call('cloudList',{kind:'tasks'});toast('已同步平台当前页的阅卷任务。');}catch{await call('openCloud',{key:'tasks'});}return;
+    case 'pick':if(!await call('pickTask',{index:Number(arg)}))toast('当前页没有唯一匹配的考试，请在专窗核对学期、月份和名称。');return;
+    case 'cloud':close();return call('openCloud',{key:arg});
+    case 'read':state.portalList={kind:arg,rows:await call('cloudList',{kind:arg})};render();return;
+    case 'usePaper':case 'capture':{
+      await save();
+      const id=action==='capture'&&online()&&state.page==='source'?d().id:undefined;
+      return enter(await call('capture',{id}));
+    }
+    case 'history':await save();state.hist=await use('history');state.onlyDiff=false;state.d=await use('get');render();return histDialog();
+    case 'backHist':return histDialog();
+    case 'diff':state.onlyDiff=!state.onlyDiff;return histDialog();
+    case 'histPaper':return inspect(state.hist.rows[arg],'history');
+    case 'folder':return call('folder',{id:arg==='root'?undefined:d()?.id,what:arg});
+    case 'select':case 'directory':{
+      await save();const snap=await use(action);if(snap)await enter(snap);return;
+    }
+    case 'remove':await save();state.d=await use('remove',{file:filesView[arg].file});render();return;
+    case 'paper':return inspect(filesView[arg],'paper');
+    case 'detail':return inspect(rowsView[arg],'detail');
+    case 'grow':case 'shrink':zoom=Math.max(55,Math.min(350,zoom+(action==='grow'?25:-25)));modal.querySelectorAll('.paper-view img').forEach(img=>img.style.width=zoom+'%');return;
+    case 'rubricFile':{
+      const doc=await use('importRubric');if(!doc)return;
+      state.pendingDoc=doc;
+      return dialog('导入评分细则',tip(doc.exam+' · '+doc.question+' 题','共 '+doc.criteria.length+' 个评分项，满分 '+doc.maxScore+' 分。将替换当前题干、参考答案和评分细则。已绑定的题目信息会保留。'),btn('close','取消')+btn('applyDoc','导入','check','primary'));
+    }
+    case 'applyDoc':{
+      const v=state.pendingDoc;close();
+      if((d().sealed||d().binding)&&J().maxScore!==v.maxScore)throw Error('已绑定题目的满分与细则不一致。');
+      const fixed=d().sealed||d().binding;
+      state.d.job={...v,source:J().source,...(fixed?{exam:J().exam||v.exam,block:J().block,question:J().question,step:J().step,maxScore:J().maxScore}:{})};
+      dirty();await go('rubric');return;
+    }
+    case 'addcrit':J().criteria.push({key:'',points:0,rule:''});dirty();render();[...stage.querySelectorAll('.criterion')].at(-1).querySelector('input').focus();return;
+    case 'delcrit':J().criteria.splice(+arg,1);dirty();return render();
+    case 'validate':await save(true);await go('run');toast('评分细则校验通过。');return;
+    case 'run':return ask(arg);
+    case 'start':return start(arg);
+    case 'stop':await call('stop');toast('正在停止，已发出的提交仍需核对。');return;
+    case 'tab':state.tab=arg;state.filter='';return render();
+    case 'export':await save();if(await use('export',{kind:arg}))toast('文件已导出。');return;
+  }
+}
+document.addEventListener('click',async e=>{
+  const el=e.target.closest('[data-cmd]');if(!el||el.disabled||el.dataset.wait)return;
+  el.dataset.wait='1';
+  try{await command(el.dataset.cmd);}catch(err){toast(err.message);}
+  finally{delete el.dataset.wait;}
+});
+document.addEventListener('input',e=>{
+  const el=e.target,prop=el.dataset.bind;
+  if(prop){
+    const value=el.type==='number'||el.dataset.number?Number(el.value):el.value;
+    set(prop,value);
+    if($('#total'))$('#total').innerHTML=total();
+    if($('#batchSummary')&&['settings.batch','settings.quantity'].includes(prop))$('#batchSummary').innerHTML=batchSummary();
+    if(prop==='settings.engine'){set('settings.model','');set('settings.effort','');render();}
+    else if(prop==='settings.model'){set('settings.effort','');render();}
+    else if(prop==='settings.limit'){render();}
+  }
+  if(el.id==='consent')modal.querySelector('[data-cmd^="start:"]').disabled=!el.checked;
+  if(el.id==='taskQuery'||el.id==='undone'){state.taskQuery=$('#taskQuery').value;state.undone=$('#undone').checked;$('#tasksTable').innerHTML=onlineTable();}
+  if(el.id==='search'){state.filter=el.value;$('#recordTable').innerHTML=filteredRecords();}
+  if(el.id==='calm'){document.body.classList.toggle('calm',el.checked);localStorage.setItem('calm',el.checked?'1':'0');}
+});
+document.addEventListener('keydown',e=>{
+  if(modal.open)return;
+  if(e.metaKey||e.ctrlKey){
+    if(e.key==='s'){e.preventDefault();save().then(()=>toast('已保存到本机。')).catch(e=>toast(e.message));}
+    if(e.key==='o'||e.key==='n'&&!busy()){e.preventDefault();command(e.key==='o'?'jobs':'new').catch(e=>toast(e.message));}
+  }
+});
+const canDrop=()=>!busy()&&!modal.open&&(state.page==='source'&&d()?.kind==='local'&&!d().sealed);
+document.ondragover=e=>{e.preventDefault();if(canDrop())$('#drop').hidden=false};
+document.ondragleave=e=>{if(!e.relatedTarget)$('#drop').hidden=true;};
+document.ondrop=async e=>{
+  e.preventDefault();$('#drop').hidden=true;
+  if(!canDrop())return;
+  const files=[...e.dataTransfer.files];
+  try{
+    await save();const r=await desk.drop(d()?.id,files);if(r.error)throw Error(r.error);await enter(r.value);
+  }catch(err){toast(err.message);}
+};
+stage.addEventListener('pointermove',e=>{
+  if(calm()||state.page!=='home')return;
+  const art=$('.welcome-art img');if(!art)return;
+  art.style.setProperty('--x',(e.clientX/innerWidth-.5)*15+'px');
+  art.style.setProperty('--y',(e.clientY/innerHeight-.5)*11+'px');
+});
+async function onDeskEvent({type,data}){
+  if(type==='terminal'){term?.write(data);return;}
+  if(type==='authEnd'){
+    if($('#termStatus'))$('#termStatus').textContent=data===0?'登录窗口已结束，可进行识图预检。':'官方登录已结束，请核对账号状态或重试。';
+    return;
+  }
+  if(type==='notice')return toast(data);
+  if(type==='online'){
+    const prior=state.cloud?.paper;
+    state.cloud=data;
+    if(!data.connected){state.portalList=null;state.hist=null;}
+    if(['home','cloud'].includes(state.page)&&!busy())render();
+    if(data.paper && data.paper.binding!==prior?.binding&&!busy()){
+      if(d()&&!modal.open){
+        await save();
+        const match=online()&&d().binding===data.paper.binding;
+        dialog('已识别在线题块',paperCard(false)+sm+'<p class="sub">关联后将核对考试、题号与进度，不会自动领卷或提交。</p>',btn('close','稍后处理')+btn('usePaper',match?'继续批阅':'关联并查看','check','primary'));
+      }
+    }
+    return;
+  }
+  if(type==='capture')return command('usePaper');
+  if(type==='line'){
+    state.logs.push(data);if(state.logs.length>160)state.logs.shift();
+    const box=$('#live');if(!box)return;
+    const el=document.createElement('div');el.textContent=data;box.append(el);if(box.children.length>160)box.firstChild.remove();box.scrollTop=box.scrollHeight;
+  }
+  if(type==='progress'&&d()){
+    Object.assign(d(),data);
+    const n=pct(data.count,data.total);
+    if($('#percent')){$('#percent').textContent=n+'%';$('#progressbar').style.width=n+'%';$('#progressText').textContent='已阅 '+data.count+' / '+data.total+' 份';}
+  }
+  if(type==='question'){state.d=await use('get');questionDialog(data);}
+  if(type==='finished'){
+    state.active=null;close();env.list=await call('list');
+    if(data.id===d()?.id)state.d=await use('get');
+    if(state.page==='run'&&data.ok&&['trial','once','full','audit','teacher'].includes(data.mode)){
+      state.page='records';state.tab=data.mode==='trial'?'trial':data.mode==='audit'||data.mode==='teacher'?'review':'formal';state.filter='';render(true);
+    }else render();
+    toast(data.ok?modes[data.mode]+'已完成'+(data.mode==='trial'?'，未提交成绩。':'。'):data.error);
+  }
+}
+(async()=>{
+  env=await call('init');state.cloud=await call('online');
+  desk.listen(e=>onDeskEvent(e).catch(err=>toast(err.message)));
+  document.body.classList.toggle('mac',env.platform==='darwin');
+  document.body.classList.toggle('calm',localStorage.getItem('calm')==='1');
+  if(env.active){state.active=env.active.mode;state.logs=env.active.logs;state.d=await call('get',{id:env.active.id});state.page='run';}
+  render();
+  if(!calm())stage.animate([{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:420,easing:'cubic-bezier(.2,.78,.22,1)'});
+  if(env.active?.question)questionDialog(env.active.question);
+})().catch(e=>{stage.textContent=e.message;});

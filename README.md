@@ -1,5 +1,7 @@
 # grade-exams · 通用 AI 自动化阅卷与同口径盲查套件（v3.0）
 
+**[自动阅卷桌面版 3.1.0](desktop/README.md)** 面向 macOS Apple 芯片和 Windows x64，内置智慧教育云专窗、Node 和两款评分 CLI。可从官网同步阅卷任务，关联题块后试评、提交并查回。本文下方介绍原有命令行工具。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)

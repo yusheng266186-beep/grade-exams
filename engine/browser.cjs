@@ -95,7 +95,7 @@ function command(platform = process.platform, home = os.homedir(), env = process
       '--no-first-run',
       '--no-default-browser-check',
       '--restore-last-session',
-      'https://www.istudyway.com.cn/zhihuiyun/',
+      'https://www.istudyway.com.cn/zhihuiyun/login/pc/login.html#/',
     ],
   };
 }

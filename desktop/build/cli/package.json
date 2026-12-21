@@ -1,0 +1,10 @@
+{
+  "name": "grading-runtime",
+  "private": true,
+  "version": "3.1.0",
+  "dependencies": {
+    "@bytedance/doubao-cli": "2.40.2",
+    "@tencent-ai/codebuddy-code": "2.191.3",
+    "@lydell/node-pty": "1.2.0-beta.14"
+  }
+}

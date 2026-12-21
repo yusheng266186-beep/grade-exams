@@ -21,17 +21,19 @@ async function cmdCheckEnv(engine, modelDisplay, modelCliId, effort, gradeCjs) {
   if (engine === 'doubao') {
     const bin = findBin('doubao') || 'doubao';
     const auth = spawnSync(bin, ['auth', 'status', '--verify'], {
+      windowsHide: true,
       encoding: 'utf8',
       timeout: 20000,
       shell: process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin),
     });
-    log(`doubao auth rc=${auth.status}: ${String(auth.stdout || '').trim().replace(/\r?\n/g, ' | ')}`);
+    log(auth.status === 0 ? '豆包账号已验证' : '豆包登录校验未通过');
     if (auth.status !== 0) {
       throw Error('doubao-cli 登录校验未通过，请先运行 `doubao login`');
     }
   } else {
     const bin = findBin('codebuddy') || 'codebuddy';
-    const ver = spawnSync(bin, ['--version'], {
+    const ver = spawnSync(process.env.JW_CLI_ROOT ? nodeBin : bin, process.env.JW_CLI_ROOT ? [bin, '--version'] : ['--version'], {
+      windowsHide: true,
       encoding: 'utf8',
       timeout: 15000,
       shell: process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin),

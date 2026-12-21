@@ -75,7 +75,11 @@ async function request(channel, dir, signal, body) {
   fs.writeFileSync(tmp, JSON.stringify({ protocol: 1, ticket, ...body, ...(channel.mode === 'exchange' ? { reply } : {}) }), { mode: 0o600 });
   fs.renameSync(tmp, path.join(dir, 'request.json'));
   if (channel.mode === 'exchange') {
-    console.log('独立任务就绪 ' + JSON.stringify(path.join(dir, 'request.json')));
+    if (channel.dispatch) {
+      await channel.dispatch(path.join(dir, 'request.json'), signal);
+      signal.throwIfAborted();
+      if (!fs.existsSync(out)) throw Error('评分通道没有返回结果');
+    } else console.log('独立任务就绪 ' + JSON.stringify(path.join(dir, 'request.json')));
     while (!fs.existsSync(out)) await delay(200, null, { signal });
   } else {
     await launch(channel, dir, signal);

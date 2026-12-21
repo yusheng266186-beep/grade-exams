@@ -110,8 +110,10 @@ async function onPaper(op, arg = {}) {
     }
     if (preview) {
       const { meta } = await history();
+      const exam = [d.examName, d.examinationName, d.paperName].find(s => typeof s === 'string' && s.trim());
       const features = Object.keys(routes).filter(k => { try { route(k); return true; } catch { return false; } });
       return {
+        exam: exam?.trim().slice(0,120) || '',
         question, block: expectedBlock, maxScore, total, count: meta.count, binding, scope,
         hasHalfScores: meta.marks.some(o => !Number.isInteger(o.score)),
         batchMethods: ['getManyContent', 'suresubmitResult', 'uploadMarkingResult'].every(k => typeof m[k] === 'function'),
@@ -497,3 +499,6 @@ async function attach({ current = false } = {}) {
 }
 
 module.exports = attach;
+// Desktop uses the same adapter inside a sandboxed, dedicated Chromium window.
+module.exports.allowed = allowed;
+module.exports.onPaper = onPaper;
