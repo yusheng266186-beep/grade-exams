@@ -20,8 +20,17 @@ function stage(){
   for(const item of ['engine','orchestrator','commander.cjs','grade.cjs','LICENSE']){
     copy(path.join(root,item),path.join(dir,item));
   }
-  for(const item of ['auth.cjs','demo.cjs','main.cjs','cloud.cjs','workspace.cjs','worker.cjs','preload.cjs','package.json','ui','sample']){
+  for(const item of ['auth.cjs','demo.cjs','main.cjs','cloud.cjs','workspace.cjs','worker.cjs','rubric-agent.cjs','reference.cjs','preload.cjs','package.json','ui','sample']){
     copy(path.join(desktop,item),path.join(dir,'desktop',item),file=>path.basename(file)!=='.DS_Store');
+  }
+  // The four document readers are pure JS/WASM, with no native or transitive dependencies.
+  for(const name of Object.keys(pkg.dependencies)){
+    const rel=path.join('node_modules',name);
+    copy(path.join(desktop,rel),path.join(dir,'desktop',rel));
+  }
+  for(const asset of ['LICENSE','dist/katex.min.css','dist/katex.min.js','dist/contrib/auto-render.min.js','dist/fonts']){
+    const rel=path.join('node_modules','katex',asset);
+    copy(path.join(desktop,rel),path.join(dir,'desktop',rel));
   }
   const metadata={...pkg,main:'desktop/main.cjs'};
   delete metadata.scripts;delete metadata.devDependencies;

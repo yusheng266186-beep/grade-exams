@@ -114,6 +114,7 @@ async function onPaper(op, arg = {}) {
       const features = Object.keys(routes).filter(k => { try { route(k); return true; } catch { return false; } });
       return {
         exam: exam?.trim().slice(0,120) || '',
+        examKey: await hash([u.fkPaperId,u.fkMarkingTeacherId,u.fkSchoolId].map(String)),
         question, block: expectedBlock, maxScore, total, count: meta.count, binding, scope,
         hasHalfScores: meta.marks.some(o => !Number.isInteger(o.score)),
         batchMethods: ['getManyContent', 'suresubmitResult', 'uploadMarkingResult'].every(k => typeof m[k] === 'function'),

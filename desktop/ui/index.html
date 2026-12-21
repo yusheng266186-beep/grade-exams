@@ -4,10 +4,13 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>自动阅卷</title>
-<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="assets/xterm.css"><link rel="stylesheet" href="style.css">
-<script src="assets/icons.js" defer></script><script src="assets/xterm.js" defer></script><script src="app.js" defer></script>
+<link rel="stylesheet" href="../node_modules/katex/dist/katex.min.css">
+<script src="../node_modules/katex/dist/katex.min.js" defer></script><script src="../node_modules/katex/dist/contrib/auto-render.min.js" defer></script>
+<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="assets/xterm.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="materials.css"><link rel="stylesheet" href="guide.css">
+<script src="assets/icons.js" defer></script><script src="assets/xterm.js" defer></script><script src="materials.js" defer></script><script src="guide.js" defer></script><script src="portal.js" defer></script><script src="app.js" defer></script>
 </head><body>
 <header id="bar"></header><main id="stage" tabindex="-1"></main><nav id="dock" aria-label="切换工作区" hidden></nav>
+<section id="embedded" aria-label="智慧教育云" hidden></section>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog><div id="toast" role="status" hidden></div>
 <div id="drop" hidden>松开以导入答卷</div>
 </body></html>

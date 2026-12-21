@@ -1,0 +1,160 @@
+'use strict';
+// Electron-only test. The site always runs in a VM. Default CLI is an isolated local fixture.
+// Set JW_LIVE_DOUBAO=1 only to send the synthetic materials/answers to a signed-in test account.
+const {app}=require('electron');
+const path=require('node:path'),fs=require('node:fs'),assert=require('node:assert/strict');
+const {setTimeout:delay}=require('node:timers/promises');
+const {site}=require('./fixture.cjs');
+const {samplePdf}=require('./pdf-fixture.cjs');
+const base=process.env.JW_TEST_APP||path.join(__dirname,'..');
+const live=process.env.JW_LIVE_DOUBAO==='1';
+const out=path.resolve(process.env.JW_TEST_OUT||'build/.qa');
+fs.mkdirSync(out,{recursive:true});
+const temp=fs.mkdtempSync(path.join(out,'flow-'));
+app.setPath('userData',temp);
+if(!live){
+  const fixture=path.join(temp,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy');
+  fs.mkdirSync(path.dirname(fixture),{recursive:true});
+  const node=process.platform==='win32'?'node.exe':'bin/node';
+  fs.mkdirSync(path.dirname(path.join(temp,node)),{recursive:true});
+  fs.symlinkSync(path.join(process.env.JW_CLI_ROOT,node),path.join(temp,node),'file');
+  fs.writeFileSync(fixture,`
+    const fs=require('node:fs'),send=m=>console.log(JSON.stringify(m));
+    const req=fs.existsSync('request.json')?JSON.parse(fs.readFileSync('request.json')):null;
+    const files=req?req.images.flatMap(x=>x.files||[x.file]):['Q1.jpg','A1.jpg'];
+    for(const f of files){
+      fs.readFileSync(f);
+      send({type:'assistant',message:{content:[{type:'tool_use',id:f,name:'ViewImage',input:{image_path:f}}]}});
+      send({type:'user',message:{content:[{type:'tool_result',tool_use_id:f,is_error:false}]}});
+    }
+    const reply=req?req.operation==='probe'?{vision:true}:{papers:req.images.map(({id})=>({id,points:[5,5],total:10,note:'仅供离线测试',status:'OK'}))}:
+      {question:'18',maxScore:10,prompt:'18. 已知 \\\\(f(x)=x^2-4x+3\\\\)，求函数图像的顶点和两个零点。',answer:'配方得 \\\\(f(x)=(x-2)^2-1\\\\)，顶点为 (2, −1)。因式分解得 \\\\(f(x)=(x-1)(x-3)\\\\)，零点为 1 和 3。',criteria:[
+        {key:'配方与顶点',points:5,rule:'正确完成配方，写出顶点坐标 (2, −1)，得 5 分。',source:'A1',quote:'配方并得出正确顶点 5 分。'},
+        {key:'求根',points:5,rule:'分解为 (x − 1)(x − 3) 并得出两个根 1 和 3，得 5 分。',source:'A1',quote:'分解并求出两个根 5 分。'}]};
+    send({type:'result',session_id:require('node:crypto').randomUUID(),result:JSON.stringify(reply)});
+  `);
+  process.env.JW_CLI_ROOT=temp;
+}
+const cloud=require(path.join(base,'cloud.cjs'));
+const platform=site();
+platform.state.examName='高三数学 · 合成样卷';
+platform.state.blockList[0].totalCount=live?2:5;
+const picks=[];
+cloud.open=()=>{throw Error('Real cloud disabled');};
+cloud.restore=()=>{};
+cloud.pick=async i=>{picks.push(i);return true;};
+cloud.page=async(op,arg)=>{
+  const v=await platform.call(op,arg);
+  if(v.error)throw Error(v.error);
+  return v;
+};
+app.once('browser-window-created',(_,win)=>{
+  const c=win.webContents;
+  c.on('console-message',e=>{if(e.level>1)console.log('renderer',e.message.slice(0,180));});
+  c.once('did-finish-load',()=>run(win,c).then(()=>app.exit(0)).catch(async err=>{
+    console.error(err.message);
+    console.error((await c.executeJavaScript('document.body.innerText')).slice(-1250));
+    console.error('operations',platform.events);
+    app.exit(1);
+  }));
+});
+require(path.join(base,'main.cjs'));
+async function run(win,c){
+  const js=s=>c.executeJavaScript(s);
+  const until=async(s,t=8000)=>{
+    const start=Date.now();
+    while(!await js(s)){if(Date.now()-start>t)throw Error('Timeout '+s);await delay(100);}
+  };
+  const click=async cmd=>{
+    const expr=`document.querySelector('[data-cmd="${cmd}"]:not(:disabled)')`;
+    await until('!!'+expr);await js(expr+'.click()');await delay(150);
+  };
+  const set=async(sel,v)=>js(`(()=>{const el=document.querySelector('${sel}');el.value=${JSON.stringify(v)};for(const k of ['input','change'])el.dispatchEvent(new Event(k,{bubbles:true}));})()`);
+  const screen=async name=>{
+    await js('document.fonts.ready.then(()=>true)');await delay(650);
+    const issues=await js(`[...document.querySelectorAll('dialog[open] button,.dialog-main,.panel')].filter(n=>n.offsetWidth&&n.scrollWidth>n.clientWidth+6).map(n=>n.className)`);
+    if(issues.length)throw Error('overflow '+name+' '+issues);
+    fs.writeFileSync(path.join(out,name+'.png'),(await c.capturePage()).toPNG());
+  };
+  await until('!!document.querySelector(".welcome")');
+  await js('if(modal.open)close()');
+  const tasks=[[platform.state.examName,'数学','2026-12-19','阅卷中']];
+  const send=paper=>c.send('desk-event',{type:'online',data:{connected:true,tasks,paper}});
+  send(null);
+  await click('ref:task:0');
+  await set('[data-range=question]','2');
+  await js(`(()=>{
+    const dt=new DataTransfer();
+    dt.items.add(new File([Uint8Array.fromBase64('${samplePdf()}')],'数学模拟卷.pdf',{type:'application/pdf'}));
+    const f=document.querySelector('#ref-question');f.files=dt.files;f.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  await until('!!document.querySelector("[data-slot=question] img")');
+  assert.ok((await js('document.querySelector("[data-slot=question] img").alt')).includes('第 2 页'));
+  await js(`(async()=>{
+    const cv=document.createElement('canvas');cv.width=1540;cv.height=380;
+    const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,1540,380);ctx.fillStyle='#183750';
+    ctx.font='38px sans-serif';
+    ['18. 参考答案及评分标准（共 10 分）','（1）f(x) = (x − 2)² − 1，顶点为 (2, −1)。','配方并得出正确顶点 5 分。','（2）f(x) = (x − 1)(x − 3)，两根为 1 和 3。','分解并求出两个根 5 分。'].forEach((t,i)=>ctx.fillText(t,60,65+i*65));
+    const dt=new DataTransfer();dt.items.add(new File([await new Promise(r=>cv.toBlob(r))],'参考答案.png',{type:'image/png'}));
+    document.querySelector('[data-slot=answer]').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true}));
+  })()`);
+  await until('!!document.querySelector("[data-slot=answer] img")');
+  await screen('select-exam');
+  await click('ref:next');
+  assert.deepEqual(picks,[0]);
+  const paper=await platform.call('preview');
+  send(paper);
+  await click('capture');
+  await until('!!document.querySelector("#ref-allow")');
+  assert.equal(await js('modal.querySelectorAll(".ref-images img").length'),2);
+  await set('[data-choose=engine]',live?'doubao':'codebuddy');
+  await set('[data-choose=model]','DeepSeek V4.1 Flash');
+  await set('[data-choose=effort]','high');
+  assert.ok(await js(`modal.querySelector('[data-cmd="ref:next"]').disabled`));
+  await js('$("#ref-allow").click()');
+  await screen('materials-filled');
+  await click('ref:next');
+  console.log('Generating',live?'Doubao':'offline');
+  await until('!!$(".ref-review")||!!$("#ref-error")?.textContent',255000);
+  if(await js('!!$("#ref-error")?.textContent'))throw Error(await js('$("#ref-error").textContent'));
+  if(!live)assert.ok(await js('document.querySelectorAll(".ref-review .katex").length>=3'));
+  await screen('criteria-preview');
+  await click('ref:view:answer:0');await until('!!$(".ref-preview")');await click('ref:back');
+  assert.equal(await js('J().answer'),'');
+  await click('ref:confirm');
+  await until('!!$("#consent")');
+  assert.equal(await js('J().criteria.reduce((n,x)=>n+x.points,0)'),10);
+  assert.equal(await js('J().criteria.length'),2);
+  assert.ok(await js(`modal.querySelector('[data-cmd="start:full"]').disabled`));
+  assert.ok(platform.events.every(e=>e==='hasReadList'));
+  console.log('Before approval',JSON.stringify(platform.events),JSON.stringify(await js('J().criteria')));
+  await screen('approval');
+  await click('close');
+  await screen('ready');
+  if(!live){
+    const old=await js('use("review",{mode:"full",job:J(),settings:C()})');
+    await js('set("settings.batch",6);save(true)');
+    const stale=await js('desk.call("start",{id:d().id,review:'+JSON.stringify(old)+',mode:"full",ok:true})');
+    assert.match(stale.error,/重新核对/);
+    assert.ok(platform.events.every(e=>e==='hasReadList'));
+  }
+  if(!live){
+    win.setContentSize(965,675);await click('ref:open');await screen('materials-compact');
+    await click('close');win.setContentSize(1360,910);
+    await click('run:trial');await js('$("#consent").click()');await click('start:trial');
+    await until('!busy()&&!!d().lastRun',30000);
+    assert.equal(await js('d().trials.length'),5);
+    assert.equal(platform.marks.length,0);
+    await click('go:rubric');
+  }
+  await click('run:full');
+  await js('$("#consent").click()');await click('start:full');
+  await until('!busy()&&d().lastRun?.mode==="full"',360000);
+  if(!await js('d().lastRun.ok'))throw Error(await js('d().lastRun.error'));
+  assert.equal(await js('d().checked'),platform.state.blockList[0].totalCount);
+  assert.ok(await js('!!d().audit?.rows.length'));
+  assert.equal(platform.events.filter(x=>x==='uploadManyResult').length,1);
+  assert.equal(platform.events.at(-1),'hasReadList');
+  console.log('OK flow',JSON.stringify(platform.marks),JSON.stringify(platform.events));
+  await screen('checked');
+}

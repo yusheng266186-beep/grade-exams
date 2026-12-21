@@ -1,0 +1,28 @@
+html:has(#login .login_box),body:has(#login .login_box),#login:has(.login_box),#login .yunplat,#login .login_index{
+  min-width:0!important;min-height:0!important;width:100%!important;height:100%!important;overflow:hidden!important;margin:0!important;background:#f9fcff!important}
+#login:has(.login_box) :is(.background_img,.cancatUs,.download_client,.logo_img,.left_img,.left_img2,.swiper-pagination,.screen_second,.screen_third,.swiper-container-v:not(:has(.login_box))){display:none!important}
+#login .swiper-container-h:has(.login_box),#login .swiper-wrapper:has(.login_box),#login .swiper-slide:has(.login_box){
+  transform:none!important;width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;position:static!important;background:#f9fcff!important;overflow:visible!important}
+#login .login_box{
+  box-sizing:border-box!important;display:flex!important;position:fixed!important;inset:0!important;width:100%!important;height:100%!important;min-height:0!important;
+  align-items:center!important;justify-content:center!important;transform:none!important;overflow:auto!important;background:none!important;margin:0!important;padding:0!important;box-shadow:none!important;z-index:20!important}
+#login .loginbox{position:relative!important;inset:auto!important;width:350px!important;height:auto!important;min-height:440px!important;margin:0!important;transform:none!important;background:none!important;box-shadow:none!important;float:none!important;border:none!important}
+#login .ivu-tabs{overflow:hidden!important;max-width:100%!important}
+#login .loginbox .ivu-tabs-nav .ivu-tabs-tab{color:#6c899e;font-weight:500!important;font-size:17px!important}
+#login .loginbox .ivu-tabs-nav .ivu-tabs-tab-active{color:#265575!important}
+#login .loginbox .ivu-tabs-bar{border-color:#d7e4ed!important}
+#login .loginbox :is(.style_class,.passwordBox,.codeLoginTips,.ivu-checkbox-wrapper){color:#536f86!important;font-size:14px!important}
+#login .loginbox .ivu-input{background:#fff!important;font-size:14px!important}
+#login #loginbtn{min-height:38px!important;font-weight:500!important}
+#login .loginbox a{color:#315d80!important}
+#login .loginbox #weixin_qr_code_html{background:#fff!important;border-radius:14px}
+#login :is(.ivu-modal,.ivu-modal-wrap,.ivu-message,.ivu-notice){max-width:100vw!important}
+#login .login_box img{max-width:100%}
+
+#login .login_box>div:not(.loginbox):has(>a+a),#login .footerIndex{display:none!important}
+#login .loginbox{flex:none!important;margin-inline:auto!important;padding-top:25px!important}
+#login .loginbox .ivu-tabs-tabpane{box-sizing:border-box!important}
+#login .ivu-modal-wrap .ivu-modal{width:min(400px,96vw)!important;top:6vh!important}
+#login .ivu-modal-content{max-height:88vh!important;overflow:auto!important}
+#login :is(.ivu-form-item-error-tip,.ivu-message-notice-content){line-height:1.5!important;white-space:normal!important}
+#login .loginbox .ivu-tabs-tabpane:has(input[placeholder*="验证码"]) .ivu-input{font-size:14px!important}

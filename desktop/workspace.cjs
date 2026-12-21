@@ -62,7 +62,7 @@ function bindOnline(dir,pv) {
     Object.assign(job,{question:pv.question,block:pv.block,maxScore:pv.maxScore,step:pv.hasHalfScores||pv.maxScore%1 ? 0.5:job.step});
     if (job.criteria.length===1 && !job.criteria[0].rule) job.criteria[0].points=pv.maxScore;
   } else ensure(job.question===pv.question && job.maxScore===pv.maxScore && job.block===pv.block,'题号、题块或满分不匹配。');
-  update(dir,{job,scope:pv.scope,binding:pv.binding,progress:{count:pv.count,total:pv.total}});
+  update(dir,{job,scope:pv.scope,binding:pv.binding,examKey:hex(pv.examKey)?pv.examKey:undefined,progress:{count:pv.count,total:pv.total}});
 }
 function saveJob(dir, job, settings, final=false) {
   const prev=metaFor(dir);

@@ -1,0 +1,17 @@
+/* Scoped to the platform's isolated view. Controls, verification challenges and business logic stay with the provider. */
+html,body{background:#f5f9fc!important;color:#294e68!important;font-family:'PingFang SC','Microsoft YaHei',system-ui,sans-serif!important}
+body{--primary-color:#315f82;--el-color-primary:#315f82;--el-color-primary-light-9:#eaf3fa;--el-text-color-primary:#294e68;--el-border-color:#d6e3ec;--el-border-radius-base:9px;--el-bg-color-page:#f4f8fc}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:#839eb660;border-radius:7px}
+:is(.ivu-btn,.el-button,.ant-btn,.ivu-input,.el-input__inner,.ivu-select-selection,.ant-input,.el-input__wrapper){border-radius:9px!important;font-family:inherit!important}
+:is(.ivu-btn-primary,.el-button--primary,.ant-btn-primary){background:#2d5b7e!important;border-color:#2d5b7e!important;color:white!important;box-shadow:0 5px 14px -9px #2d577899!important}
+:is(.ivu-btn-primary,.el-button--primary,.ant-btn-primary):hover{background:#37698f!important}
+:is(.ivu-card,.el-card,.ivu-modal-content,.el-dialog,.ant-modal-content,.ivu-select-dropdown,.el-popper,.ivu-table-wrapper,.el-table){border-radius:14px!important;border-color:#dbe8ef!important;box-shadow:0 9px 28px -20px #274c6c49!important}
+:is(.ivu-tabs-ink-bar,.ant-tabs-ink-bar,.el-tabs__active-bar,.ivu-page-item-active,.el-pager .is-active){background:#396889!important}
+:is(.el-tabs__item.is-active,.ivu-tabs-nav .ivu-tabs-tab-active,.ivu-tabs-nav .ivu-tabs-tab:hover,.ivu-menu-light.ivu-menu-vertical .ivu-menu-item-active:not(.ivu-menu-submenu),.ant-tabs-tab-active){color:#2c6087!important}
+:is(.ivu-table,.el-table,.ant-table) th{background:#eaf2f9!important;color:#45627a!important}
+:is(.ivu-table-row-hover,.el-table__row:hover,.ant-table-row:hover)>td{background-color:#f2f8fc!important}
+:is(.ivu-input,.ivu-select-selection,.el-input__inner,.ant-input){border-color:#bed1e080!important;box-shadow:inset 0 1px 3px #4b749105!important}
+:is(.ivu-input,.el-input__inner,.ant-input):focus{border-color:#78a3c1!important;box-shadow:0 0 0 3px #5588af1c!important}
+:is(.ivu-checkbox-checked .ivu-checkbox-inner,.ivu-radio-checked .ivu-radio-inner,.el-checkbox__input.is-checked .el-checkbox__inner){border-color:#325e82!important;background-color:#325e82!important}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}

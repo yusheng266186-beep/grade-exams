@@ -5,4 +5,4 @@ contextBridge.exposeInMainWorld('desk',{
   drop:(id,files)=>ipcRenderer.invoke('desk','drop',{id,paths:files.map(f=>webUtils.getPathForFile(f))}),
   listen:fn=>{ipcRenderer.on('desk-event',(_,e)=>fn(e));}
 });
-contextBridge.exposeInMainWorld('portalRoute',key=>ipcRenderer.invoke('portal',key));
+contextBridge.exposeInMainWorld('portalRoute',(key,args)=>ipcRenderer.invoke('portal',key,args));

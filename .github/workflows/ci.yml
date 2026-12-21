@@ -32,6 +32,9 @@ jobs:
 
       - name: Run unit test suite
         run: npm test
-      - name: Test the desktop grading flow against an offline platform fixture
+      - name: Install desktop document readers
         if: matrix.node-version == 22
-        run: node --test desktop/test/desktop.test.cjs
+        run: npm ci --prefix desktop --omit=dev --ignore-scripts --no-fund --no-audit
+      - name: Test reference materials and the offline desktop grading flow
+        if: matrix.node-version == 22
+        run: node --test desktop/test/desktop.test.cjs desktop/test/reference.test.cjs

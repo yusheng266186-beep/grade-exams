@@ -41,7 +41,14 @@ async function test(win) {
     if(problems.length)console.log('layout',name,problems);
   };
   await until('!!document.querySelector(".welcome")');
-  await delay(1000);await screen('home');
+  await until('modal.open&&modal.classList.contains("guide")');
+  await screen('first-guide');
+  await click('guide:5');await screen('concurrency-guide');await click('close');
+  await click('settings');await click('guide:0');await click('close');
+  await js('location.reload()');await delay(1200);
+  await until('!!document.querySelector(".welcome")');
+  assert.ok(!await js('modal.open'));
+  await screen('home');
   assert.equal(await js('document.title'),'自动阅卷');
   assert.equal(await js('document.querySelector(".school img").naturalWidth'),192);
   await click('about');
@@ -74,6 +81,8 @@ async function test(win) {
   assert.equal(await js('d().count'),76);
   assert.equal(await js('J().maxScore'),12);
   assert.ok(!await js('!!document.querySelector("[data-cmd=select]")'));
+  await until('modal.open&&modal.classList.contains("materials")');
+  await screen('materials');await click('close');
   await screen('linked');
   // Fill a complete online rubric. Only check the consent screen. Never press submit.
   const change=async(k,v)=>{
@@ -88,6 +97,8 @@ async function test(win) {
   await change('settings.engine','codebuddy');
   await change('settings.model','DeepSeek V4.1 Flash');
   await change('settings.effort','high');
+  await click('preset:0');
+  assert.equal(await js('C().lanes'),2);assert.equal(await js('C().chunk'),1);
   await change('settings.batch','2');
   assert.match(await js('document.getElementById("batchSummary").innerText'),/^2 份/);
   await until('document.getElementById("toast").hidden');

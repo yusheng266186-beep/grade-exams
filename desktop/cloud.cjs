@@ -1,6 +1,6 @@
 'use strict';
 const path=require('node:path');
-const {BrowserWindow,WebContentsView,session,ipcMain,app}=require('electron');
+const {WebContentsView,session,ipcMain,app}=require('electron');
 const fs=require('node:fs');
 const {allowed,onPaper}=require('../engine/platform.cjs');
 const windowIcon=process.platform==='win32'&&app.isPackaged?path.join(process.resourcesPath,'app.ico'):undefined;
@@ -21,8 +21,8 @@ const routes={
   more:['更多业务','home/index.html#/morefeatures','layout-grid']
 };
 const catalog=Object.fromEntries(Object.entries(routes).map(([key,[title,,icon]])=>[key,{title,icon}]));
-const partition='persist:jw-istudyway',windows=new Set();
-let host,view,configured=false,goBack,emit,active='login',started=false;
+const partition='persist:jw-istudyway';
+let host,view,configured=false,goBack,emit,started=false;
 let desk={connected:false,tasks:null,monitor:null,paper:null,loading:false};
 let resumeAfterLogin=false, busy=()=>false,watching=false,afterLogin=false;
 let destination='tasks';
@@ -51,7 +51,7 @@ function onRoute(c){
       const next=destination;
       destination='tasks';
       resumeAfterLogin=next==='tasks';
-      setTimeout(()=>{if(!c.isDestroyed()&&c.getURL().startsWith(base+'home/index.html')&&next!=='home')open(next);},650);
+      setTimeout(()=>{if(!c.isDestroyed()&&c.getURL().startsWith(base+'home/index.html')&&next!=='home')open(next,!visible);},650);
     }
   }
 }
@@ -70,101 +70,178 @@ function configure(){
   ses.on('will-download',(event,item)=>{
     const ext=path.extname(item.getFilename()).toLowerCase();
     if(!['.xlsx','.xls','.csv','.pdf','.png','.jpeg','.jpg','.zip','.docx','.doc','.pptx'].includes(ext)){
-      event.preventDefault();emit('notice','专窗只允许保存文档、图片和压缩包。');return;
+      event.preventDefault();emit('notice','平台内只允许保存文档、图片和压缩包。');return;
     }
     item.setSaveDialogOptions({title:'另存平台文件',defaultPath:path.basename(item.getFilename()),showOverwriteConfirmation:true});
   });
 }
 const prefs=()=>({partition,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,webSecurity:true,webviewTag:false});
-function protect(c){
-  const block=(e,url)=>{if(!trusted(url))e.preventDefault();};
-  c.on('will-navigate',block);c.on('will-redirect',block);
-  c.setWindowOpenHandler(({url})=>trusted(url)||url==='about:blank'?{action:'allow',overrideBrowserWindowOptions:{
-    width:1280,height:850,icon:windowIcon,autoHideMenuBar:true,title:'智慧教育云 · 自动阅卷',webPreferences:prefs()}}:{action:'deny'});
-  c.on('did-create-window',child=>{
-    windows.add(child);protect(child.webContents);
-    child.on('closed',()=>{windows.delete(child);sync()});
-  });
-  c.on('did-navigate',sync);c.on('did-navigate-in-page',sync);
-  c.on('did-finish-load',()=>{onRoute(c);refresh()});
-  c.on('did-fail-load',(_,code,msg,url,main)=>{if(main&&code!==-3){publish({loading:false});emit('notice','平台页面暂时无法加载，请检查网络后刷新。')}});
-}
+const style=fs.readFileSync(path.join(__dirname,'ui/cloud-theme.css'),'utf8');
+const signInStyle=fs.readFileSync(path.join(__dirname,'ui/cloud-login.css'),'utf8');
+const panes=new Map();
+let visible=false,selected,sequence=0,revision=0;
 function pages(){
-  const live=[...windows].filter(w=>!w.isDestroyed()).map(w=>w.webContents);
-  if(view&&!view.webContents.isDestroyed())live.unshift(view.webContents);
-  return live;
+  return [...panes.keys()].filter(c=>!c.isDestroyed());
+}
+function pageKey(url){
+  if(url.startsWith(base+'login/'))return 'login';
+  if(allowed(url))return 'paper';
+  return Object.entries(routes).find(([,r])=>url.split('?')[0]===base+r[1])?.[0]||'';
 }
 function sync(){
-  if(!view||!host||host.isDestroyed())return;
-  const c=view.webContents, url=c.getURL().split('?')[0];
-  const pair=Object.entries(routes).find(([,r])=>url===base+r[1]);
-  if(pair)active=pair[0];
-  else if(url.includes('/zhihuiyun/login/'))active='login';
-  const state={active,ready:pages().some(w=>allowed(w.getURL())),catalog};
-  host.webContents.send('desk-event',{type:'cloud',data:state});
-  emit('cloud',state);
+  if(!host||host.isDestroyed()||!emit)return;
+  const p=panes.get(selected);
+  const tabs=pages().map(c=>{
+    const entry=panes.get(c);
+    const key=pageKey(c.getURL())||entry.key;
+    return {id:entry.id,title:catalog[key]?.title||(key==='paper'?'题块评阅':'平台业务'),active:c===selected};
+  });
+  const key=p&&(!p.loading?pageKey(selected.getURL()):'')||p?.key;
+  const data={visible,revision:++revision,active:key,tabs,ready:pages().some(w=>allowed(w.getURL())),
+    loading:p?.loading,error:!!p?.error,login:key==='login',canBack:!!selected?.navigationHistory.canGoBack()};
+  for(const [c,entry] of panes)if(!c.isDestroyed()&&(c!==selected||!visible||entry.loading||entry.error))entry.view.setVisible(false);
+  emit('cloud',data);
+}
+function layout(b){
+  const p=panes.get(selected);
+  if(!p||p.loading||p.error||!visible||b.revision!==revision||!host||host.isDestroyed())return;
+  if(![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<80||b.height<80)return;
+  const ratio=host.webContents.getZoomFactor(),[w,h]=host.getContentSize();
+  const x=Math.max(0,Math.round(b.x*ratio)),y=Math.max(0,Math.round(b.y*ratio));
+  const width=Math.min(w-x,Math.round(b.width*ratio)),height=Math.min(h-y,Math.round(b.height*ratio));
+  if(width<80||height<80)return;
+  p.view.setBounds({x,y,width,height});
+  const isLogin=pageKey(selected.getURL())==='login';
+  selected.setZoomFactor(isLogin?Math.min(1.08,width/410,height/512):Math.min(1.05,width/1120));
+  p.view.setVisible(true);
+}
+function hide(capture=false){
+  visible=false;sync();
+  if(host&&!host.isDestroyed())host.webContents.focus();
+  if(capture)goBack(true);
+}
+function present(c){
+  if(!panes.has(c)||c.isDestroyed())return;
+  selected=c;visible=true;
+  if(host.isMinimized())host.restore();
+  host.show();host.focus();sync();
+}
+function removePane(c){
+  const p=panes.get(c);
+  if(!p)return;
+  panes.delete(c);
+  if(host&&!host.isDestroyed())host.contentView.removeChildView(p.view);
+  if(c===selected)selected=pages().at(-1);
+  if(!selected)visible=false;
+  if(view===p.view)view=null;
+  sync();
+}
+function createPane(options={},key='more'){
+  // Official popups retain their opener and session, but live inside this same window.
+  const webPreferences={...options.webPreferences,...prefs()};
+  delete webPreferences.preload;
+  const pane=new WebContentsView({webPreferences,...(options.webContents?{webContents:options.webContents}:{})});
+  const c=pane.webContents;
+  const p={id:++sequence,view:pane,key,loading:true};
+  panes.set(c,p);
+  pane.setVisible(false);pane.setBackgroundColor('#f9fcff');pane.setBorderRadius?.(16);
+  host.contentView.addChildView(pane);
+  const block=(e,url)=>{if(!trusted(url)&&url!=='about:blank')e.preventDefault();};
+  c.on('will-navigate',block);c.on('will-redirect',block);
+  c.setWindowOpenHandler(({url})=>{
+    if(!trusted(url)&&url!=='about:blank')return {action:'deny'};
+    if(!visible||busy())return {action:'deny'};
+    return {action:'allow',createWindow:opts=>{
+      const v=createPane(opts,pageKey(url)||'more');
+      present(v.webContents);
+      return v.webContents;
+    }};
+  });
+  c.once('destroyed',()=>removePane(c));
+  c.on('did-start-navigation',(_,url,inPage,mainFrame)=>{
+    if(!mainFrame||inPage||!panes.has(c))return;
+    p.epoch=(p.epoch||0)+1;p.loading=true;p.error=false;
+    p.key=pageKey(url)||p.key;
+    if(c===selected)sync();
+  });
+  c.on('did-navigate-in-page',(_,url,mainFrame)=>{
+    if(!mainFrame||!panes.has(c))return;
+    p.key=pageKey(url)||p.key;
+    onRoute(c);sync();refresh();
+  });
+  c.on('dom-ready',async()=>{
+    if(!panes.has(c))return;
+    const epoch=p.epoch;
+    const url=c.getURL();
+    if(!trusted(url))return;
+    try{
+      const login=pageKey(url)==='login';
+      await c.insertCSS(style+(login?'\n'+signInStyle:''),{cssOrigin:'user'});
+      if(c.isDestroyed()||p.epoch!==epoch)return;
+      p.key=pageKey(url)||p.key;p.loading=false;
+      sync();
+    }catch{if(p.epoch===epoch){p.error=true;p.loading=false;sync();}}
+  });
+  c.on('did-finish-load',()=>{if(panes.has(c)){onRoute(c);refresh();}});
+  c.on('did-fail-load',(_,code,msg,url,main)=>{if(main&&code!==-3&&panes.has(c)){p.loading=false;p.error=true;publish({loading:false});sync();}});
+  c.on('render-process-gone',()=>{if(panes.has(c)){p.error=true;p.loading=false;sync();}});
+  return pane;
 }
 function open(key='resume',background=false){
-  if(busy()&&key!=='resume'){
-    emit('notice','批阅进行中，请先完成或停止本次批阅再切换平台页面。');
-    goBack(false);return;
+  if(busy()){
+    emit('notice','任务进行中，请先完成或停止，再切换平台功能。');return;
   }
   configure();
   if(!started){started=true;setInterval(refresh,1800).unref();}
   if(key==='resume'){
-    const paper=[...windows].find(w=>allowed(w.webContents.getURL()));
-    if(paper){paper.show();paper.focus();return;}
+    const previous=pages().find(c=>allowed(c.getURL()))||selected||view?.webContents;
+    if(previous){present(previous);return;}
+    key=desk.connected?'tasks':'login';
   }
-  if(!host){
-    host=new BrowserWindow({width:1490,height:940,icon:windowIcon,show:false,minWidth:1050,minHeight:710,autoHideMenuBar:true,backgroundColor:'#eaf1f6',title:'智慧教育云 · 自动阅卷',webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,preload:path.join(__dirname,'preload.cjs')}});
-    const local=host.webContents;
-    local.on('will-navigate',e=>e.preventDefault()); local.setWindowOpenHandler(()=>({action:'deny'}));
-    local.once('did-finish-load',sync);
-    host.loadFile(path.join(__dirname,'ui','portal.html'));
-    view=new WebContentsView({webPreferences:prefs()});host.contentView.addChildView(view);
-    const layout=()=>{const [width,height]=host.getContentSize();const left=width<1230?156:185;
-      view.setBounds({x:left,y:48,width:width-left,height:height-48});view.webContents.setZoomFactor(Math.min(1,(width-left)/1070));};
-    host.on('resize',layout);layout();
-    const remote=view.webContents;
-    protect(remote);
-    host.on('close',event=>{event.preventDefault();host.hide();goBack(false)});
-    host.on('closed',()=>{host=null;view=null;if(!remote.isDestroyed())remote.close();publish({loading:false,paper:null})});
-    if(key==='resume')key=desk.connected?'tasks':'login';
+  if(!Object.hasOwn(routes,key))return;
+  if(!background&&!desk.connected&&key!=='login'){
+    destination=key;
+    key='login';
+  }else if(!background&&key==='login')destination='tasks';
+  if(key==='login')afterLogin=true;
+  if(key==='tasks'){
+    publish({loading:true});
+    setTimeout(()=>{if(desk.loading)publish({loading:false})},12000).unref();
   }
-  if(Object.hasOwn(routes,key)){
-    if(!background&&!desk.connected&&key!=='login'){
-      destination=key;
-      key='login';
-    }else if(!background&&key==='login')destination='tasks';
-    if(key==='login')afterLogin=true;
-    if(key==='tasks'){
-      publish({loading:true});
-      setTimeout(()=>{if(desk.loading)publish({loading:false})},12000).unref();
-    }
-    active=key;
-    view.webContents.loadURL(base+routes[key][1]).catch(()=>{});sync();
-  }
-  if(background)return;
-  if(host.isMinimized())host.restore();
-  host.show();host.focus();
+  if(!view||view.webContents.isDestroyed())view=createPane({},key);
+  selected=view.webContents;
+  const p=panes.get(selected);
+  p.key=key;p.error=false;
+  const url=base+routes[key][1];
+  // Reuse an active document, including any pending captcha or login challenge.
+  if((selected.getURL()!==url&&!(key==='login'&&pageKey(selected.getURL())==='login'))||selected.isCrashed()){
+    if(url.split('#')[0]!==selected.getURL().split('#')[0])p.loading=true;
+    selected.loadURL(url).catch(()=>{});
+  }else if(key==='tasks')refresh();
+  if(!background)present(selected);
+  else sync();
 }
-function register(send,back,isBusy) {
-  emit=send;goBack=back;busy=isBusy;
-  ipcMain.handle('portal',({sender,senderFrame},key)=>{
-    if(!host||sender!==host.webContents||senderFrame!==sender.mainFrame)return;
-    const c=view.webContents;
-    if(key==='state')sync();
-    else if(key==='work')goBack(false);
-    else if(busy()){goBack(false);emit('notice','批阅进行中，切换平台页面前请先停止批阅。');}
-    else if(key==='link')goBack(true);
+function register(send,back,isBusy,mainWindow){
+  emit=send;goBack=back;busy=isBusy;host=mainWindow;
+  ipcMain.handle('portal',({sender,senderFrame},key,body={})=>{
+    if(!host||host.isDestroyed()||sender!==host.webContents||senderFrame!==sender.mainFrame)return;
+    if(key==='layout'){layout(body);return;}
+    if(key==='work'){hide();return;}
+    if(key==='state'){sync();return;}
+    if(!selected||!visible||busy())return;
+    const c=selected;
+    if(key==='link')hide(true);
     else if(key==='back'&&c.navigationHistory.canGoBack())c.navigationHistory.goBack();
-    else if(key==='forward'&&c.navigationHistory.canGoForward())c.navigationHistory.goForward();
-    else if(key==='reload')c.reload();
-    else if(Object.hasOwn(routes,key))open(key);
+    else if(key==='reload'){const p=panes.get(c);p.error=false;p.loading=true;sync();c.reload();}
+    else if(key==='select'||key==='dismiss'){
+      const found=pages().find(x=>panes.get(x).id===body.id);
+      if(found&&key==='select')present(found);
+      else if(found&&found!==view?.webContents){removePane(found);found.close();}
+    }else if(Object.hasOwn(routes,key))open(key);
   });
 }
 function restore(){
-  if(fs.existsSync(flag())&&!host){
+  if(fs.existsSync(flag())&&!view){
     open('tasks',true);
     setTimeout(()=>{if(desk.loading)publish({loading:false})},12500).unref();
   }
@@ -173,7 +250,7 @@ async function page(op,arg={}){
   const hits=pages().filter(w=>allowed(w.getURL()));
   if(hits.length!==1)throw Error(hits.length?'请只保留一个目标题的阅卷页。':'请打开智慧教育云，登录后进入目标考试的普通单份批阅页。');
   const value=await hits[0].executeJavaScript('('+onPaper.toString()+')('+JSON.stringify(op)+','+JSON.stringify(arg)+')');
-  if(!value||typeof value!=='object')throw Error('专窗已断开，请重新核对。');
+  if(!value||typeof value!=='object')throw Error('平台内已断开，请重新核对。');
   if(value.error)throw Object.assign(Error(value.error),{notSent:!!value.notSent});
   if(['preview','info','history'].includes(op)&&![value.scope,value.binding].every(v=>/^[a-f0-9]{64}$/.test(v)))throw Error('读取平台信息失败。');
   return value;
@@ -223,18 +300,18 @@ const listed=(c,key)=>c.getURL().split('?')[0]===base+routes[key][1];
 async function readList(kind,quiet=false){
   if(!['tasks','monitor'].includes(kind))throw Error('请指定要同步的列表。');
   const target=pages().find(w=>listed(w,kind));
-  if(!target)throw Error('请先在专窗打开「'+routes[kind][0]+'」，选择学期和考试后再读取。');
+  if(!target)throw Error('请先在平台中打开「'+routes[kind][0]+'」，选择学期和考试后再读取。');
   const rows=await target.executeJavaScript('('+visibleRows.toString()+')('+JSON.stringify(kind)+')');
   if(rows==='expired'){
     resetSession();
-    if(target===view?.webContents&&listed(target,kind))open('login',!host.isVisible());
+    if(target===view?.webContents&&listed(target,kind))open('login',!visible);
     if(!quiet)throw Error('智慧教育云登录已过期，请重新登录。');
     return [];
   }
   if(target.isDestroyed()||!listed(target,kind))return [];
   if(rows==='empty'){
     publish({[kind]:[],loading:false,connected:true});
-    if(kind==='tasks'&&resumeAfterLogin&&!busy()){resumeAfterLogin=false;if(host?.isFocused())goBack(false);}
+    if(kind==='tasks'&&resumeAfterLogin&&!busy()){resumeAfterLogin=false;if(visible)hide();}
     return [];
   }
   if(!Array.isArray(rows))return [];
@@ -242,8 +319,8 @@ async function readList(kind,quiet=false){
     if(!fs.existsSync(flag()))fs.writeFileSync(flag(),'resume',{mode:0o600});
     const wasLoading=desk.loading;
     publish({[kind]:rows,connected:true,loading:false});
-    if(kind==="tasks" && wasLoading && resumeAfterLogin && !busy()){resumeAfterLogin=false;if(host?.isFocused())goBack(false);}
-  }else if(!quiet)throw Error('当前页面没有可读取的数据。请检查筛选条件，或在专窗直接查看。');
+    if(kind==="tasks" && wasLoading && resumeAfterLogin && !busy()){resumeAfterLogin=false;if(visible)hide();}
+  }else if(!quiet)throw Error('当前页面没有可读取的数据。请检查筛选条件，或在平台内直接查看。');
   return rows;
 }
 async function refresh(){
@@ -264,7 +341,7 @@ async function refresh(){
       if(pv.binding===located.binding){
         const paper={scope:pv.scope,binding:pv.binding,exam:pv.exam,question:pv.question,block:pv.block,maxScore:pv.maxScore,count:pv.count,total:pv.total};
         publish({paper,connected:true});
-        if(BrowserWindow.getFocusedWindow() && !busy())goBack(false);
+        if(visible&&!busy())hide();
       }
     }
   }catch{
@@ -275,9 +352,9 @@ async function pick(index){
   const info=desk.tasks?.[index];
   if(!info)throw Error('任务列表已变，请重新同步。');
   if(busy())throw Error('批阅进行中，请先停止或完成本次批阅。');
-  if(!host||!listed(view.webContents,'tasks'))open('tasks');
+  if(!view||!listed(view.webContents,'tasks'))open('tasks');
   const c=view.webContents;
-  host.show();host.focus();
+  present(c);
   for(let attempt=0;attempt<22;attempt++){
     if(!c.isDestroyed()&&listed(c,'tasks')&&!c.isLoadingMainFrame()){
       const visible=await c.executeJavaScript('('+bringTaskIntoView.toString()+')('+JSON.stringify(info[0])+')');
@@ -292,12 +369,13 @@ function updateProgress(binding,progress){
   if(binding&&desk.paper?.binding===binding)publish({paper:{...desk.paper,...progress}});
 }
 function close(){
-  for(const win of windows)win.destroy();
-  host?.destroy();
+  visible=false;
+  for(const c of pages()){removePane(c);c.close();}
+  view=selected=null;
 }
 async function clear(){
   close();resetSession();destination='tasks';afterLogin=false;
   const ses=session.fromPartition(partition);
   await ses.clearStorageData();await ses.clearCache();
 }
-module.exports={open,page,clear,close,register,catalog,readList,visibleRows,restore,pick,updateProgress,windowIcon,state:()=>desk};
+module.exports={open,page,clear,close,register,catalog,readList,visibleRows,restore,pick,hide,updateProgress,windowIcon,state:()=>desk};

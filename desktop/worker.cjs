@@ -42,7 +42,7 @@ async function execute({dir:home,mode,ack},rpc,stop,notify=()=>{}) {
     return result;
   };
   if(mode==='calibrate'){
-    ws.ensure(online && data.binding,'请在专窗进入题目，并先读取题目。');
+    ws.ensure(online && data.binding,'请在平台中进入题目，并先读取题目。');
     return runCalibrate({page:request},{calibrateCount:6},home);
   }
   const file=path.join(home,'job.json'), job=load(file), jobHash=identity(job);

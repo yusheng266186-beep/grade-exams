@@ -6,6 +6,7 @@ const ws=require('./workspace.cjs'), cloud=require('./cloud.cjs'),demo=require('
 const {operations,rating}=require('./worker.cjs');
 const {identity,load}=require('../engine/policy.cjs');
 const {save}=require('../engine/records.cjs');
+const {fingerprint}=require('./rubric-agent.cjs');
 const {version}=require('./package.json');
 const isMac=process.platform==='darwin';
 const rt=app.isPackaged?path.join(process.resourcesPath,'runtime'):process.env.JW_CLI_ROOT||path.resolve(__dirname,'build/.cache/darwin-arm64');
@@ -38,6 +39,40 @@ function launch(script,args,cwd){
   ws.ensure(fs.existsSync(node),'未找到内置 Node，请重新安装。');
   return fork(path.join(__dirname,script),args,{execPath:node,execArgv:[],cwd,env:env(),silent:true,windowsHide:true,serialization:'json'});
 }
+let preparation=null;
+async function prepareMaterials(type,data){
+  ws.ensure(!preparation&&!login&&!active,'请先结束当前任务或服务登录。');
+  const proc=launch('rubric-agent.cjs',[],app.getPath('temp'));
+  const task=preparation={proc,type};
+  const blocker=powerSaveBlocker.start('prevent-app-suspension');
+  const timer=setTimeout(()=>{task.timeout=true;proc.kill();},type==='parse'?60000:265000);
+  proc.stderr.resume();proc.stdout.resume();
+  try{
+    return await new Promise((resolve,reject)=>{
+      let reply;
+      proc.once('message',message=>{reply=message;});
+      proc.on('error',()=>{reply={error:'无法运行材料处理程序，请检查安装包。'};});
+      proc.once('close',()=>{
+        if(task.cancelled)return reject(Error('已取消，原细则保留。'));
+        if(task.timeout)return reject(Error('处理超时，请减少选中页数后再试。'));
+        if(reply?.value)return resolve(reply.value);
+        reject(Error(reply?.error||'处理未完成，请检查文件格式或服务登录状态。'));
+      });
+      proc.send({type,data});
+    });
+  }finally{
+    clearTimeout(timer);
+    if(powerSaveBlocker.isStarted(blocker))powerSaveBlocker.stop(blocker);
+    preparation=null;
+    if(quitting)app.quit();
+  }
+}
+function cancelMaterials(){
+  if(!preparation)return;
+  preparation.cancelled=true;
+  if(preparation.type==='parse')preparation.proc.kill();
+  else if(preparation.proc.connected)preparation.proc.send({type:'stop'});
+}
 function endLogin(){
   const proc=login;login=null;
   if(proc?.connected){
@@ -45,21 +80,21 @@ function endLogin(){
     setTimeout(()=>{if(proc.exitCode==null)proc.kill();},1800).unref();
   }
 }
-function auth(engine){
+function auth(engine,terminal=false){
   ws.ensure(['doubao','codebuddy'].includes(engine),'请选择服务。');
   ws.ensure(!login&&!active,'请先结束当前任务。');
   const cwd=path.join(app.getPath('userData'),'account');ws.mkdir(cwd);
-  const proc=launch('auth.cjs',[engine],cwd);login=proc;
-  proc.on('message',text=>{if(proc===login)send('terminal',text);});
+  const proc=launch('auth.cjs',[engine,terminal?'terminal':'image'],cwd);login=proc;
+  proc.on('message',text=>{if(proc===login){if(typeof text==='string')send('terminal',text);else if(text?.qr)send('loginQr',text.qr);}});
   proc.on('error',e=>send('notice',e.message));
   proc.stderr.on('data',()=>{});
   proc.on('close',code=>{if(proc===login){login=null;send('authEnd',code);}});
 }
-function run(dir,mode,ok){
+function run(dir,mode,ok,review){
   ws.ensure(!active&&!login&&operations.includes(mode),'请先结束进行中的任务。');
   const data=ws.metaFor(dir);
   if(rating.includes(mode)||['check','probe'].includes(mode)){
-    ws.ensure(ok===true,'请核对任务后确认。');
+    ws.ensure(ok===true&&review===identity({id:data.id,mode,stamp:fingerprint(data)}),'当前任务或细则已变，请重新核对后确认。');
     ws.validateOptions(data.settings,data.kind!=='demo');
   }
   const proc=launch('worker.cjs',[],dir);
@@ -174,11 +209,28 @@ async function call(op,b){
     case 'authClose':endLogin();return;
     case 'answer':if(active?.question?.id===b.token&&active.proc.connected){active.question=null;active.proc.send({type:'reply',id:b.token,value:String(b.value||'')});}return;
     case 'stop':stop();return;
+    case 'cancelMaterials':cancelMaterials();return;
+    case 'review':{
+      const meta=ws.metaFor(dir);
+      ws.ensure(identity({job:['probe','check','calibrate'].includes(b.mode)?meta.job:b.job,settings:b.settings})===identity({job:meta.job,settings:meta.settings}),'当前设置与已保存的细则不一致，请重新核对。');
+      return identity({id:meta.id,mode:b.mode,stamp:fingerprint(meta)});
+    }
   }
   ws.ensure(!active&&!changing,'当前任务进行中，请稍候。');
   changing=true;
   try{
     switch(op){
+      case 'parseReference':return await prepareMaterials('parse',b);
+      case 'generateRubric':{
+        const data=ws.metaFor(dir);
+        ws.ensure(data.kind==='istudyway'&&data.binding&&data.binding===b.binding&&b.allowed===true,'请关联本题并确认使用所选材料。');
+        const snapshot=ws.snapshot(dir);
+        ws.ensure(!snapshot.rows.length&&!snapshot.pendingCount&&!snapshot.audit&&!snapshot.revision,'已有正式批阅记录，请在原细则中使用变更回评。');
+        const stamp=fingerprint(data);
+        const result=await prepareMaterials('generate',{dir,stamp,input:b.input});
+        ws.ensure(fingerprint(ws.metaFor(dir))===stamp,'作业已更改，请重新生成。');
+        return result;
+      }
       case 'create':{
         ws.ensure(['local','istudyway','demo'].includes(b.kind),'未知作业类型。');
         const d=b.kind==='demo'?demo.create(root):ws.init(root,b.kind);
@@ -210,7 +262,7 @@ async function call(op,b){
         const res=await dialog.showMessageBox(main,{type:'warning',message:'移至废纸篓或回收站？',detail:m.exam+' 的作业副本、细则和本地记录都会移走，原始文件与平台成绩保持不变。',buttons:['取消','移走作业'],cancelId:0,defaultId:0});
         if(res.response===1){await shell.trashItem(dir);return true;}return false;
       }
-      case 'auth':auth(b.engine);return;
+      case 'auth':auth(b.engine,b.terminal===true);return;
       case 'clearCloud':await cloud.clear();return;
       case 'cloudList':return cloud.readList(b.kind);
       case 'capture':return capture(dir);
@@ -221,7 +273,7 @@ async function call(op,b){
         const resp=await cloud.page('fetchImage',{binding,scope,id:b.paper,target:{question,block,maxScore,step}});
         return resp.pngs;
       }
-      case 'start':run(dir,b.mode,b.ok);return;
+      case 'start':run(dir,b.mode,b.ok,b.review);return;
       default:throw Error('不支持的操作。');
     }
   }finally{changing=false;}
@@ -239,17 +291,17 @@ function start(){
     if(e.sender!==main.webContents||e.senderFrame!==main.webContents.mainFrame)throw Error('无权访问。');
     try{return {value:await call(op,b)}} catch(err){return {error:err.message};}
   });
-  cloud.register(send,captureNow=>{toFront();if(captureNow)send('capture')},()=>!!active);
+  cloud.register(send,captureNow=>{toFront();if(captureNow)send('capture')},()=>!!active||!!preparation||!!login,main);
   Menu.setApplicationMenu(Menu.buildFromTemplate([...(isMac?[{role:'appMenu'}]:[]),
-    {label:'文件',submenu:[{label:'返回工作台',accelerator:'CmdOrCtrl+1',click:toFront},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>cloud.open()},{type:'separator'},{role:'close',label:'关闭窗口'}]},
+    {label:'文件',submenu:[{label:'返回工作台',accelerator:'CmdOrCtrl+1',click:()=>{cloud.hide();toFront();}},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>{if(!login&&!preparation)send('showCloud');}},{type:'separator'},{role:'close',label:'关闭窗口'}]},
     {label:'编辑',submenu:['undo','redo','cut','copy','paste','selectAll'].map(role=>({role}))},
     {label:'视图',submenu:['resetZoom','zoomIn','zoomOut','togglefullscreen'].map(role=>({role}))},{role:'windowMenu'}]));
   main.once('ready-to-show',()=>{main.show();cloud.restore()});
   main.on('close',async e=>{
-    if(active){
+    if(active||preparation){
       e.preventDefault();if(inDialog)return;inDialog=true;
-      const res=await dialog.showMessageBox(main,{message:'任务仍在进行',detail:'停止后请核对已经发出的提交。',buttons:['继续运行','停止并退出'],cancelId:0,defaultId:0});
-      inDialog=false;if(res.response===1){quitting=true;if(active)stop();else app.quit();}
+      const res=await dialog.showMessageBox(main,{message:'任务仍在进行',detail:preparation?'中止材料处理将丢弃本次生成结果。':'停止后请核对已经发出的提交。',buttons:['继续运行','停止并退出'],cancelId:0,defaultId:0});
+      inDialog=false;if(res.response===1){quitting=true;if(active)stop();else if(preparation)cancelMaterials();else app.quit();}
     }else{endLogin();cloud.close();}
   });
   main.on('closed',()=>app.quit());
