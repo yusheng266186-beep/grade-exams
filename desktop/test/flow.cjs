@@ -27,6 +27,15 @@ if(!live){
         {reply:'抽查三成，先看不同分数段的答卷。',action:'configure',settings:{rate:30}};
       send({type:'result',session_id:require('node:crypto').randomUUID(),result:JSON.stringify(result)});process.exit(0);
     }
+    const pages=fs.readdirSync('.').filter(f=>f.startsWith('sheet-')).sort();
+    if(pages.length){
+      for(const f of pages){
+        fs.readFileSync(f);
+        send({type:'assistant',message:{content:[{type:'tool_use',id:f,name:'ViewImage',input:{image_path:f}}]}});
+        send({type:'user',message:{content:[{type:'tool_result',tool_use_id:f,is_error:false}]}});
+      }
+      send({type:'result',session_id:require('node:crypto').randomUUID(),result:JSON.stringify({reply:'已对照模拟答卷，建议检查配方步骤。',action:'none'})});process.exit(0);
+    }
     const req=fs.existsSync('request.json')?JSON.parse(fs.readFileSync('request.json')):null;
     if(process.argv.includes('--version')){console.log('offline fixture');process.exit(0);}
     const probe=!req&&fs.existsSync('01.png');
@@ -213,6 +222,35 @@ async function run(win,c){
     assert.equal(await js('C().trialCount'),10);
     await screen('assistant-compact');
     await click('assistant:clear');win.setContentSize(1360,910);
+    const originalEvents=platform.events.length;
+    await set('#assistText','请读试评第 3 份第 1 页，为什么两次评分有分差？');await click('assistant:send');
+    await until('!!$("#readerContent img")');
+    assert.ok(await js('$("#readerStatus").innerText.includes("第 3 份")&&$("#readerKind").value==="trial"'));
+    assert.ok(await js('$("#readerNotes").checked'));await screen('assistant-reader');
+    await js('document.querySelector("[data-read=attach]").click()');await until('!$("#assistFiles").hidden');
+    await click('assistant:ask');await until('!!$("#assistantConfirm")');
+    assert.match(await js('$("#assistantConfirm").innerText'),/试评第 3 份.*含评分和评语/);
+    await screen('assistant-consent');await js('document.querySelector("[data-no]").click()');
+    await until('!$("#assistantConfirm")&&!$("#assistFiles").hidden');
+    await click('assistant:ask');await until('!!$("#assistantConfirm")');
+    await js('document.querySelector("[data-yes]").click()');
+    await until('$("#assistLog").innerText.includes("已读取 1 页")');
+    assert.ok(await js('$("#assistFiles").hidden&&$("#assistLog").innerText.includes("对照模拟答卷")'));
+    assert.equal(platform.events.length,originalEvents);
+    await click('assistant:quick:more');await js('$("#assistLog details summary").click()');
+    await screen('assistant-actions');
+    await click('assistant:feature:file');await until('!!$("#readerFile")');
+    await set('#readerRange','2');
+    await js(`(()=>{
+      const dt=new DataTransfer();
+      dt.items.add(new File([Uint8Array.fromBase64('${samplePdf()}')],'教师试题.pdf',{type:'application/pdf'}));
+      const f=document.querySelector('#readerFile');f.files=dt.files;f.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await until('!!$("#readerContent img")');
+    assert.match(await js('$("#readerContent").innerText'),/第 2 页/);
+    await js('$("#readerTeacher").click();document.querySelector("[data-read=attach]").click()');await until('!$("#assistFiles").hidden');
+    assert.match(await js('$("#assistFiles").innerText'),/第 2 页/);
+    await click('assistant:clear');
     const before=historyReads;
     historyFaults=1;await set('#assistText','重连平台');await click('assistant:send');
     await until('modal.innerText.includes("按最近一次同步")');
@@ -273,7 +311,9 @@ async function run(win,c){
     assert.ok(await js('Array.from(modal.querySelectorAll(".sheet-grid,.dialog-main,.dialog-foot,#sheetNotes")).every(e=>e.scrollWidth<=e.clientWidth+1)'));
     await click('close');await click('detail:0');
     await until('!!$("#sheetImage img")&&!!$("#sheetNotes .grade-note")');
-    await click('close');
+    await click('askSheet');await until('!!$("#readerContent img")');
+    assert.equal(await js('$("#readerKind").value'),'formal');await screen('assistant-reader-compact');
+    await js('document.querySelector("[data-read=cancel]").click()');await click('close');
     assert.equal(await js('!!sheetReader'),false);
     assert.equal(platform.marks.length,4);
     assert.equal(platform.events.at(-1),'hasReadList');

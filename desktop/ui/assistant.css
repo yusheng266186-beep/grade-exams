@@ -31,3 +31,28 @@
 @media(prefers-reduced-motion:reduce){.assist-msg:last-child{animation:none}}
 .calm .assist-msg:last-child{animation:none}
 .assist-choose{display:flex;align-items:center;gap:9px}
+
+#assistFiles{display:grid;gap:3px;max-height:90px;overflow:auto}
+#assistFiles>div{display:flex;align-items:center;justify-content:space-between;background:#e1effa;border-radius:10px;padding-inline:10px;color:var(--navy);font-size:13px}
+#assistFiles .icon{min-height:28px;height:28px}
+.assist-map{margin-top:10px}
+.assist-map details{padding:8px 0;border-top:1px solid var(--line)}
+.assist-map summary,#assistantReader summary{color:var(--navy);cursor:pointer}
+.assist-map details:last-child{padding-bottom:0}
+.assist-quick button{padding-inline:9px}
+#assistantReader .dialog-main{padding-top:12px;overscroll-behavior:contain;scroll-padding-top:76px}
+.reader-pick{display:flex;align-items:flex-end;gap:12px;position:sticky;top:-12px;z-index:2;background:#f1f7fb;padding-block:10px;border-bottom:1px solid var(--line)}
+.reader-pick label{flex:1 1 0;min-width:0}
+#readerStatus{margin:12px 0;min-height:22px}
+.reader-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;margin-top:14px}
+.reader-grid section{padding:12px;border-radius:15px;background:#ffffffc7;min-width:0}
+.reader-grid section.enlarged{grid-column:1/-1}
+.reader-grid label{overflow-wrap:anywhere;line-height:1.6;font-size:14px;cursor:pointer}
+.reader-grid button{display:block;padding:0;cursor:zoom-in;overflow:hidden;margin-top:10px;border-radius:9px;width:100%;height:258px}
+.reader-grid button img{height:100%;width:100%;object-fit:contain;display:block}
+.reader-grid .enlarged button{height:auto;cursor:zoom-out}
+.reader-grid .enlarged img{height:auto}
+.reader-checks{display:flex;align-items:center;gap:13px;flex-wrap:wrap;font-size:13px}
+.reader-text{max-height:32vh;overflow:auto;background:#ffffff9f;border-radius:12px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:12px;user-select:text}
+#assistantConfirm ol{padding-left:22px;margin:13px 0}
+#assistantConfirm h3,#assistantConfirm li{overflow-wrap:anywhere}

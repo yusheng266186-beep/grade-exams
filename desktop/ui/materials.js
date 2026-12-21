@@ -172,15 +172,14 @@ const materials=(()=>{
   const dataUrl=file=>new Promise((resolve,reject)=>{
     const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('无法读取文件。'));r.readAsDataURL(file);
   });
-  async function readFiles(key,files){
-    const p=editor;
+  async function readFiles(key,files,p=editor,chat=false){
     if(!p||p.working||!files.length)return;
-    p.working='parse';p.error='';draw();
+    p.working='parse';p.error='';if(!chat)draw();
     const s=structuredClone(p[key]);
     try{
       if(files.length+s.names.length>16)throw Error('请精简文件，最多 16 个。');
       for(const file of files){
-        if(editor!==p||p.cancelled)return;
+        if(!chat&&editor!==p||p.cancelled)return;
         const ext=file.name.split('.').pop().toLowerCase();
         if(!file.size||file.size>40*1024*1024)throw Error('文件为空或超过 40 MB。');
         let part={};
@@ -291,5 +290,17 @@ const materials=(()=>{
     }
     p.error='';draw();
   }
-  return {action,banner,reviewBar,captured,reset};
+  async function forAssistant(key,files,range=''){
+    if(files){
+      const p=newSet();p.question.range=range;
+      await readFiles('question',files,p,true);
+      if(p.error)throw Error(p.error);
+      return p.question;
+    }
+    if(!sides.includes(key)||!d())throw Error('请先打开作业。');
+    if(current?.id===d().id&&ready(current[key]))return current[key];
+    const text=key==='question'?J().prompt:J().answer;
+    return {...blankSide(),text:text||''};
+  }
+  return {action,banner,reviewBar,captured,reset,forAssistant};
 })();

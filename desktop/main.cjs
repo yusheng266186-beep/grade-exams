@@ -49,13 +49,17 @@ async function chatRequest(dir,b){
   ws.ensure(!chat&&!login&&!preparation&&!changing,'请等上次操作结束。');
   ws.ensure(!active,'阅卷中请用本机指令查询进度，结束后再问模型。');
   const x=dir?ws.snapshot(dir):null;
-  const data={question:b.question,history:b.history,context:require('./assistant.cjs').context(x,b.include===true),
+  if(b.sources?.length){
+    ws.ensure(b.authorizePages===true,'请先确认所选原图和接收服务。');
+    if(b.sources.some(r=>!['question','answer','upload'].includes(r.kind)))ws.ensure(x&&x.kind!=='demo'&&['engine','model','effort'].every(k=>b[k]===x.settings[k]),'题目或评分服务已变化，请重新选择原卷。');
+  }
+  const data={question:b.question,history:b.history,sources:b.sources,authorizePages:b.authorizePages,context:require('./assistant.cjs').context(x,b.include===true),
     engine:b.engine,model:b.model,effort:b.effort};
   const proc=launch('assistant.cjs',[],app.getPath('temp'));
   const task=chat={proc};
   proc.stderr.resume();proc.stdout.resume();
-  const timer=setTimeout(()=>{if(chat===task)cancelChat();},100000);
-  const limit=setTimeout(()=>proc.kill(),105000);
+  const timer=setTimeout(()=>{if(chat===task)cancelChat();},b.sources?.length?250000:100000);
+  const limit=setTimeout(()=>proc.kill(),b.sources?.length?255000:105000);
   try{
     return await new Promise((resolve,reject)=>{
       let result;

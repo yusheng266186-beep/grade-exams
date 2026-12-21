@@ -662,6 +662,7 @@ function readSheets(start,blind){
   let index=start,serial=0,show=!blind;
   const stillHere=()=>sheetReader===reader&&modal.open&&jobId===d()?.id;
   const reader={
+    current:()=>list[index],
     async page(step){
       const next=index+step,r=list[next];
       if(!r||!stillHere())return;
@@ -710,7 +711,7 @@ function readSheets(start,blind){
   dialog('答卷原图',`<div class="sheet-grid"><section><div class="spread"><span class="sub" id="sheetInfo">原图</span>${viewMotion.zoomBar()}</div>
     <div class="paper-view" id="sheetImage" tabindex="0" aria-label="可滚动的答卷原图"></div></section><section id="sheetNotes" tabindex="0" aria-label="评分依据"></section></div>`,
     actions(btn('sheet:prev','上一份','chevron-left','small'),'<span id="sheetCount" aria-live="polite"></span>',btn('sheet:next','下一份','chevron-right','small'))+
-    actions(btn('sheet:toggle','显示评分','eye'),btn('close','完成','check','primary')),'sheet-reader',()=>{
+    actions(btn('askSheet','问助手','notebook-pen','small')+btn('sheet:toggle','显示评分','eye'),btn('close','完成','check','primary')),'sheet-reader',()=>{
       modal.removeEventListener('keydown',arrows);sheetReader=null;serial++;
       modal.replaceChildren();
     });
@@ -847,6 +848,7 @@ async function start(mode){
 async function command(cmd){
   const [action,arg]=cmd.split(':');
   switch(action){
+    case 'askSheet':return assistantUI.currentSheet();
     case 'assistant':return assistantUI.action(...cmd.split(':').slice(1));
     case 'portal':return window.portalRoute(arg,{id:Number(cmd.split(':')[2])});
     case 'ref':return materials.action(...cmd.split(':').slice(1));

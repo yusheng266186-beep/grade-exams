@@ -1,6 +1,7 @@
 'use strict';
 // A plan is inert data. Only the controls rendered for this specific plan may call the desktop commands.
 const assistantCore=(()=>{
+  const library=typeof module!=='undefined'?require('./assistant-library.js'):assistantLibrary;
   const guide=typeof module!=='undefined'?require('./advice.js'):advice;
   const options={
     engine:{doubao:'豆包 CLI',codebuddy:'CodeBuddy CLI'},effort:{high:'high',xhigh:'xhigh',max:'max'},
@@ -10,7 +11,7 @@ const assistantCore=(()=>{
   };
   const labels={engine:'评分服务',model:'模型',effort:'思考强度',batch:'每批份数',chunk:'每次看几份',lanes:'并发数',trialCount:'试评份数',
     rate:'抽查比例（%）',limit:'何时停',quantity:'目标或预留份数',merge:'两次评分',rounding:'取整',highShare:'高分占比（%）',thirdPair:'三评后合分',sentinel:'分项差异'};
-  const actions={
+  const actions={...library.actions,
     status:'查进度',recommend:'推荐配置',recovery:'处理失败',reference:'参考答案',configure:'调整设置',jobs:'切换任务',tasks:'同步考试',
     login:'平台登录',refresh:'刷新本题进度',verify:'核对提交',service:'模型登录',check:'测试识图',probe:'测试并发',
     trial:'试评',once:'正式批一批',full:'连续阅卷',stop:'停止当前任务',audit:'抽查',teacher:'逐份定分',revision:'按新标准重评',
@@ -21,8 +22,24 @@ const assistantCore=(()=>{
   const field=(key,value)=>options[key]?.[value]??value;
   function proposal(cfg,patch,models,locked=false){
     if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('请说清要修改的设置。');
-    const next={...cfg},allowed=Object.keys(labels);
+    const next={...cfg},allowed=Object.keys(labels),extras=[];
+    if(Object.hasOwn(patch,'auditAtLimit')){
+      if(typeof patch.auditAtLimit!=='boolean')throw Error('自动抽查请选开启或关闭。');
+      if(patch.auditAtLimit!==!!cfg.auditAtLimit)extras.push(['到达目标后抽查',cfg.auditAtLimit?'开':'关',patch.auditAtLimit?'开':'关']);
+      next.auditAtLimit=patch.auditAtLimit;
+    }
+    if(Object.hasOwn(patch,'auditRule')){
+      const r=patch.auditRule;
+      if(r!==null){
+        if(!r||typeof r!=='object'||Array.isArray(r)||!Object.keys(r).length||Object.keys(r).some(k=>!['merge','rounding','highShare','thirdPair','sentinel'].includes(k)))throw Error('抽查规则无效。');
+        const candidate=proposal({...cfg,...cfg.auditRule},r,models).next;
+        next.auditRule=Object.fromEntries(['merge','rounding','highShare','thirdPair','sentinel'].map(k=>[k,candidate[k]]));
+      }else delete next.auditRule;
+      const show=r=>!r?'跟随批阅':[field('merge',r.merge),...(r.merge==='weighted'?['高分占 '+r.highShare+'%']:[]),field('rounding',r.rounding),field('thirdPair',r.thirdPair),field('sentinel',r.sentinel)].join(' · ');
+      if(show(cfg.auditRule)!==show(next.auditRule))extras.push(['抽查规则',show(cfg.auditRule),show(next.auditRule)]);
+    }
     for(const [key,v] of Object.entries(patch)){
+      if(key==='auditAtLimit'||key==='auditRule')continue;
       if(!allowed.includes(key)||options[key]&&!Object.hasOwn(options[key],v)||!['string','number'].includes(typeof v))
         throw Error('这项设置无法直接应用，请到批阅设置里检查。');
       next[key]=v;
@@ -35,12 +52,22 @@ const assistantCore=(()=>{
     const changed=allowed.filter(k=>cfg[k]!==next[k]);
     if(locked&&changed.some(k=>!['lanes','chunk','batch','limit','quantity','trialCount','rate'].includes(k)))
       throw Error('本题已有成绩。调整模型或给分规则请先查看「按新标准重评」。');
-    return {patch:Object.fromEntries(changed.map(k=>[k,next[k]])),
-      changes:changed.map(k=>[labels[k],field(k,cfg[k])||String(cfg[k]??'未选'),field(k,next[k])]),next};
+    const changeset=Object.fromEntries(changed.map(k=>[k,next[k]]));
+    if(Object.hasOwn(patch,'auditAtLimit'))changeset.auditAtLimit=next.auditAtLimit;
+    if(Object.hasOwn(patch,'auditRule'))changeset.auditRule=next.auditRule||null;
+    return {patch:changeset,
+      changes:changed.map(k=>[labels[k],field(k,cfg[k])||String(cfg[k]??'未选'),field(k,next[k])]).concat(extras),next};
   }
   function parse(v,materials=false){
     if(!v||!Object.hasOwn(actions,v.action)||typeof v.action!=='string'||typeof v.reply!=='string'||!v.reply.trim())throw Error('没有看懂模型的回复，请换一种问法。');
     const p={reply:v.reply.trim().slice(0,3000),action:v.action};
+    if(['paper','details'].includes(p.action)){
+      if(Object.hasOwn(library.groups,v.group)&&typeof v.group==='string')p.group=v.group;
+      for(const k of ['number','page'])if(Object.hasOwn(v,k)){
+        if(!Number.isSafeInteger(v[k])||v[k]<1)throw Error('答卷序号和页码从 1 开始。');
+        p[k]=v[k];
+      }
+    }
     if(p.action==='configure')p.settings=v.settings;
     if(p.action==='reference'&&materials&&typeof v.reference==='string')p.reference=v.reference.trim().slice(0,6000);
     return p;
@@ -58,6 +85,7 @@ const assistantCore=(()=>{
       ['stop',/^(?:停止|暂停)(?:任务|批阅|阅卷)?$/],['audit',/^(?:开始|继续)?抽查$/],['teacher',/^回评$/]
     ];
     for(const [action,re] of patterns)if(re.test(t))return {action};
+    const request=library.match(t);if(request)return request;
     for(const [action,name] of Object.entries(actions))if(t===name)return {action};
     const parts=t.replace(/^(?:请|帮我|请帮我|把|将)+/,'').replace(/\s+(?=\d|份|%|％|路)/g,'').split(/[，,、；;。\s]+/).filter(Boolean),patch={};
     if(!parts.length)return null;

@@ -7,7 +7,7 @@
 <p align="center">选定智慧教育云考试，核对评分细则，先试评 10 到 20 份。根据实测结果选好配置后，再确认正式阅卷。</p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.8">v3.2.8 发布说明</a> ·
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.2.9">v3.2.9 发布说明</a> ·
   <a href="docs/guide.md">图解使用指南</a> ·
   <a href="desktop/README.md">桌面端操作说明</a> ·
   <a href="docs/cli.md">命令行手册</a> ·
@@ -18,12 +18,12 @@
 
 | 系统 | 安装包 | 安装方法 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.8/grade-exams-v3.2.8-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
-| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.8/grade-exams-v3.2.8-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
+| macOS 13 及以上 · Apple 芯片 | **[下载 Mac 版 · DMG](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.9/grade-exams-v3.2.9-macos-arm64.dmg)** | 打开磁盘映像，把「自动阅卷」拖进「应用程序」 |
+| Windows 10 / 11 · x64 | **[下载 Windows 版 · EXE](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.9/grade-exams-v3.2.9-windows-x64-setup.exe)** | 运行安装向导，从桌面或开始菜单打开 |
 
 两版均已内置浏览器、Node.js 24.22.3、豆包 CLI 2.40.2 和 CodeBuddy CLI 2.191.3。安装时可以离线，线上阅卷和模型评分需要联网并登录对应账号。
 
-Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.8/SHA256SUMS.txt)
+Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发布者签名。系统可能会提示核实开发者。[下载 SHA-256 校验值](https://github.com/yusheng266186-beep/grade-exams/releases/download/v3.2.9/SHA256SUMS.txt)
 
 ![“我的阅卷任务”界面，展示题块识别、已阅进度、考试筛选和继续批阅](docs/images/online-tasks.png)
 
@@ -40,12 +40,23 @@ Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发�
 
 第一次打开会显示[使用指南](docs/guide.md)。以后点「账号与设置 → 使用指南」就能再看。只想练习时，在「作业夹」点「体验样卷」，用 8 份虚构答卷熟悉操作。
 
+## 让助手看到试卷
+
+打开「阅卷助手」，输入「读试评第 3 份第 2 页」或「看已阅第 2 份」。也可从「成绩与复核」打开答卷，在原卷窗口点「问助手」。选卷时按试评、已阅、抽查等来源各自的原始顺序编号。可以选择多份卷、指定页，也可附上给分记录和评语。点「问模型」后仍能退回核对。确认服务、模型和页码后才发送。
+
+![选择原图和各次评分](docs/images/assistant-reader.png)
+
+- **看教师材料**　「读取试卷 → 上传文件」可选 PDF、DOCX、图片或文本。可先填 PDF 页码。勾选是教师材料后，可以让助手用原题与答案拟评分细则。题号、满分、分项合计、分值步长都需匹配，核对后写入草稿。
+- **看学生答卷**　本机保留的原图可直接预览。「平台已阅」会按绑定的教师、考试和题目只读查询。聊天不会重新领卷。原图只在老师选定并确认后交给模型。读取结果用于分析，不能触发程序操作。
+- **多页和隐私**　同一次提问可选最多 16 页图。程序逐页核验读取记录，未读完整会提示重试。原卷可能包含个人信息，请遵守学校的使用要求。助手只在临时目录放置本次所选页面，正常结束后清除。关闭对话会移除附件，阅卷工作台保存的原始记录不受影响。
+
 ## 用聊天安排阅卷
 
 点顶部「阅卷助手」，或按 **⌘ K / Ctrl K**。输入指令按回车，在本机处理。要问灵活的问题或拟参考答案，点「问模型」。助手使用当前所选的豆包或 CodeBuddy。
 
 | 你可以这样说 | 接下来会发生什么 |
 | --- | --- |
+| 分数概览、试评第 3 份评分详情 | 看平均分、分差较大的卷序、每项分值和已有评语 |
 | 查进度、刷新本题进度 | 看本机最新数字，或只读查询平台，不会重新领卷 |
 | 试评 12 份，每批 2 份，并发 4，批到 24 | 列出改动，确认后保存。24 是包含已阅份数的累计目标 |
 | 推荐配置、为什么没通过 | 看本轮分差、三评、用时和已验证结果。未测试的建议需复试 |
@@ -55,6 +66,10 @@ Mac 版使用本地签名，尚未经过 Apple 公证。Windows 版尚未做发�
 | 开始试评、连续阅卷、抽查、回评 | 打开对应步骤，发送答卷、提交成绩和改分仍须老师确认 |
 
 模型只提出建议，桌面端检查操作范围。问模型会发送问题、近期模型对话和必要统计，不自动附加原卷、学生答案或登录数据。请勿在聊天中填写学生信息或密码。限时批阅时可用本机指令查看进度、请求停止，结束后再咨询模型。
+
+点「全部操作」按阅卷流程查找入口，或查看[助手操作清单和权限范围](docs/assistant.md)。可以调整模型、思考强度、批量、给分和独立抽查规则，查看运行记录和导出报告。程序不开放终端、任意文件读写、登录密钥或源码修改。模型提议的操作须经过应用的参数校验，已提交的记录继续受原有回评规则约束。
+
+![按环节查看助手可用操作](docs/images/assistant-actions.png)
 
 ![在阅卷助手里查模拟任务进度和试评建议](docs/images/assistant.png)
 

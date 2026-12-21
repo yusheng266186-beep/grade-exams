@@ -314,8 +314,13 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
                   }
                 } catch {}
               }
+              if(/^assistant(?:_a\d+)?$/.test(tag)&&!readCalls.has(tid)){
+                otherTools.push('unselected page');
+                killProcessTree(child);
+              }
             } else if (tn) {
               otherTools.push(tn);
+              if(/^assistant(?:_a\d+)?$/.test(tag))killProcessTree(child);
             }
           } else if (bt === 'text' && blk.text) {
             assistantTexts.push(blk.text);

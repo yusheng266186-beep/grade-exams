@@ -50,12 +50,65 @@ test('only an inert validated proposal leaves the CLI process, directory removed
   const data={...cfg,question:'请帮我安排试评',context:context(x)};
   let tmp;
   const reply=res=>async(...args)=>{
-    tmp=args[1];assert.equal(args.at(-1).textOnly,true);assert.deepEqual(args[3],[]);
+    tmp=args[1];assert.equal(args.at(-1).textOnly,true);assert.equal(args.at(-1).maxRlRetries,1);assert.deepEqual(args[3],[]);
     return {rc:0,sessionId:'test',structured:{action:'configure',reply:'先试评',settings:{trialCount:15},command:'start:full'},...res};
   };
   assert.deepEqual(await answer(data,null,reply({})),{action:'configure',reply:'先试评',settings:{trialCount:15}});
   assert.ok(!fs.existsSync(tmp));
   await assert.rejects(answer(data,null,reply({otherTools:['Read']})),/额外工具/);
   await assert.rejects(answer(data,null,reply({errors:['timeout']})),/超时/);
+  await assert.rejects(answer(data,null,reply({rateLimited:true,rc:1})),/繁忙/);
   assert.ok(!fs.existsSync(tmp));
+});
+
+const lib=require('../ui/assistant-library.js');
+const {checkDraft}=require('../assistant.cjs');
+const picture='data:image/png;base64,'+fs.readFileSync(require('node:path').join(__dirname,'../sample/P01.png')).toString('base64');
+test('whole operation menu, sources, sheet numbers and page numbers are explicit',()=>{
+  const tools=lib.areas.flatMap(([,keys])=>keys.split(' '));
+  assert.equal(new Set(tools).size,tools.length);
+  assert.deepEqual(tools.sort(),Object.keys(core.actions).filter(k=>!['none','workflow'].includes(k)).sort());
+  assert.deepEqual(core.local('看试评第九份第 2 页'),{action:'paper',group:'trial',number:9,page:2});
+  assert.equal(core.local('读取原题').group,'question');
+  assert.equal(core.local('读抽查第 12 份评分详情').action,'details');
+  assert.equal(core.local('不要打开第三份'),null);
+  assert.throws(()=>core.parse({action:'paper',group:'trial',number:0,reply:'test'}));
+  const t=lib.summary([{result:{a:{total:27},b:{total:27}},score:27},{result:{a:{total:30},b:{total:37}},score:31}]);
+  assert.equal(t.mean,29);assert.equal(t.diffs[0].gap,7);assert.equal(t.diffs[0].number,2);
+});
+test('a second, independent audit rule can be previewed and reverted after grading',()=>{
+  const p=core.proposal(cfg,{auditAtLimit:true,auditRule:{merge:'weighted',highShare:75,rounding:'down'}},ws.models,true);
+  assert.equal(p.next.auditRule.highShare,75);assert.equal(p.next.merge,'balanced');assert.ok(p.next.auditAtLimit);
+  ws.validateOptions(p.next);
+  assert.throws(()=>core.proposal(cfg,{auditRule:{batch:3}},ws.models));
+  assert.throws(()=>core.proposal(cfg,{auditAtLimit:1},ws.models));
+  assert.equal(core.proposal(p.next,{auditRule:null},ws.models,true).next.auditRule,undefined);
+});
+test('sheet reading requires consent, exact pages and no extra program action',async()=>{
+  const data={...cfg,question:'查看这两页',context:context(x),sources:[{kind:'trial',number:3,title:'不要发送这个文件名',pages:[{page:1,src:picture},{page:3,src:picture}]}]};
+  let dir;
+  const fake=(missing=[],action='none')=>async(...args)=>{
+    dir=args[1];assert.ok(fs.existsSync(dir));
+    assert.deepEqual(args[3],['sheet-01.png','sheet-02.png']);assert.equal(args.at(-1).textOnly,false);
+    assert.doesNotMatch(args[2],/不要发送这个文件名/);assert.match(args[2],/"page":3/);
+    return {rc:0,sessionId:'mock',missing,readOk:2-missing.length,structured:{action,reply:'保留原分'}};
+  };
+  await assert.rejects(answer(data,null,fake()),/确认/);
+  data.authorizePages=true;
+  const reply=await answer(data,null,fake());
+  assert.equal(reply.pagesRead,2);assert.ok(!fs.existsSync(dir));
+  await assert.rejects(answer(data,null,fake(['sheet-02.png'])),/未成功读取/);
+  await assert.rejects(answer(data,null,fake([],'full')),/只允许分析/);
+  assert.ok(!fs.existsSync(dir));
+  data.sources[0].pages[1].src='file:///tmp/unapproved';
+  await assert.rejects(answer(data,null,fake()),/JPG/);
+});
+test('teacher drafts are matched to the question, allowed step, sum and existing records',()=>{
+  const ctx={question:'18',maxScore:4,step:1};
+  const value={question:'18',maxScore:4,prompt:'求 1+1',answer:'2',criteria:[{key:'答案',points:4,rule:'结果正确'}]};
+  assert.equal(checkDraft(value,ctx).criteria[0].points,4);
+  assert.equal(checkDraft({...value,question:'第 18 题',maxScore:'4分'},ctx).criteria[0].points,4);
+  assert.throws(()=>checkDraft(value,{...ctx,question:'19'}));
+  assert.throws(()=>checkDraft(value,{...ctx,checked:1}));
+  assert.throws(()=>checkDraft({...value,criteria:[{...value.criteria[0],points:3}]},ctx));
 });

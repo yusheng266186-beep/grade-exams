@@ -1,18 +1,18 @@
 'use strict';
 const assistantUI=(()=>{
-  const core=assistantCore;
-  const routes={tasks:'syncTasks',login:'cloud:login',guide:'guide:0',settings:'settings',run:'go:run',rubric:'go:rubric',source:'go:source',
+  const core=assistantCore,lib=assistantLibrary;
+  const routes={...lib.routes,tasks:'syncTasks',login:'cloud:login',guide:'guide:0',settings:'settings',run:'go:run',rubric:'go:rubric',source:'go:source',
     material:'ref:open',capture:'capture',rules:'rules',auditRules:'auditRules',history:'history',stop:'stop',
     exportTrial:'export:trial',exportScores:'export:formal',exportReport:'export:report'};
-  const modesAllowed=['trial','once','full','audit','teacher','revision','recalculate','verify','check','probe'];
-  const tabs={results:'trial',records:'formal',difference:'difference',review:'review'};
-  const common=['status','recommend','reference','recovery','more'];
-  const welcome=['tasks','jobs','login','service','guide'];
+  const modesAllowed=['calibrate','void','trial','once','full','audit','teacher','revision','recalculate','verify','check','probe'];
+  const tabs={pending:'pending',issues:'issue',results:'trial',records:'formal',difference:'difference',review:'review'};
+  const common=['paper','status','recommend','reference','recovery','more'];
+  const welcome=['file','tasks','jobs','login','service','more'];
   const chats=new Map();
   let session=null,serial=0,chatService='';
   const visible=s=>s===session&&modal.open&&modal.classList.contains('assistant')&&s.id===d()?.id;
   const taskName=()=>!d()?'还没有选择作业':(J().exam||'未命名作业')+(J().question?' · 第 '+J().question+' 题':'');
-  const choice=k=>core.actions[k]||({more:'更多操作',clear:'清空对话',doubao:'登录豆包',codebuddy:'登录 CodeBuddy',retry:'重新提问',apply:'确认应用',write:'替换参考答案草稿',connect:'重新连接平台',local:'在本机处理',open:'打开作业夹'})[k];
+  const choice=k=>core.actions[k]||({more:'全部操作',writeDraft:'写入细则草稿',clearPages:'移除材料',clear:'清空对话',doubao:'登录豆包',codebuddy:'登录 CodeBuddy',retry:'重新提问',apply:'确认应用',write:'替换参考答案草稿',connect:'重新连接平台',local:'在本机处理',open:'打开作业夹'})[k];
   function setup(){
     const c=d()?.settings;
     if(c&&env.models[c.engine]?.includes(c.model)&&advice.efforts(c.engine,c.model).includes(c.effort))return {engine:c.engine,model:c.model,effort:c.effort};
@@ -38,16 +38,17 @@ const assistantUI=(()=>{
     const choose=!sample()&&!busy()&&!env.models[d()?.settings?.engine]?.includes(d()?.settings?.model);
     const foot=`<div class="assist-quick">${(d()?common:welcome).map(k=>btn('assistant:quick:'+k,choice(k),'','small')).join('')}</div>
       ${choose?'<div class="assist-choose"><small>对话服务</small>'+['doubao','codebuddy'].map(k=>btn('assistant:service:'+k,names[k],'',chatService===k?'small primary':'small')).join('')+'</div>':''}
-      <div class="assist-entry"><textarea id="assistText" maxlength="1800" spellcheck="false" aria-label="输入指令或问题" placeholder="${d()?'例如，试评 12 份，每批 2 份，并发 4':'例如，查看任务'}"></textarea>
+      <div id="assistFiles" hidden></div><div class="assist-entry"><textarea id="assistText" maxlength="1800" spellcheck="false" aria-label="输入指令或问题" placeholder="${d()?'例如，试评 12 份，每批 2 份，并发 4':'例如，查看任务'}"></textarea>
         <div class="assist-actions"><label class="row"><input id="assistAttach" type="checkbox" ${!d()||!cfg||busy()?'disabled':''}>附本题题干、答案和细则</label>
         <div class="actions">${btn('assistant:send','本机处理','','small')+btn('assistant:ask','问模型','arrow-up-right','small primary',!cfg||busy())}</div></div>
-      </div><small class="assist-privacy">${busy()?'正在阅卷，可在本机查询进度或停止任务。':cfg?'问模型会把问题、近期模型对话和统计发给 '+enc(names[cfg.engine]+' · '+cfg.model+' / '+cfg.effort)+'。不附学生答卷。':sample()?'体验样卷只支持本机指令，不调用模型。':'本机处理不耗模型额度。选择已登录的对话服务后可以问模型。'}</small>`;
+      </div><small class="assist-privacy">${busy()?'正在阅卷，可在本机查询进度或停止任务。':cfg?'问模型会把问题、近期模型对话和统计发给 '+enc(names[cfg.engine]+' · '+cfg.model+' / '+cfg.effort)+'。原图需另行确认。':sample()?'体验样卷只支持本机指令，不调用模型。':'本机处理不耗模型额度。选择已登录的对话服务后可以问模型。'}</small>`;
     dialog('阅卷助手',`<div class="assist-topic"><div class="ellipsis">${enc(taskName())}</div><small id="assistMeter" role="status"></small></div>
       <div id="assistLog" role="log" aria-label="本题对话"></div>`,foot,'drawer assistant',()=>{
+      assistantReader.close();
       if(session?.pending)call('cancelAssist').catch(()=>{});
       session=null;
     });
-    const s=session={id,room};
+    const s=session={id,room,sources:[]};
     const box=$('#assistText');box.value=room.draft;
     box.oninput=()=>{room.draft=box.value};
     box.onkeydown=e=>{
@@ -60,17 +61,19 @@ const assistantUI=(()=>{
     box.focus({preventScroll:true});
   }
   function intro(){
-    add(d()?'我可以查进度、调设置、帮你处理失败。输入指令后按回车在本机处理。要分析原因、拟参考答案或听取建议，请点「问模型」。':
+    add(d()?'输入「读试评第 3 份」看原卷，或点「读取试卷」上传文件。回车在本机处理，需要解读原图或拟定细则时点「问模型」。':
       '先选择要批阅的题目。我可以帮你找到考试、登录服务，或接着上次的进度批阅。',d()?['trial','results','jobs']:['open','tasks']);
   }
   function draw(){
     if(!session||!visible(session))return;
-    const {room,pending}=session;
+    const {room,pending,sources}=session;
+    $('#assistFiles').hidden=!sources.length;
+    $('#assistFiles').innerHTML=sources.map((v,i)=>'<div><span>'+enc(assistantReader.describe(v))+'</span>'+btn('assistant:detach:'+i,'','x','quiet icon small',pending,'移除此项')+'</div>').join('');
     $('#assistLog').innerHTML=room.items.map(q=>{
       const list=q.changes?.length?'<div class="assist-diff">'+q.changes.map(([k,a,b])=>'<div><span>'+enc(k)+'</span><del>'+enc(a)+'</del><strong>→　'+enc(b)+'</strong></div>').join('')+'</div>':'';
       const buttons=q.steps?.map((k,i)=>btn('assistant:act:'+q.key+':'+i,q.titles?.[i]||choice(k),'','small'+(i===0?' primary':''),!!pending||q.done)).join('')||'';
-      return `<article class="assist-msg ${q.me?'mine':''}">${q.tag?'<small>'+enc(q.tag)+'</small>':''}<p>${enc(q.text)}</p>${list}${buttons?'<div class="actions">'+buttons+'</div>':''}</article>`;
-    }).join('')+(pending?'<div class="spread assist-wait"><span class="status busy">正在等模型回答…</span>'+btn('assistant:cancel','取消提问','','small')+'</div>':'');
+      return `<article class="assist-msg ${q.me?'mine':''}">${q.tag?'<small>'+enc(q.tag)+'</small>':''}<p>${enc(q.text)}</p>${list}${q.directory?mapHtml():''}${buttons?'<div class="actions">'+buttons+'</div>':''}</article>`;
+    }).join('')+(pending?'<div class="spread assist-wait"><span class="status busy">正在等模型回答，服务繁忙时将重试一次…</span>'+btn('assistant:cancel','取消提问','','small')+'</div>':'');
     const el=modal.querySelector('.dialog-main');el.scrollTop=el.scrollHeight;
     for(const el of modal.querySelectorAll('.assist-quick button,.assist-choose button,[data-cmd="assistant:send"],[data-cmd="assistant:clear"]'))el.disabled=!!pending;
     modal.querySelector('[data-cmd="assistant:ask"]').disabled=!!pending||busy()||!setup();
@@ -122,16 +125,60 @@ const assistantUI=(()=>{
     add(matches.length?'选择接下来处理的作业。已提交的成绩会保留在原题。':'还没找到这道题。可以同步当前账号的考试。',matches.map(()=>'job').concat('tasks','open'),
       {titles:matches.map(label),jobs:matches.map(j=>j.id)});
   }
+  function mapHtml(){
+    return '<div class="assist-map">'+lib.areas.map(([title,keys])=>'<details><summary>'+enc(title)+'</summary><div class="actions">'+keys.split(' ').map(k=>btn('assistant:feature:'+k,choice(k),'','small')).join('')+'</div></details>').join('')+'</div>';
+  }
+  function directory(){add('点开一个环节，选择要做的事。发卷、提交和改分仍要核对确认。',[],{directory:true});}
+  async function attach(s,plan){
+    if(s.pending||s.sources.length>=16)return;
+    const input=$('#assistText');
+    const v=await assistantReader.choose({...plan,notes:/分差|差.{0,3}分|一评|二评|三评|两次评分|评语|扣分依据/.test(input.value)},s.sources);
+    if(!v||!visible(s))return;
+    s.sources.push(v);
+    if(!input.value.trim()){
+      input.value=s.room.draft=v.notes?'请逐页看原卷，对照所附评分，指出分歧和需要老师核实的地方。':v.teacher||['question','answer'].includes(v.kind)?'请读出题目要点和给分要求，标注对应页码。':'请逐页解读这份原卷，列出关键内容和看不清的地方。';
+    }
+    draw();input.focus({preventScroll:true});
+  }
+  function information(key,plan){
+    const x=d();
+    if(key==='log'){
+      const lines=(busy()?state.logs:x.lastRun?.logs||[]).map(v=>teacherText.line(v)).filter(Boolean).slice(-18);
+      return add(lines.join('\n')||'暂无可显示的运行记录。',['status','recovery']);
+    }
+    if(key==='overview'){
+      const lines=['trial','formal','audit'].flatMap(k=>{
+        const stats=lib.summary(lib.rows(x,k));
+        if(!stats.count)return [];
+        const spread=stats.diffs.filter(r=>r.gap>0).map(r=>'第 '+r.number+' 份差 '+r.gap+' 分').join('、');
+        return [lib.groups[k]+' '+stats.count+' 份'+(stats.scored?'，平均 '+stats.mean+' 分，最低 '+stats.min+' 分，最高 '+stats.max+' 分。':'，暂无已定分记录。')+(spread?'\n初评分差较大的有 '+spread+'。':'')];
+      });
+      return add(lines.join('\n\n')||'还没有已保存的成绩。',['paper','results','records']);
+    }
+    const group=plan.group||(x.trials.length&&!x.rows.length?'trial':'formal'),number=plan.number;
+    const r=lib.rows(x,group)[number-1];
+    if(!r)return add('输入「试评第 3 份评分详情」或「已阅第 2 份评分明细」来指定答卷。',['paper','overview']);
+    return add(lib.groups[group]+'第 '+number+' 份\n'+lib.evidence(r,true),['paper'],{target:{number,group}});
+  }
   function localAction(key,plan={}){
     const x=d();
     if(key==='jobs')return jobs(plan.question);
-    if(key==='more'){
-      add('选一项继续。也可以输入「每批 2 份，并发 4，批到 24」来重新安排剩余任务。',['jobs','tasks','material','rubric','rules','run','service','check','probe','trial','once','full','results','history','auditRules','audit','teacher','revision','exportScores','exportReport','guide']);
-      return;
+    if(['paper','file'].includes(key))return attach(session,key==='file'?{group:'upload'}:plan);
+    if(key==='workflow'||key==='more')return directory();
+    if(key==='draft'&&!x)return add('请先选择一道题，核对题号和满分。',['jobs','tasks']);
+    if(key==='draft'&&plan.draft){
+      const v=plan.draft;
+      return add('题干　'+v.prompt+'\n参考答案　'+v.answer+'\n'+v.criteria.map(c=>c.key+' · '+c.points+' 分\n'+c.rule).join('\n'),
+        ['writeDraft','rubric'],{tag:'模型拟定 · 确认后替换当前草稿',draft:v});
     }
+    if(key==='draft'){
+      $('#assistText').value=session.room.draft='请按本题材料拟定完整评分细则并列出每项分值与依据。';
+      return add('选择教师试卷和答案，或勾选附本题题干、答案和细则。准备好后点「问模型」。',['file','reference']);
+    }
+    if(['overview','details','log'].includes(key)&&x)return information(key,plan);
     if(key==='service')return add('请在服务自己的窗口里完成登录。无需在这里输入密码。',['doubao','codebuddy']);
     if(!x&&key==='reference')return add('请先选择一道题，再读取参考材料。',['jobs','tasks']);
-    if(!x&&!welcome.includes(key)&&!['settings','capture'].includes(key))return add('请先选择考试和题目。',welcome);
+    if(!x&&!welcome.includes(key)&&!['settings','capture','guide','local','sample','about','home','account','cbSwitch','back','forward'].includes(key))return add('请先选择考试和题目。',welcome);
     if(key==='status')return progress();
     if(key==='recommend')return suggest();
     if(key==='configure'&&plan.settings)return change(plan.settings,plan.reply);
@@ -181,27 +228,28 @@ const assistantUI=(()=>{
       if(visible(s))add('未能读到这道题。请重新连接平台，确认选中原来的考试、账号和题目后再查。',['connect','login','refresh']);
     }
   }
-  async function apply(q,reference){
+  async function apply(q,reference,writeDraft=false){
     if(sample()||busy()||d().pendingCount||d().revision||q.stamp!==version())throw Error('任务或设置已变化，请重新提问。');
-    if(reference&&(d().checked||d().audit||!q.reference))throw Error('本题已经有正式成绩，请先核对给分规则。');
+    if(reference&&(d().checked||d().audit||!(writeDraft?q.draft:q.reference)))throw Error('本题已经有正式成绩，请先核对给分规则。');
     const s=session,id=d().id;
     const settings=reference?C():core.proposal(C(),q.patch,env.models,d().checked||d().audit).next;
-    const job=reference?{...J(),answer:q.reference}:J();
+    const job=writeDraft?{...J(),...q.draft}:reference?{...J(),answer:q.reference}:J();
     await save();
     if(!visible(s)||q.stamp!==version())return;
     const data=await call('save',{id,job,settings,final:false});
     if(d()?.id!==id)return;
     state.d=data;changeId++;q.done=true;
     if(!visible(s)){render();return;}
-    add(reference?'参考答案草稿已更新。请检查给分点后重新试评。':'已保存新设置。尚未领卷或提交成绩。',reference?['rubric']:['trial','run']);
+    add(reference?'评分草稿已更新。请检查各项给分点后重新试评。':'已保存新设置。尚未领卷或提交成绩。',reference?['rubric']:['trial','run']);
     await go(reference?'rubric':'run');render();
-    toast(reference?'已写入草稿，请核对参考答案。':'已保存设置，尚未领卷。');
+    toast(reference?'已写入草稿，请核对题干、答案和评分项。':'已保存设置，尚未领卷。');
   }
   async function execute(q,i){
     if(!q||q.done)return;
     const k=q.steps[i];
     if(!k)return;
-    if(['status','recommend','reference','recovery','jobs','service','more','configure'].includes(k))return localAction(k);
+    if(k==='writeDraft')return apply(q,true,true);
+    if(['status','recommend','reference','recovery','jobs','service','more','configure','paper','file','workflow','overview','log','details','draft'].includes(k))return localAction(k,q.target||{});
     if(k==='retry'){$('#assistText').value=session.room.draft=q.question;$('#assistText').focus();return;}
     if(k==='refresh')return refresh(session);
     if(k==='write'||k==='apply')return apply(q,k==='write');
@@ -211,14 +259,25 @@ const assistantUI=(()=>{
     if(k==='job'){close();return command('resumeJob:'+q.jobs[i]+':run');}
     if(k==='doubao'||k==='codebuddy'){close();return command('auth:'+k);}
     if(k==='connect'){close();return command('cloud:'+(state.cloud?.connected?'tasks':'login'));}
-    if(!d()&&!['settings','guide','tasks','login','capture'].includes(k))return jobs();
+    if(!d()&&!['settings','guide','tasks','login','capture','local','sample','about','home','account','cbSwitch','back','forward'].includes(k))return jobs();
     if(['history','capture','material'].includes(k)&&d()&&!online())return add('这项操作用于智慧教育云。请选择在线作业。',['jobs','tasks']);
     if(k==='material'&&(d().pendingCount||d().checked||d().audit||d().revision||!d().binding))return add('请使用已关联且还没有正式成绩的题目。',['rubric','jobs']);
+    if(k==='validate'){await go('rubric');return command('validate');}
+    if(k==='blind'){
+      await go('records');state.filter='';state.tab=d().trials.length&&!d().rows.length?'trial':'formal';render();
+      if(!rowsView.length)throw Error('本题还没有可以查看的答卷。');
+      return command('blind');
+    }
+    if(['select','directory'].includes(k)&&(d()?.kind!=='local'||d().sealed))return add('请先新建本地作业，再选择要导入的答卷。',['local']);
+    if(k==='pilotRules'&&!d().pilot)return add('先试评，完成后可以查看本轮数据和通过条件。',['trial']);
+    if(k==='restoreService'&&!originalService())return add('当前无需恢复模型。',['run']);
+    if(k==='rubricFile'&&sample())return add('体验样卷使用固定细则。',['jobs']);
     if(Object.hasOwn(tabs,k)){
       await go('records');state.tab=tabs[k];state.filter='';render();return;
     }
     if(modesAllowed.includes(k)){
-      if(d().pendingCount&&k!=='verify')return localAction('recovery');
+      if(k==='void'&&!d().pendingCount)return add('本题没有待核对的提交。',['status']);
+      if(d().pendingCount&&!['verify','void'].includes(k))return localAction('recovery');
       if(d().revision&&k!==(d().recalculating?'recalculate':'revision')&&k!=='verify')return localAction('recovery');
       if(['once','trial','full'].includes(k)&&(!d().total||d().count>=d().total))return add('没有可批的剩余答卷。请先核对题目和进度。',['source','status']);
       if(['teacher','audit','revision','recalculate'].includes(k)&&!d().count)return add('还没有正式成绩，可以先查看试评记录。',['results','run']);
@@ -226,15 +285,20 @@ const assistantUI=(()=>{
       await go('run');return ask(k);
     }
     if(!Object.hasOwn(routes,k))return;
-    close();return command(routes[k]);
+    close();if(k==='restoreService')await go('run');return command(routes[k]);
   }
   async function process(s,remote){
     const box=$('#assistText'),question=box.value.trim(),include=$('#assistAttach').checked;
     if(!question)return box.focus();
+    const withFiles=s.sources.length>0;
+    const read=lib.match(question);
+    if(!withFiles&&read&&['paper','file'].includes(read.action))return localAction(read.action,read);
     if(remote&&/(?:密码|验证码|password|(?:access|refresh)[_-]?token|cookie)\s*[:：=是为]\s*\S+/i.test(question))return add('请删掉账号密钥或验证码，只在官方登录窗口输入。',['service','login']);
     const target=setup();
     if(remote&&(!target||busy()))return add('请先选好模型，在任务结束后再提问。',['run']);
-    box.value=s.room.draft='';add(question,[],{me:true});
+    if(withFiles&&!remote)return add('材料已选好。点「问模型」核对页码和接收模型，确认后再发送。');
+    if(withFiles&&(!await assistantReader.confirm(s.sources,target,include)||!visible(s)))return;
+    box.value=s.room.draft='';add(question,[],{me:true,tag:withFiles?s.sources.map(assistantReader.describe).join('　'):''});
     if(!remote){
       const plan=core.local(question);
       if(/^(?:重新连接|重连)(?:平台|本题)?$/.test(question)&&!busy()&&online()&&d().binding)return refresh(s);
@@ -245,14 +309,16 @@ const assistantUI=(()=>{
       return add('暂时没能识别这条本机指令。可以试试「查进度」或「每批 2 份，并发 4」。需要模型理解整句话时，请点「问模型」。',['more']);
     }
     s.pending=true;draw();
-    const stamp=version(),history=s.room.prior.filter(m=>include||!m.attached).slice(-4);
+    const stamp=version(),history=withFiles?[]:s.room.prior.filter(m=>include||!m.attached).slice(-4);
     try{
       await save();if(!visible(s))return;
-      const res=await use('assist',{...target,question,include,history});
+      const res=await use('assist',{...target,question,include,history,sources:s.sources,authorizePages:withFiles});
       if(!visible(s)||s.cancelled)return;
       if(stamp!==version())return add('本题信息有变，请重新提问。',['status']);
-      s.room.prior=[...history,{me:true,text:question,attached:include},{me:false,text:res.reply,attached:include}].slice(-4);
-      if(res.action!=='configure')add(res.reply,[],{tag:target.model+' · 建议，尚未执行'});
+      s.pending=false;
+      if(withFiles){s.sources=[];s.room.prior=[];}
+      else s.room.prior=[...history,{me:true,text:question,attached:include},{me:false,text:res.reply,attached:include}].slice(-4);
+      if(res.action!=='configure')add(res.reply,[],{tag:target.model+(withFiles?(res.pagesRead?' · 已读取 '+res.pagesRead+' 页':' · 已读取文字'):' · 建议，尚未执行')});
       if(res.action!=='none')await localAction(res.action,res);
     }catch(e){
       if(visible(s)&&!s.cancelled)add(teacherText.problem(e.message),['retry','service'],{question});
@@ -275,9 +341,12 @@ const assistantUI=(()=>{
     if(s.pending||s.processing)return;
     s.processing=true;
     try{
-      if(op==='service'&&['doubao','codebuddy'].includes(arg)){chatService=arg;close();return open();}
+      if(op==='service'&&['doubao','codebuddy'].includes(arg)){chatService=arg;close();open();session.sources=s.sources;draw();return;}
+      if(op==='feature'&&Object.hasOwn(core.actions,arg))return await execute({steps:[arg],stamp:version()},0);
+      if(op==='detach'){s.sources.splice(Number(arg),1);return draw();}
+      if(op==='read')return await attach(s,{group:arg,number:Number(index)});
       if(op==='clear'){
-        s.room.items=[];s.room.prior=[];s.room.draft=$('#assistText').value='';$('#assistAttach').checked=false;return intro();
+        s.sources=[];s.room.items=[];s.room.prior=[];s.room.draft=$('#assistText').value='';$('#assistAttach').checked=false;return intro();
       }
       if(op==='quick'){add(choice(arg),[],{me:true});return await localAction(arg);}
       if(op==='act')return await execute(s.room.items.find(q=>q.key===Number(arg)),Number(index));
@@ -285,5 +354,15 @@ const assistantUI=(()=>{
     }catch(e){if(!visible(s))throw e;add(teacherText.problem(e.message),busy()?['status']:['run','jobs']);}
     finally{s.processing=false;}
   }
-  return {action,meter};
+  async function currentSheet(){
+    const r=sheetReader?.current();
+    if(!r||!d())return;
+    for(const group of ['trial','formal','pending','audit']){
+      const i=lib.rows(d(),group).findIndex(v=>v===r||v.id===r.id&&v.batch===r.batch&&v.index===r.index);
+      if(i<0)continue;
+      close();open();return action('read',group,i+1);
+    }
+    throw Error('答卷清单有变，请重新选择。');
+  }
+  return {action,meter,currentSheet};
 })();
