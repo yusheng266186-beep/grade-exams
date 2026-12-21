@@ -2,6 +2,55 @@
 // Keep ordinary wheel, touch and momentum scrolling on Chromium's compositor.
 // Only explicit navigation commands and gestures on the original image need JS.
 const viewMotion=(()=>{
+  // Keep one interruptible transition per surface. Never wait for a tween
+  // before changing a score, focus, tab selection, or navigation history.
+  const active=new Map(),reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  function stop(){
+    for(const animation of active.values())animation.cancel();
+    active.clear();
+  }
+  reduced.addEventListener('change',()=>{if(reduced.matches)stop();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
+  function cancel(el){
+    active.get(el)?.cancel();
+    active.delete(el);
+  }
+  function move(el,from,to,duration=180,options={}){
+    if(!el||!el.isConnected||calm()||document.hidden)return;
+    active.get(el)?.cancel();
+    const a=el.animate([from,to],{duration,easing:'cubic-bezier(.18,.78,.2,1)',...options});
+    active.set(el,a);
+    a.oncancel=a.onfinish=()=>{if(active.get(el)===a)active.delete(el);};
+  }
+  function arrive(el,dir=0){
+    const page=el===stage;
+    const offset=dir?dir*(page?12:7)+'px 0':'0 5px';
+    move(el,{opacity:page ? .65 : .74,translate:offset},{opacity:1,translate:'0 0'},page?238:184);
+  }
+  function feedback(el,dir=1){
+    if(active.has(el))return;
+    move(el,{opacity:.68,translate:'0 '+dir*3+'px'},{opacity:1,translate:'0 0'},154);
+  }
+  function text(el,value){
+    if(el.textContent===value)return;
+    const changed=!!el.textContent;
+    el.textContent=value;
+    if(changed)feedback(el);
+  }
+  // A small selection indicator travels while the labels stay clickable.
+  function select(group,next){
+    const old=group.querySelector('.chosen');
+    if(old===next)return;
+    const x=old&&next&&!calm()?old.offsetLeft-next.offsetLeft:0;
+    old?.classList.remove('chosen');old?.setAttribute('aria-pressed','false');
+    next?.classList.add('chosen');next?.setAttribute('aria-pressed','true');
+    if(x)move(next,{translate:x+'px 0',opacity:.38},{translate:'0 0',opacity:1},210,{pseudoElement:'::after'});
+  }
+  function replace(el,content,dir=0){
+    el.innerHTML=content;
+    // One short cue per burst. Do not repeatedly fade a list while typing.
+    if(!active.has(el))arrive(el,dir);
+  }
   const nested=['.criteria-list','#live','.desk-grid .joblist','.table-wrap.compact','.tabs','.distribute'];
   function savePosition(){
     const panes=new Map();
@@ -75,13 +124,17 @@ const viewMotion=(()=>{
     if(!pane)return;
     const next=Math.min(350,Math.max(55,Math.round(value)));
     if(next===zoom)return;
+    const images=Array.from(pane.querySelectorAll('img'));
+    // A wheel gesture owns the image directly. A discrete zoom uses the
+    // new scroll position immediately, animating just the painted pixels.
+    for(const img of images)cancel(img);
     const bounds=pane.getBoundingClientRect();
     const x=event?event.clientX-bounds.left-pane.clientLeft:pane.clientWidth/2;
     const y=event?event.clientY-bounds.top-pane.clientTop:pane.clientHeight/2;
-    const images=Array.from(pane.querySelectorAll('img'));
     const mid=event?.clientY??(y+bounds.top+pane.clientTop);
     const anchor=images.find(i=>i.getBoundingClientRect().bottom>=mid)||images.at(-1);
     const before=anchor?.getBoundingClientRect();
+    const start=event?.type==='wheel'||calm()?null:images.map(img=>img.getBoundingClientRect());
     zoom=next;
     for(const img of images)img.style.width=zoom+'%';
     if(before?.height&&before.width){
@@ -89,6 +142,15 @@ const viewMotion=(()=>{
       const px=bounds.left+pane.clientLeft+x,py=bounds.top+pane.clientTop+y;
       pane.scrollBy(after.left-px+(px-before.left)*after.width/before.width,
                     after.top-py+(py-before.top)*after.height/before.height);
+    }
+    if(start){
+      const end=images.map(img=>img.getBoundingClientRect());
+      for(const [i,img] of images.entries()){
+        const a=start[i],b=end[i];
+        if(!a.width||!b.width||b.bottom<bounds.top||b.top>bounds.bottom)continue;
+        const from='translate('+(a.x-b.x)+'px,'+(a.y-b.y)+'px) scale('+a.width/b.width+')';
+        move(img,{transform:from},{transform:'none'},175);
+      }
     }
     syncZoom();
   }
@@ -114,6 +176,7 @@ const viewMotion=(()=>{
     const img=imageAt(e);
     if(!img||!e.isPrimary||e.pointerType==='touch'||e.button!==0||e.ctrlKey)return;
     const pane=img.closest('.paper-view');
+    pane.querySelectorAll('img').forEach(cancel);
     pane.focus({preventScroll:true});
     drag={pane,id:e.pointerId,x:e.clientX,y:e.clientY,left:pane.scrollLeft,top:pane.scrollTop};
     img.setPointerCapture(e.pointerId);
@@ -131,5 +194,5 @@ const viewMotion=(()=>{
   }
   for(const event of ['pointerup','pointercancel','lostpointercapture','close'])dialog.addEventListener(event,release);
   window.addEventListener('blur',release);
-  return {jump,savePosition,restorePosition,zoomBar,syncZoom,magnify,enableZoom};
+  return {stop,arrive,feedback,text,select,replace,move,jump,savePosition,restorePosition,zoomBar,syncZoom,magnify,enableZoom};
 })();

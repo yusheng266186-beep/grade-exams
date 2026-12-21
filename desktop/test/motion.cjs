@@ -32,6 +32,8 @@ async function run(win){
     await delay(250);
   };
   await until('modal.open&&modal.classList.contains("guide")');
+  const windows=process.env.JW_TEST_WINDOWS_UI==='1';
+  if(windows)await js('env.platform="win32";document.body.classList.remove("mac")');
   await js(`(()=>{
     close();
     const rows=Array.from({length:24},(_,i)=>({label:'第 '+(i+1)+' 份',number:i+1,score:i%10,
@@ -41,6 +43,24 @@ async function run(win){
     render(true);
   })()`);
   await js('document.fonts.ready.then(()=>true)');await delay(420);
+  const result=await js(`(async()=>{
+    const search=$('#search'),chart=$('.distribute');
+    for(let i=0;i<10;i++){
+      await command('tab:review');await command('tab:formal');
+    }
+    const stable=search===$('#search')&&chart===$('.distribute')&&rowsView.length===24;
+    const active=$('#recordTable').getAnimations().length;
+    await Promise.all([go('home'),go('records')]);
+    const final=state.page;
+    document.body.classList.add('calm');viewMotion.stop();
+    await command('tab:review');await command('tab:formal');
+    const quiet=$('#recordTable').getAnimations().length===0&&getComputedStyle($('#indicator')).transitionDuration==='0s';
+    document.body.classList.remove('calm');
+    return {stable,active,final,quiet};
+  })()`);
+  assert.ok(result.stable&&result.quiet&&result.active<=1);
+  assert.equal(result.final,'records');
+  console.log('OK rapid tabs preserve search and chart, latest page wins, no animation buildup or calm-mode transitions');
   for(const [w,h] of [[1360,910],[960,675],[1160,805]]){
     win.setContentSize(w,h);await delay(250);
     await js('stage.scrollTop=0');
@@ -72,13 +92,21 @@ async function run(win){
     console.log('OK scroll, sticky headers, paging, search, refresh and footer',w,h);
   }
   const end=await js('stage.scrollTop');
-  await js("command('go:cloud')");await js("command('back')");
+  await js("command('go:home')");
+  if(windows){
+    const alt=key=>js(`stage.focus({preventScroll:true});stage.dispatchEvent(new KeyboardEvent('keydown',{altKey:true,bubbles:true,key:'${key}'}))`);
+    await alt('ArrowLeft');await until('state.page==="records"');
+    assert.ok(await js('document.querySelector("kbd").innerText.includes("Ctrl")'));
+    await alt('ArrowRight');await until('state.page==="home"');
+    await alt('ArrowLeft');await until('state.page==="records"');
+    console.log('OK Windows Ctrl F label, Alt Left and Alt Right');
+  }else await js("command('back')");
   assert.equal(await js('state.page'),'records');
   assert.ok(await js('Math.abs(stage.scrollTop-'+end+')<2'));
   await js(`d().rows[0].review.gap=1;d().rows[2].result.b.total=1;command('tab:difference')`);
   assert.deepEqual(await js('rowsView.map(r=>r.number)'),[1,3]);
   await js(`$('#search').value='第 3 份';$('#search').dispatchEvent(new Event('input',{bubbles:true}))`);
-  await js("command('go:home')");await js("command('go:cloud')");
+  await js("command('go:home')");await js("command('go:records')");
   await js("command('back')");await js("command('back')");
   assert.deepEqual(await js('[state.page,state.tab,state.filter,rowsView.length]'),['records','difference','第 3 份',1]);
   await js("command('forward')");assert.equal(await js('state.page'),'home');
@@ -109,5 +137,8 @@ async function run(win){
   c.sendInputEvent({type:'mouseMove',modifiers:['leftButtonDown'],x:x-62,y:y-44});
   c.sendInputEvent({type:'mouseUp',button:'left',x:x-62,y:y-44,clickCount:1});
   await until('$(".paper-view").scrollLeft>'+left+'+35&&!$(".is-panning")');
+  await js('close()');
+  await delay(310);
+  assert.ok(await js('!modal.open && getComputedStyle(modal).display==="none" && !stage.inert'));
   console.log('OK score differences, history, modal boundary, zoom, reset, drag and original image wheel');
 }

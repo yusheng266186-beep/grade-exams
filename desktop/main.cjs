@@ -201,7 +201,7 @@ async function saveAs(name,content){
 async function call(op,b){
   const dir=b.id?resolveDir(b.id):null;
   switch(op){
-    case 'init':return {version,fullscreen:main.isFullScreen(),models:ws.models,catalog:cloud.catalog,list:list(),platform:process.platform,
+    case 'init':return {version,fullscreen:main.isFullScreen(),models:ws.models,list:list(),platform:process.platform,
       active:active?{id:active.id,mode:active.mode,logs:active.logs,question:active.question,activity:active.activity}:null,
       components:{node:fs.existsSync(node),codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),doubao:fs.existsSync(path.join(rt,'doubao',isMac?'doubao':'doubao.exe'))}};
     case 'list':return list();
@@ -225,7 +225,7 @@ async function call(op,b){
     }
     case 'openCloud':cloud.open(b.key);return;
     case 'online':return cloud.state();
-    case 'pickTask':return cloud.pick(b.index);
+    case 'pickTask':return cloud.pick(b.index,b.calm);
     case 'cbTerms':return shell.openExternal(b.privacy===true?
       'https://privacy.qq.com/document/preview/284d799a07164d09bfc7cedd0ec3e089':
       'https://cloud.tencent.com/document/product/301/106125');
@@ -291,7 +291,7 @@ async function call(op,b){
       case 'saveCloudAccount':await cloud.saveAccount(b);return;
       case 'forgetCloudAccount':cloud.forgetAccount();return;
       case 'clearCloud':await cloud.clear();return;
-      case 'cloudList':return cloud.readList(b.kind);
+      case 'cloudList':return cloud.readList();
       case 'capture':return capture(dir);
       case 'history':return cloudHistory(dir);
       case 'fetchImage':{

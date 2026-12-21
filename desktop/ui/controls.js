@@ -50,6 +50,7 @@ const controls=(()=>{
     else input.stepDown();
     input.focus({preventScroll:true});
     if(input.value!==old){
+      if(button.dataset.step)viewMotion.feedback(button.querySelector('svg'),Number(button.dataset.step));
       input.dispatchEvent(new Event('input',{bubbles:true}));
       input.dispatchEvent(new Event('change',{bubbles:true}));
     }
@@ -231,16 +232,5 @@ const controls=(()=>{
       e.preventDefault();e.target.parentElement.querySelector('[data-clear]').click();
     }
   });
-  const motion=new Set();
-  function arrive(target,dir=0){
-    if(!target||calm())return;
-    for(const current of motion)if(current.effect?.target===target)current.cancel();
-    const keyframes=dir?[{opacity:.42,transform:'translateX('+(dir*14)+'px)'},{opacity:1,transform:'none'}]:
-      [{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'none'}];
-    const tween=target.animate(keyframes,{duration:dir?255:215,easing:'cubic-bezier(.2,.74,.24,1)'});
-    motion.add(tween);tween.onfinish=tween.oncancel=()=>motion.delete(tween);
-  }
-  function stopMotion(){for(const a of motion)a.cancel();motion.clear();}
-  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',e=>{if(e.matches)stopMotion();});
-  return {search,quantity,prose,refresh,matchCount,validateRubric,arrive,stopMotion};
+  return {search,quantity,prose,refresh,matchCount,validateRubric};
 })();

@@ -5,6 +5,7 @@ const path = require('node:path');
 const { screenAndGrade, ratingTimedOut } = require('./grading.cjs');
 const { approved, hash } = require('./policy.cjs');
 const { ledger, legacy, pending: isPending, done: isDone, nextSize, target, save: atomicSave } = require('./records.cjs');
+const { sameAudit } = require('./scoring.js');
 const { audit, representativeRater } = require('./audit.cjs');
 
 function requireOk(ok, msg) {
@@ -26,7 +27,7 @@ function readCachedPages(cache, rec) {
   return out;
 }
 
-async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, sessionState = null, activity, keepTrialImages = false, auditAtLimit = false }) {
+async function run({ page, dir, score, limit, n, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, auditOptions = {auditRate,mergeMode,sentinelMode}, sessionState = null, activity, keepTrialImages = false, auditAtLimit = false }) {
   const info = await page('info');
   const scope = info.scope;
   const call = (op, arg = {}) => page(op, { ...arg, scope, binding: info.binding });
@@ -67,7 +68,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
     }
   };
 
-  const post = async his => {
+  const post = async (his, prepareAudit) => {
     check();
     requireOk(his.count > 0 && his.marks.length === his.count, '平台上尚无已阅记录可供抽查');
     const index = new Map();
@@ -120,7 +121,7 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
       }
       return out;
     };
-    await audit({ dir, scope, all, activity, load: loadImg, loadBatch, score: judge, stop, log, policy, split, auditRate, auditBatch: Math.max(1, Math.min(30, n || 12)), chunkSize, mergeMode, sentinelMode });
+    await audit({ dir, scope, all, activity, prepare: prepareAudit, load: loadImg, loadBatch, score: judge, stop, log, policy, split, ...auditOptions, auditBatch: Math.max(1, Math.min(30, n || 12)), chunkSize });
   };
 
   const checksum = marks => hash(JSON.stringify([...marks].sort((x, y) => x.id.localeCompare(y.id))));
@@ -178,21 +179,15 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
   const pendingAuditRow = r => ['未开始', '已送评'].includes(r.status);
   if (limit === -2) {
     const previous = path.join(dir, scope + '-audit.json');
-    let needChannel = true;
     if (fs.existsSync(previous)) {
       const st = JSON.parse(fs.readFileSync(previous, 'utf8'));
       if (st.rows?.some(r => r.teacher)) {
+        requireOk(sameAudit(st,auditOptions),'有老师已定分的答卷。为保留老师的决定，本次未替换原抽查。');
         log('抽查已结束，教师裁定请选 T 核对。报告 ' + path.join(dir, scope + '-抽查.md'));
         return;
       }
-      const curDigest = hash(JSON.stringify(info.marks.map(r => [r.id, r.score]).sort()));
-      if (st.policy === policy.id && st.digest === curDigest && st.rows && !st.rows.some(pendingAuditRow)) {
-        needChannel = false;
-      }
     }
-    requireOk(info.count > 0, '平台上尚无已阅记录可供抽查');
-    if (needChannel && prepare) await prepare();
-    return post(info);
+    return post(info,prepare);
   }
 
   const runtime = sessionState || { n, consecutiveTimeouts: 0, trialImages: new Set() };
@@ -211,10 +206,9 @@ async function run({ page, dir, score, limit, n, split = false, until, leave, pr
   if (info.total <= count) {
     const audFile = path.join(dir, scope + '-audit.json');
     const previous = fs.existsSync(audFile) ? JSON.parse(fs.readFileSync(audFile, 'utf8')) : null;
-    if (formal && (!previous || (limit === Infinity && previous.rows.some(pendingAuditRow)))) {
+    if (formal && (!previous || (limit === Infinity && (previous.rows.some(pendingAuditRow)||!sameAudit(previous,auditOptions))))) {
       log('全部答卷已批完但尚未完成结卷抽查，自动进入抽查。');
-      if (prepare) await prepare();
-      return post(info);
+      return post(info,prepare);
     }
     throw Error('本题已完成，不重复阅卷');
   }

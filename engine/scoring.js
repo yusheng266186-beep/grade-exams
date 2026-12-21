@@ -47,10 +47,21 @@ const scoring=(()=>{
     if(!result||result.hold||result.a?.hold||result.b?.hold||result.c?.hold)throw Error('缺少有效的评分记录，请先看原卷。');
     return compute(result.a?.total,result.b?.total,result.c?.total,step,value,!!(result.needThird||result.c));
   }
+  // A missing auditRule deliberately follows the current formal rule. A
+  // separate rule never changes the grades that were sent to the platform.
+  function auditOptions(settings){
+    const rule=settings.auditRule??settings;
+    if(!rule.merge||!['third','flag'].includes(rule.sentinel))throw Error('请选择抽查给分规则和加评方式。');
+    return {auditRate:settings.rate/100,mergeMode:mode(rule),sentinelMode:rule.sentinel};
+  }
+  function sameAudit(a,b){
+    return a.auditRate===b.auditRate&&a.sentinelMode===b.sentinelMode&&
+      JSON.stringify(mode(a.mergeMode))===JSON.stringify(mode(b.mergeMode));
+  }
   // Keep reports from older versions understandable without altering saved records.
   function status(s){
     return String(s||'').replace('实锤分差超过2分','相差超过 2 分').replace('零分复核非零','原来是 0 分，抽查有分').replace('正批分项哨兵标黄','同一步给分差距较大').replace('分项偏差≥2','同一步相差至少 2 分').replace('差异在2分内','相差不超过 2 分').replaceAll('HOLD','未能判分').replace('已查回','已核对').replace('请人工核实','请老师核实');
   }
-  return {status,methods,rounds,defaults,normalize,mode,describe,compute,fromRecord};
+  return {auditOptions,sameAudit,status,methods,rounds,defaults,normalize,mode,describe,compute,fromRecord};
 })();
 if(typeof module!=='undefined')module.exports=scoring;

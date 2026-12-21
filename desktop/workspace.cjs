@@ -21,7 +21,7 @@ const papers = dir => fs.readdirSync(path.join(dir,'papers')).filter(x => /^[a-z
 function validateOptions(cfg, requireEngine = true) {
   const issue=advice.error(cfg);
   ensure(!issue,issue);
-  scoring.normalize(cfg);
+  scoring.normalize(cfg);scoring.auditOptions(cfg);
   ensure(cfg.merge && ['third','flag'].includes(cfg.sentinel) && ['all','until','leave'].includes(cfg.limit),'请核对合分与停批设置。');
   if (!requireEngine) return;
   ensure(models[cfg.engine]?.includes(cfg.model) && ['high','xhigh','max'].includes(cfg.effort),'请先选择评分服务、模型和思考强度。');
@@ -159,7 +159,7 @@ function snapshot(dir) {
   });
   const external=[...reviews.values()].filter(x=>!present.has(x.id)).map(r=>({id:r.id,review:r,label:r.label,score:r.score,external:true}));
   const cal=json(path.join(dir,'calibration','calibration-summary.json'),null);
-  return {...m,settings:{...scoring.defaults,...m.settings},...summary(dir),scope,rows,waiting,trials,external,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows},
+  return {...m,settings:{...scoring.defaults,...m.settings},...summary(dir),scope,rows,waiting,trials,external,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows,auditRate:audit.auditRate,mergeMode:audit.mergeMode,sentinelMode:audit.sentinelMode},
     checked:rows.length,approval,files:files.map(file=>({file,label:m.labels?.[file]||file})),
     calibration:cal&&{avg:cal.avg,count:cal.samples.length},
     recalculating:!!revision?.recalculate,proposedMode:revision?.mergeMode,

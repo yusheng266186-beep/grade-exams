@@ -40,13 +40,11 @@ function inspect(){
       if(!input||Math.abs(mid(input)-mid(tool))>1)errors.push(['field tool vertical alignment',wrapper.className]);
     }
   }
-  const modules=all('.nav-panel .module');
-  same(modules,['width','height'],'platform modules');
-  for(let i=0;i<modules.length/2;i++)pair([modules[i],modules[i+modules.length/2]],'platform rows');
+  same(all('.rule-links .rule-button'),['width','height','top'],'rule buttons');
   same(all('.service-row>button'),['width','height','right'],'account actions');
   const stage=document.getElementById('stage'),dock=document.getElementById('dock');
   if(!dock.hidden&&rect(stage).bottom>rect(dock).top+1)errors.push('overlapping dock');
-  for(const n of [root,...all('.panel,.task-tile,.ref-slot,.nav-panel,.dialog-main,.dialog-foot,.model-tips,.guide-wrap section,.service-config,button')]){
+  for(const n of [root,...all('.panel,.task-tile,.ref-slot,.dialog-main,.dialog-foot,.model-tips,.guide-wrap section,.service-config,button')]){
     if(n.scrollWidth>n.clientWidth+3)errors.push([n.className||n.tagName,n.scrollWidth,n.clientWidth]);
   }
   if(document.documentElement.scrollWidth>innerWidth+1)errors.push('page overflow');

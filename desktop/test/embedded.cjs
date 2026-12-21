@@ -23,7 +23,6 @@ app.whenReady().then(async()=>{
     let content='';
     if(pathname.includes('login'))content='<div id="login"><div class="login_box"><div class="loginbox"><input class="ivu-input" placeholder="验证码"><button id="loginbtn" onclick="location.href=\'/zhihuiyun/home/index.html#/\'">模拟登录</button></div></div></div>';
     else if(pathname.includes('dajingOnlineReading'))content=`<div>正在读取</div><script>setTimeout(()=>document.body.innerHTML='<div class="ivu-card"><p>高三数学模拟考试</p><p>考试科目：数学 考试日期：2026-12-10</p><p>阅卷中</p></div>',1550)</script>`;
-    else content='<button class="ivu-btn-primary" onclick="window.open(\'/zhihuiyun/coursetable/\')">模拟课表</button>';
     return new Response('<!doctype html><html><head><meta charset="utf-8"></head><body>'+content+'</body></html>',{headers:{'content-type':'text/html;charset=utf-8'}});
   });
 });
@@ -41,7 +40,7 @@ async function run(win){
   await js('close();command("cloud:login")');await delay(750);
   const view=win.contentView.children.at(-1),remote=view.webContents;
   assert.ok(view.getVisible());
-  assert.ok(await js('!dock.hidden&&!dock.inert&&dock.querySelector("[aria-current]").dataset.cmd==="go:cloud"'));
+  assert.ok(await js('!dock.hidden&&!dock.inert&&dock.querySelector("[aria-current]").dataset.cmd==="go:home"'));
   assert.ok(await js('$("#remote-slot").getBoundingClientRect().bottom<=dock.getBoundingClientRect().top'));
   assert.match(await js('$(".platform-bar").innerText'),/返回我的阅卷/);
   await js('command("go:home")');await until('$("#embedded").hidden&&!dock.inert');
@@ -95,8 +94,13 @@ async function run(win){
   assert.deepEqual([...appearances],[],'no intermediate site should become visible');
   assert.equal(BrowserWindow.getAllWindows().length,1);
   assert.ok(!view.getVisible());
-  await js('command("cloud:analysis")');await delay(650);
+  await js('command("cloud:tasks")');await delay(650);
   assert.ok(view.getVisible());
+  await remote.executeJavaScript(`{
+    const btn=document.createElement("button");btn.className="ivu-btn-primary";btn.innerText="打开题块";
+    btn.onclick=()=>window.open('/zhihuiyun/dajingOnlineReading/index.html#/chooseBlock');
+    document.body.append(btn);
+  }`);
   assert.equal(await remote.executeJavaScript('getComputedStyle(document.querySelector("button")).backgroundColor'),'rgb(45, 91, 126)');
   await remote.executeJavaScript('document.querySelector("button").click()',true);await delay(650);
   assert.equal(BrowserWindow.getAllWindows().length,1);
@@ -113,15 +117,15 @@ async function run(win){
   assert.ok(view.getVisible());
   const saved=await js('integratedCloud.bookmark()');
   assert.ok(saved?.id);
-  await js('command("go:cloud")');
-  await until('$("#embedded").hidden&&state.page==="cloud"');
+  await js('command("go:home")');
+  await until('$("#embedded").hidden&&state.page==="home"');
   assert.equal(await js('$(".crumbs button").textContent'),saved.title);
   assert.ok(!view.getVisible());
   await js('command("back")');
   await until('!$("#embedded").hidden&&!!$("#remote-slot")');
   assert.deepEqual(await js('integratedCloud.bookmark()'),saved);
   await js('command("forward")');
-  await until('$("#embedded").hidden&&state.page==="cloud"');
+  await until('$("#embedded").hidden&&state.page==="home"');
   await js('command("back")');await until('!$("#embedded").hidden');
   await js('command("portal:work")');await delay(150);
   assert.ok(await js('state.page==="home"&&$("#embedded").hidden'));

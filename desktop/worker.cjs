@@ -53,7 +53,16 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
   const source=online?{page:request}:localSource(dir,job);
   const {question,block,maxScore,step}=job;
   const target={question,block,maxScore,step},owner=crypto.randomUUID();
-  const auditRate=cfg.rate/100;
+  const auditOptions=require('../engine/scoring.js').auditOptions(cfg);
+  const {auditRate}=auditOptions;
+  // Existing policy IDs include the original sampling rate. Preserve that
+  // input for the ID only. Every audit uses the newly confirmed settings.
+  const scope=ws.currentScope(home,data);
+  ws.ensure(/^[a-f0-9]{64}$/.test(scope),'请先核对当前题目。');
+  const prior=ws.json(path.join(dir,scope+'-approval.json'));
+  // Early receipts kept the percentage only in the human-readable rule.
+  const legacyRate=prior?.rules?.match(/抽查比例\s*(\d+)%/)?.[1];
+  const formalRate=prior?.formalRate??prior?.auditRate??(legacyRate?Number(legacyRate)/100:auditRate);
   const call=async(op,arg={})=>{
     if(!['history','discard'].includes(op)){
       stop.throwIfAborted();
@@ -65,7 +74,7 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
       const progress={count:value.count,total:value.total};
       ws.update(home,{progress});notify('progress',progress);
     }
-    return {...value,jobHash,step,maxScore,scoring:{engine,model,effort},mergeMode,sentinelMode,auditRate};
+    return {...value,jobHash,step,maxScore,scoring:{engine,model,effort},mergeMode,sentinelMode,auditRate,formalRate,auditOptions};
   };
   const meta=await call('info');
   const page=(op,arg)=>call(op,{...arg,scope:meta.scope,binding:meta.binding});
@@ -76,14 +85,14 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
     return String(answer||'');
   }};
   const activity=require('./task-progress.cjs').taskProgress(mode,notify);
-  const common={dir,page,input,stop,keepTrialImages:online&&mode==='trial',n,chunkSize,mergeMode,sentinelMode,auditRate,activity};
+  const common={dir,page,input,stop,keepTrialImages:online&&mode==='trial',n,chunkSize,mergeMode,sentinelMode,auditRate,auditOptions,activity};
   if(mode==='verify') return run({...common,limit:-1});
   if(mode==='void') return voidBatch(common);
   if(mode==='teacher') return teacher(common);
   const pol=draft(dir,meta);
   const base=path.join(dir,meta.scope);
   const audit=ws.json(base+'-audit.json');
-  if(audit && mode!=='recalculate' && audit.policy!==pol.id) throw Error('已进入抽查，请恢复开评时的模型、细则、合分规则和抽查比例。');
+  if(audit && mode!=='recalculate' && audit.policy!==pol.id) throw Error('已进入抽查，请恢复开评时的模型、细则和批阅给分规则。');
   const checked=ws.json(base+'.json',[]).filter(x=>x.state==='已核对');
   if(!['revision','recalculate'].includes(mode)) ws.ensure(!checked.some(b=>b.policy!==pol.id),'评分设置或细则已变，请恢复原设置，或先进行变更回评。');
   if(mode==='revision')ws.ensure(!audit,'已开始抽查，不能变更细则回评。');

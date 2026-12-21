@@ -170,7 +170,7 @@ button:is(.quiet,.icon):where(:not(.inside,.inline-link)):hover:enabled{color:#1
 #indicator{transition:transform .27s var(--motion-travel-ease),width .2s var(--ease)}
 #indicator:after{width:24px;left:calc(50% - 12px)}
 body .welcome-art img{transition-duration:.48s}
-:is(.task-tile,.ref-mode,.service-row,.guide-presets button,.task-actions button,.tabs button,.quick button,.ref-images button){
+:is(.task-tile,.ref-mode,.service-row,.guide-presets button,.task-actions button,.tabs button,.ref-images button){
   transition:background-color var(--feedback),border-color var(--feedback),color var(--feedback),box-shadow var(--feedback)
 }
 .task-tile h3{font-weight:600}
@@ -178,7 +178,7 @@ body .welcome-art img{transition-duration:.48s}
 .task-tile .chip,.chip.good{font-weight:600}
 .tabs button.chosen,.ref-mode.chosen,.guide-presets .chosen{color:#1e4968}
 .tabs button.chosen,.guide-wrap aside .chosen{box-shadow:0 2px 7px -3px #365b7b2b,inset 0 0 0 1px #bcd4e44a}
-:is(.quick button,.guide-presets button,.ref-mode,.task-actions button):hover:enabled{border-color:#bbd2e3;box-shadow:inset 0 0 0 1px #e2eff956}
+:is(.guide-presets button,.ref-mode,.task-actions button):hover:enabled{border-color:#bbd2e3;box-shadow:inset 0 0 0 1px #e2eff956}
 .table-wrap{scrollbar-gutter:stable;scroll-padding-block:45px 12px}
 .table-wrap :is(td,th){line-height:1.68}
 tbody tr{transition:background-color .13s ease-out}
@@ -237,24 +237,19 @@ body:has(>#dock:not([hidden])) #stage:has(.records-tools),
 #live>div:not(.empty-log){padding:4px 7px;line-height:1.7;border-radius:6px}
 #live>div:not(.empty-log):last-child{color:#224d6b;font-weight:600}
 details>summary{transition:color var(--feedback)}
-details[open]>:not(summary),#moreSettings:not([hidden]){animation:reveal var(--entry)}
+details[open]>:not(summary),#ruleDetails:not([hidden]){animation:reveal var(--entry)}
 #writingDesk .dialog-head .row,#writingDesk .dialog-foot{gap:10px}
 .dialog-head h2,.dialog-main h3{color:#1c4461}
 .dialog-head,.dialog-foot{background-color:#ffffff41}
 .dialog-main,.guide-wrap section{scroll-padding-block:16px}
-dialog[open]{animation:open-sheet var(--entry)}
-dialog.drawer[open]{animation:open-drawer .26s var(--motion-travel-ease)}
-dialog[open]::backdrop{animation:fade .17s ease-out}
 body>#toast{inset:auto auto 24px 50%;width:max-content;max-width:min(620px,82vw);box-shadow:0 9px 24px -6px #193b5654;padding:10px 18px;border-radius:13px;line-height:1.75;pointer-events:none;animation:reveal .18s ease-out}
 body:has(>#dock:not([hidden]))>#toast{bottom:100px}
 dialog #toast{color:#214e6f;background-color:#dfedf6;border-color:#c9deeb;font-weight:600;flex:none;padding:10px 15px}
 @keyframes reveal{from{opacity:0;translate:0 4px}}
-@keyframes open-sheet{from{opacity:.25;transform:translateY(9px) scale(.992)}}
-@keyframes open-drawer{from{opacity:.24;transform:translateX(25px)}}
 @media(prefers-reduced-motion:reduce){
-  dialog[open]::backdrop,select::picker(select),select::picker-icon{animation:none!important;transition:none!important}
+  dialog::backdrop,select::picker(select),select::picker-icon{animation:none!important;transition:none!important}
 }
-body.calm dialog[open]::backdrop,body.calm select::picker(select),body.calm select::picker-icon{animation:none!important;transition:none!important}
+body.calm dialog::backdrop,body.calm select::picker(select),body.calm select::picker-icon{animation:none!important;transition:none!important}
 @media(prefers-contrast:more){
   :root{--dim:#30516a;--muted:#284962;--paper-rule:#7296aa;--line:#7393a86e;--material-panel:#fffffff0}
   body :is(input,textarea)::placeholder{color:#425f75}
@@ -310,19 +305,24 @@ dialog.sheet-reader{width:min(1240px,95vw);height:92vh;max-height:94vh}
 #stage.landing .welcome{min-height:min(100%,820px)}
 @media(max-width:1120px){#bar{gap:9px}.trail{padding-left:6px}.crumbs{margin-left:0}.bar-tools{gap:4px}#bar .location{padding-left:8px}}
 @media(max-height:780px){#dock{margin-bottom:9px}#embedded{padding-block:7px;gap:7px}.platform-bar{padding-block:7px}.login-layout{min-height:0}.login-intro .login-paper{max-height:20vh}}
-/* Leave numerical controls in the custom section. The most common actions stay visible. */
 .run-controls .guide-presets{background:none;border:0;padding:0;margin:3px 0 10px}
-.run-controls .guide-presets .actions button{padding:7px 2px;gap:2px}
-.run-controls .guide-presets .actions{margin-bottom:9px}
+.run-controls .guide-presets .actions button{padding:5px 2px;gap:2px}
+.run-controls .guide-presets .actions{margin:0}
 .run-controls .guide-presets button.chosen{background:#dfedf7;box-shadow:inset 0 0 0 1px #aac8dc75}
-.run-controls #laneHelp{line-height:1.65}
-.run-controls #laneHelp small{color:var(--muted)}
+.plan-title{gap:4px}
+.plan-title button.icon{width:30px;height:30px;min-height:30px;padding:4px}
+#batchPlan{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.run-controls #laneHelp,#scopeHelp{display:block;line-height:1.65;margin:6px 0 10px;color:#3d6180}
 .run-controls .range-grid{align-items:end;grid-template-columns:1fr 1fr}
-#scopeHelp{display:block;line-height:1.7;margin:6px 0}
-.run-controls .rule-line{padding-top:10px;border-top:1px solid var(--line);margin-top:10px}
-#moreSettings{margin:0 0 12px;padding:12px;background:#eff6fb;border-radius:14px}
-#moreSettings small{display:block;margin-top:6px;line-height:1.65}
-#moreSettings .grid+.grid{margin-top:10px;align-items:end}
+.run-controls .range-grid.limited{grid-template-columns:1.2fr 1fr 1fr}
+.audit-limit{margin:0 0 10px}
+.rule-links{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+button.rule-button{text-align:left;justify-content:space-between;gap:6px;padding:7px 12px;white-space:normal}
+.rule-button strong,.rule-button small{display:block;line-height:1.6}
+.rule-button small{font-size:12px;font-weight:400;color:#436887}
+.rule-button svg{flex:none}
+.audit-choice{align-items:center}
+#ruleDetails:not([hidden]){display:grid;gap:14px}
 #taskTime{display:block;margin-top:4px;font-size:12px;color:var(--school-blue);font-variant-numeric:tabular-nums}
 .rule-editor{width:min(690px,92vw)}
 .rule-form{display:grid;gap:14px}
@@ -353,3 +353,43 @@ dialog.sheet-reader{width:min(1240px,95vw);height:92vh;max-height:94vh}
 #bar button.location svg{width:14px;height:14px;flex:none}
 #bar .crumbs button{display:block;max-width:clamp(100px,15vw,205px);overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1120px){#bar button.location{padding-left:7px;gap:2px}}
+
+/* Native dialog state and keyboard focus change immediately. The browser
+   retains only the outgoing surface during the short exit transition. */
+dialog{
+  --rest:translateY(7px) scale(.993);--duration:125ms;
+  opacity:0;transform:var(--rest);pointer-events:none;
+  transition:opacity var(--duration) ease-out,transform var(--duration) var(--motion-travel-ease),
+    display var(--duration) allow-discrete,overlay var(--duration) allow-discrete
+}
+dialog.drawer{--rest:translateX(21px)}
+dialog[open]{--duration:210ms;opacity:1;transform:none;pointer-events:auto}
+dialog::backdrop{
+  opacity:0;pointer-events:none;
+  transition:opacity 135ms ease-out,display 135ms allow-discrete,overlay 135ms allow-discrete
+}
+dialog[open]::backdrop{opacity:1;pointer-events:auto}
+@starting-style{
+  dialog[open]{opacity:0;transform:var(--rest)}
+  dialog[open]::backdrop{opacity:0}
+}
+:is(.tabs,.guide-presets) button.chosen::after{
+  content:'';position:absolute;inset:auto calc(50% - 10px) 2px;
+  height:2px;border-radius:2px;background:#5385a5;pointer-events:none
+}
+#dock button[aria-current] svg{animation:dock-focus .26s var(--motion-ease)}
+@keyframes dock-focus{from{scale:.91}55%{scale:1.07}}
+#batchSummary,#batchPlan,#taskStage,.rule-button small{font-variant-numeric:tabular-nums}
+#batchSummary{display:inline-flex}
+#batchSummary .chip{transition:background-color var(--feedback),color var(--feedback)}
+#saved[data-status=saved],#linkedSummary:not([hidden]),#shareRow:not([hidden]),.audit-limit{animation:reveal .17s ease-out}
+.rule-button svg,.job>svg,.task-actions button svg{transition:translate .18s var(--motion-ease)}
+.rule-button:hover:enabled svg,.job:hover:enabled>svg{translate:2px 0}
+.task-actions button:hover:enabled svg{translate:0 -1px}
+.sheet-loading{display:block;padding:15px;animation:fade .13s .12s backwards}
+.paper-view:not(.ref-preview) img{transform-origin:top left}
+#sheetImage img{animation:fade .18s ease-out}
+.run-grid .titleline{margin-bottom:6px}
+.run-grid>.panel{padding-block:13px}
+.run-grid .guide-presets{margin-block:3px 8px}
+.run-controls #laneHelp,.run-controls #scopeHelp{margin:5px 0 8px}

@@ -6,7 +6,7 @@ const advice=(()=>{
   const presets=[
     ['先试一份',1,1,2],['长解答',2,1,4],['短答案',4,2,4],['预留重试',2,1,8]
   ];
-  const limits={batch:['每批最多领几份',1,30],chunk:['每次最多看几份',1,4],lanes:['并发数',1,24],rate:['抽查比例',5,100],quantity:['份数',0,1000000]};
+  const limits={batch:['每批最多领几份',1,30],chunk:['每次最多看几份',1,4],lanes:['并发数',1,24],rate:['抽查比例',1,100],quantity:['份数',0,1000000]};
   const modelNotes={
     'DeepSeek V4.1 Flash':'推荐先用它试评一份，看看公式和步骤分是否正确。',
     'GLM 5.3 Flash':'可试读手写答案，检查数字和符号。',
@@ -74,6 +74,18 @@ const advice=(()=>{
       '已阅 '+count+' 份，再批 '+remaining+' 份就停。'+(goal<total?'留 '+(total-goal)+' 份未阅。':'');
     return {goal,remaining,invalid,message};
   }
+  // Keep the teacher's input distinct from the next actual claim.
+  function batchPreview(cfg,count,total,online=true){
+    const p=plan(cfg,online);
+    if(p.error)return {error:p.error};
+    const {batch,chunk,lanes}=cfg;
+    const selected='每批 '+batch+' 份 · 每次 '+chunk+' 份 · 并发 '+lanes;
+    const range=total?scope(cfg,count,total):null;
+    const next=range&&!range.invalid?Math.min(p.size,range.remaining):null;
+    const reason=p.size<batch?'并发数为 '+lanes+'，为避免排队，每批最多领 '+p.size+' 份。':
+      chunk>batch?'每次看的份数不会超过本批领到的份数。':p.hint;
+    return {selected,next,range,reason,cap:p.size};
+  }
   function probeResult(cfg,report){
     if(!report||cfg.engine!==report.engine||cfg.model!==report.model_display||
       cfg.effort!==report.effort||cfg.chunk!==report.chunk_size)return null;
@@ -82,6 +94,6 @@ const advice=(()=>{
     // A synthetic digit test cannot tell how long a real proof will take.
     return {...values,batch:Math.min(batchSize(values),4)};
   }
-  return {recommended,batchSize,scope,effortLabel,modelNotes,efforts,selection,presets,limits,error,plan,probeResult};
+  return {recommended,batchSize,scope,effortLabel,modelNotes,efforts,selection,presets,limits,error,plan,batchPreview,probeResult};
 })();
 if(typeof module!=='undefined')module.exports=advice;

@@ -23,9 +23,9 @@ const integratedCloud=(()=>{
       // Keep the progress animation and keyboard focus stable across redirects.
       const status=data.handoff+'-'+data.goal;
       if(panel.querySelector('.handoff')?.dataset.status===status)return;
-      const failed=data.handoff==='failed',tasks=data.goal==='tasks';
-      const heading=failed?'同步暂未完成':tasks?'正在同步阅卷任务':'正在进入'+(env.catalog[data.goal]?.title||'智慧教育云');
-      const note=failed?'请检查网络后重试，也可以进入平台核对登录状态。':tasks?'正在读取本学期的考试与进度。同步完成后将自动返回工作台。':'正在准备你选择的功能，请稍候。';
+      const failed=data.handoff==='failed';
+      const heading=failed?'同步暂未完成':'正在同步阅卷任务';
+      const note=failed?'请检查网络后重试，也可以进入平台核对登录状态。':'正在读取本学期的考试与进度。完成后自动返回。';
       panel.innerHTML=`<header class="platform-bar">
         <div class="brand"><img src="assets/mark.svg" alt="">自动阅卷</div>
         <div class="grow location">智慧教育云</div>${exitFullscreenButton()}${btn('portal:work','返回'+deskNav.label(state.page),'arrow-left','quiet')}
@@ -37,9 +37,7 @@ const integratedCloud=(()=>{
         </section></div>`;
       return;
     }
-    const label=env.catalog[data.active]?.title||(data.active==='paper'?'题块评阅':'智慧教育云');
-    const nav=Object.entries(env.catalog).filter(([k])=>k!=='login'||!state.cloud.connected).map(([k,{title,icon}])=>
-      btn('portal:'+k,title,icon,k===data.active?'chosen':'quiet')).join('');
+    const label=data.login?'登录':data.active==='paper'?'题块评阅':'阅卷任务';
     const tabs=data.tabs.length<2?'':`<div class="portal-tabs">${data.tabs.map((t,i)=>`<div class="row">${btn('portal:select:'+t.id,t.title,'',t.active?'small chosen':'small quiet')}
       ${i?btn('portal:dismiss:'+t.id,'','x','small icon quiet',false,'关闭'+t.title):''}</div>`).join('')}</div>`;
     const slot=`<div id="remote-slot">${data.error?blank('circle-alert','连接中断','检查网络后可重新加载。',btn('portal:reload','重试','refresh-cw')):data.loading?'<span class="status busy">正在连接智慧教育云</span>':''}</div>`;
@@ -65,7 +63,7 @@ const integratedCloud=(()=>{
           </section>
           <div class="row">${I('lock-keyhole')}<span>验证由 www.istudyway.com.cn 完成。验证码不会保存。</span></div>
         </div><div class="login-panel">${slot}</div></div>`:
-      `<div class="platform-body"><aside>${nav}</aside><div class="platform-page">${slot}</div></div>`}`;
+      `<div class="platform-page">${slot}</div>`}`;
     observer=new ResizeObserver(adjust);
     observer.observe(panel.querySelector('#remote-slot'));
     adjust();

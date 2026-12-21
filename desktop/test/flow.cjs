@@ -54,7 +54,8 @@ app.once('browser-window-created',(_,win)=>{
   const c=win.webContents;
   c.on('console-message',e=>{if(e.level>1)console.log('renderer',e.message.slice(0,180));});
   c.once('did-finish-load',()=>run(win,c).then(()=>app.exit(0)).catch(async err=>{
-    console.error(err.message);
+    console.error(err.stack);
+    console.error('Last notice',await c.executeJavaScript('$("#toast").textContent'));
     console.error((await c.executeJavaScript('document.body.innerText')).slice(-1250));
     console.error('operations',platform.events);
     app.exit(1);
@@ -231,6 +232,27 @@ async function run(win,c){
     win.setContentSize(1360,910);
     await click('go:run');
     const previous=platform.events.length;
+    await set('[data-bind="settings.rate"]','100');
+    assert.match(await js('$("#auditSummary").innerText'),/^100%/);
+    await set('[data-bind="settings.effort"]','max');
+    await click('run:audit');
+    assert.ok(await js('!modal.open&&$("#toast").innerText.includes("恢复原设置")'));
+    await click('restoreService');
+    assert.deepEqual(await js('[C().effort,C().rate]'),['high',100]);
+    await click('go:records');await click('auditRules');
+    await js('$("#followFormal").click()');
+    await set('[data-rule="merge"]','low');await screen('audit-rules');
+    await click('saveRule');
+    assert.deepEqual(await js('[C().rate,C().merge,C().auditRule.merge]'),[100,'balanced','low']);
+    await click('run:audit');assert.match(await js('modal.innerText'),/取低分/);
+    await js('$("#consent").click()');await click('start:audit');
+    await until('!busy()&&d().lastRun?.mode==="audit"',25000);
+    if(!await js('d().lastRun.ok'))throw Error(await js('d().lastRun.error'));
+    assert.ok(await js('d().audit.rows.length===4&&d().audit.rows.every(r=>r.review.total===9&&r.score===10)'));
+    assert.deepEqual(platform.marks.map(x=>x.score),[10,10,10,10]);
+    assert.ok(!platform.events.slice(previous).some(e=>['singleGet','getManyContent','uploadManyResult','saveRepeatResult'].includes(e)));
+    console.log('OK audit settings after submission, unchanged marks and no new claims');
+    await click('go:run');
     for(const confirm of [false,true]){
       await click('rules');await set('[data-rule="merge"]','low');
       assert.equal(await js('$("#ruleImpact").querySelectorAll("tbody tr").length'),4);

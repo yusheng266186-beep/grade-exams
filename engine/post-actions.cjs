@@ -60,7 +60,7 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     for (const v of b.revisions || []) for (const p of v.plan) if (p.changed) previous.changed.add(p.id);
     if (!target.includes(b)) continue;
     check(/^[a-f0-9]{64}$/.test(b.policy), '缺少旧细则版本');
-    if(recalculate)check(b.jobHash===jobHash&&draft(dir,{...meta,mergeMode:b.mergeMode||'balanced'}).id===b.policy,'只能调整给分规则。请先恢复之前的细则、模型、思考强度、加评条件和抽查比例。');
+    if(recalculate)check(b.jobHash===jobHash&&draft(dir,{...meta,mergeMode:b.mergeMode||'balanced'}).id===b.policy,'只能调整给分规则。请先恢复之前的细则、模型、思考强度和加评条件。');
     const old = read(path.join(dir, b.policy + '-confirmed.json'));
     check(old.id === b.policy && old.binding === binding && old.scope === scope && old.step === policy.step && old.maxScore === policy.maxScore && old.question === policy.question, '题目、教师、满分或评分步长已变，无法沿用原任务');
   }

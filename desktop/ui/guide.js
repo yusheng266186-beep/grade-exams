@@ -40,12 +40,12 @@ const guidePages=[
     ['第一次先选「先试一份」','程序一次领 1 份，同时独立评两次。选好速度后，还要点「试评一批」才会开始。'],
     ['长解答和短答案怎么选','证明题、多页题选「长解答」，每批 2 份，每份单独看。短答案可试「短答案」，每批 4 份，一次最多看 2 份。先用样卷检查有没有漏看。'],
     ['并发数就是同时能做几次评分','2 份长解答，每份评两次，同时做 4 次就够了。选「预留重试」会把上限调到 8，空出的名额可在评分慢时帮忙重试。不会多领卷，也不保证更快。'],
-    ['需要自己调时','点「自定义」。每批最多领 1 到 30 份，每次最多看 1 到 4 份，并发数可填 1 到 24。并发为 1 时只能先后评。在线名额不够时程序会少领几份，避免排队。'],
+    ['需要自己调时','直接改数字。每批可领 1 到 30 份，每次看 1 到 4 份，并发数可填 1 到 24。「下批」会显示实际计划领取的份数。快到目标或同时能评的份数不够时，程序会少领。'],
     ['怎样知道账号能不能同时评','先填并发数，再点「测试并发」。超过 4 会先测 4。测试用练习图，会消耗额度。测试通过后，仍要看真实试评用了多久。'],
     ['经常超时怎么办','先少领几份，长题每次只看 1 份。提示请求太多时，等一会儿再试，把并发从 8 降到 4，仍不稳定就选「先试一份」。']
   ]],
   ['给分规则','两次分数不同，最后给几分？','sliders-horizontal',[
-    ['点「给分规则」先试算','在「批阅工作台」选择规则，先看示例，再保存。本题试评、正式评分和抽查都按同一规则计算。两次分数相同就用这个分数。'],
+    ['点「批阅给分规则」先试算','在「批阅工作台」先看示例，再保存。试评和正式评分都会采用这套规则。两次分数相同就用这个分数。'],
     ['想取高分、低分或平均分','假设两次是 8 分和 9 分。取高分得 9，取低分得 8，平均是 8.5。默认相差不超过 1 分取高分，超过 1 分且不超过 2 分取平均。'],
     ['想自己定比例','选「按比例计算」。高分占 70%，低分就占 30%。8 分和 9 分算出 8.7 分。高低按分数大小区分，哪次先评完都一样。'],
     ['有小数怎么办','本题只给整分时，8.7 向上取 9，向下取 8，四舍五入取 9。如果允许半分，向上取 9，向下或四舍五入取 8.5。刚好落在允许的分数上就保持原分。'],
@@ -62,15 +62,17 @@ const guidePages=[
   ['核对与改分','哪些卷需要再看一眼？','clipboard-check',[
     ['先看「有分差」','「成绩与复核」里可以看两次分数、每步得分和抽查结果。分数相同也可能看错同一个符号。点「逐份看原图」，先看学生最后写了什么，再点「显示评分」。'],
     ['怎样翻卷和看细节','用左右方向键翻卷。双击图片放大，拖动看细节，按住 Ctrl 滚动也能缩放。点百分比恢复原大小。按 ⌘ F 或 Ctrl F 查找，Esc 清空。'],
+    ['改抽查比例和给分方式','在「批阅工作台」点「抽查给分规则」，或在「成绩与复核」点「抽查设置」。比例可填 1 到 100。想用不同的给分方式，取消勾选「沿用批阅给分规则」，选好后保存。'],
+    ['想重新抽查','点「开始或继续抽查」并确认。只提高比例时会补查新增的答卷。更换抽查给分规则后，选中的卷会重新评分。原报告会存档，平台上的成绩不变。'],
     ['为什么抽查的份数比预计多','程序从各分数段分别抽取，默认每段至少 25%，不足一份按一份算。零分卷、评了三次的卷和单项分差达到 2 分的卷全部检查。'],
     ['老师确认分数','先到「待老师确认」看原图。整道题批完、抽查结束后，如需改分，点「老师定分」，选答卷，填最终总分，再核对一次。只查看不会改分。'],
-    ['整道题的评分标准变了','尚未开始抽查时，修改细则后选「按新标准重评」。这会重新发卷评分。先看新旧分数，再决定是否改分。只想改高低分的取法时，用「给分规则」重算即可。']
+    ['整道题的评分标准变了','尚未开始抽查时，修改细则后选「按新标准重评」。这会重新发卷评分。先看新旧分数，再决定是否改分。只想改高低分的取法时，用「批阅给分规则」重算即可。']
   ]],
   ['遇到问题','超时、断网或成绩没显示怎么办？','circle-help',[
     ['评分超时，明确提示未提交','连续阅卷会先核对进度，最多自动重试 3 次。连续两批超时，下一批的份数减半，最少 1 份。重领的答卷可能不同，只有原图和评分设置都相同，才会沿用已评结果。'],
     ['断网、点了停止或不确定是否提交','回到原题，先点「核对提交」。停止无法撤回已经发出的成绩。打开「平台已阅清单」核对实际分数，避免再交一次。'],
     ['确定平台没有收到这一批','提交满 3 分钟后，再点「处理未提交记录」。按提示确认，只清除本机这批待核对的标记，平台成绩不受影响。'],
-    ['想处理平台上的其他事务','点底栏「智慧教育云」查看评阅监控、成绩分析、备课、作业、资源和课表。⌘ 1 回到刚才的页面，⌘ 2 回平台。Windows 用 Ctrl 代替 ⌘。'],
+    ['提示评分服务或强度变了','在「批阅工作台」的「评分服务」里点「恢复原设置」。只会恢复这道题原来的服务、模型和思考强度。抽查比例和给分方式保留。'],
     ['找回作业和导出记录','点「作业夹」继续上次的题。在「成绩与复核」可导出成绩和抽查报告。原图和记录放在「账号与设置 → 作业目录」。移走作业只把本机副本放入回收站。请妥善保管学生资料。'],
     ['只有本机扫描件时','到「作业夹 → 本地作业」导入，每份一张 PNG 或 JPG，先遮住姓名和考号。评分需要登录评分服务，成绩只保存在本机。']
   ]]
@@ -86,18 +88,26 @@ const guide=(()=>{
     const direct=idx===1?btn(state.cloud?.connected?'cloud:tasks':'cloud:login',state.cloud?.connected?'阅卷任务':'平台登录','cloud','',busy()):idx===2?btn('auth:doubao','豆包扫码','log-in','',busy())+btn('auth:codebuddy','CodeBuddy 登录','circle-user-round','',busy()):'';
     const content=`<div class="guide-wrap"><aside><div class="guide-brand"><img src="assets/mark.svg" alt="">自动阅卷</div>${nav}</aside>
       <section><div class="guide-lead"><div><div class="overline">使用指南　${String(idx+1).padStart(2,'0')} / ${String(guidePages.length).padStart(2,'0')}</div><h1>${title}</h1></div>${idx===0?'<img src="assets/folio.svg" alt="">':'<div class="tile-icon">'+I(icon)+'</div>'}</div>
-      <div class="guide-progress"><span style="width:${(idx+1)/guidePages.length*100}%"></span></div>
+      <div class="guide-progress"><span style="transform:scaleX(${(idx+1)/guidePages.length})"></span></div>
       ${lines.map(([h,t],n)=>`<article><small>${n+1}</small><div><h3>${h}</h3><p>${t}</p></div></article>`).join('')}${extra}</section></div>`;
     const back=fromSettings?'settings':'close',destination=fromSettings?'账号与设置':deskNav.label(state.page);
     const footer=btn(back,'返回'+destination,'arrow-left','quiet')+'<span class="grow"></span>'+direct+
       (idx?btn('guide:'+(idx-1),'上一步','arrow-left'):'')+
       (idx===guidePages.length-1?btn(back,'完成','check','primary'):btn('guide:'+(idx+1),'下一步','arrow-right','primary'));
     if(modal.open&&modal.classList.contains('guide')){
+      const previous=Number(modal.querySelector('aside [aria-current]').dataset.cmd.split(':')[1]);
+      const scroll=modal.querySelector('aside').scrollTop;
+      const lastFocus=modal.contains(document.activeElement)?document.activeElement.dataset.cmd:null;
       modal.querySelector('.dialog-main').innerHTML=content;
       modal.querySelector('.dialog-foot').innerHTML=footer;
       modal.querySelector('.dialog-main').scrollTop=0;
-      modal.querySelector('aside [aria-current]').scrollIntoView({block:'nearest'});
-      controls.arrive(modal.querySelector('section'));
+      modal.querySelector('aside').scrollTop=scroll;
+      const current=modal.querySelector('aside [aria-current]');
+      current.scrollIntoView({block:'nearest'});
+      if(lastFocus?.startsWith('guide:'))current.focus({preventScroll:true});
+      viewMotion.arrive(modal.querySelector('section'),Math.sign(idx-previous));
+      const at=i=>'scaleX('+((i+1)/guidePages.length)+')';
+      viewMotion.move(modal.querySelector('.guide-progress span'),{transform:at(previous)},{transform:at(idx)},230);
     }else dialog('使用指南',content,footer,'guide');
     localStorage.setItem(key,'seen');
   }
@@ -113,21 +123,34 @@ const guide=(()=>{
     const src=result?['测试建议',result.batch,result.chunk,result.lanes]:advice.presets[id];
     if(!src)return;
     const [name,batch,chunk,lanes]=src;
-    Object.assign(C(),{batch,chunk,lanes});dirty();render();
-    toast('已设为「'+name+'」 · 每批 '+batch+' 份。只更新设置，还没有领卷。');
+    Object.assign(C(),{batch,chunk,lanes});dirty();
+    for(const [key,value] of Object.entries({batch,chunk,lanes})){
+      const field=stage.querySelector('[data-bind="settings.'+key+'"]');
+      if(field)field.value=value;
+    }
+    controls.refresh($('.run-controls'));updatePlan();
+    toast('已选「'+name+'」，尚未领卷。');
+  }
+  function markPreset(){
+    const group=$('.guide-presets');
+    if(!group)return;
+    const {batch,chunk,lanes}=C();
+    const index=advice.presets.findIndex(([,b,c,l])=>b===batch&&c===chunk&&l===lanes);
+    viewMotion.select(group,group.querySelector('[data-cmd="preset:'+index+'"]'));
+    const probe=group.querySelector('[data-cmd="preset:probe"]'),rec=report();
+    if(probe&&rec)probe.disabled=busy()||rec.batch===batch&&rec.lanes===lanes&&rec.chunk===chunk;
   }
   function suggestions(){
     if(!d()||sample())return '';
-    const {batch,chunk,lanes}=C(),plan=advice.plan(C(),online()),rec=report();
+    const {batch,chunk,lanes}=C(),rec=report();
     const presets=advice.presets.map(([n,b,c,l],i)=>{
       const active=b===batch&&c===chunk&&l===lanes;
       return `<button class="small${active?' chosen':''}" data-cmd="preset:${i}" aria-pressed="${active}" data-tip="每批最多 ${b} 份，每次看 ${c} 份，并发数 ${l}" ${busy()?'disabled':''}>
-      ${n}<small>每批 ${b} 份</small></button>`;
+      ${n}</button>`;
     });
     return `<div class="guide-presets">
       <div class="actions">${presets.join('')}</div>
-      <div id="laneHelp" role="status">${plan.error?'<span class="warn">'+plan.error+'</span>':plan.summary+'<small>'+plan.hint+'</small>'}</div>
-      ${rec?`<div class="probe-advice spread"><small>练习图测试通过，并发数可试 ${rec.lanes}。请用真实试评确认速度。</small>${btn('preset:probe','使用建议','','small',busy()||rec.batch===batch&&rec.lanes===lanes)}</div>`:''}</div>`;
+      ${rec?`<div class="probe-advice spread"><small>练习图测试通过，并发数可试 ${rec.lanes}。请用真实试评确认速度。</small>${btn('preset:probe','使用建议','','small',busy()||rec.batch===batch&&rec.lanes===lanes&&rec.chunk===chunk)}</div>`:''}</div>`;
   }
   function pick(key,value){
     if(!d()||sample()||busy())return;
@@ -178,6 +201,6 @@ const guide=(()=>{
     if(x.trials.length)return '先在「成绩与复核」看试评结果，再决定是否提交。';
     return '第一次请先试一份，核对原图和每一步的得分。';
   }
-  return {first,entry,choose,suggestions,modelHelp,modelOptions,modelsList,pick,recommend,nextHint};
+  return {first,entry,choose,suggestions,markPreset,modelHelp,modelOptions,modelsList,pick,recommend,nextHint};
 })();
 if(typeof module!=='undefined')module.exports=guidePages;

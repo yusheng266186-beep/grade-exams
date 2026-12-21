@@ -7,7 +7,7 @@ const ruleEditor=(()=>{
   function same(a,b){return JSON.stringify(scoring.mode(a))===JSON.stringify(scoring.mode(b));}
   function summary(c){
     const r=scoring.normalize(c);
-    return ({balanced:'相差 1 分以内取高分，其余取平均分',average:'平均分',high:'取高分',low:'取低分',weighted:'高分占 '+r.highShare+'%'})[r.merge]+
+    return ({balanced:'按分差取分',average:'取平均分',high:'取高分',low:'取低分',weighted:'高分占 '+r.highShare+'%'})[r.merge]+
       (['high','low'].includes(r.merge)?'':' · '+scoring.rounds.find(([v])=>v===r.rounding)[1]);
   }
   function explain(result,step,rule){
@@ -21,27 +21,44 @@ const ruleEditor=(()=>{
         (p.score===p.raw?'。':'，'+scoring.rounds.find(([v])=>v===scoring.normalize(rule).rounding)[1]+'后得 '+p.score+' 分。');
     }catch{return '';}
   }
-  function open(){
+  function open(audit=false){
     if(busy()||sample())return;
-    const data=d(),previous=current(),existing=!!data.checked,step=J().step;
-    const c={...scoring.defaults,...C()};
+    const data=d(),previous=current(),existing=!audit&&!!data.checked,step=J().step;
+    const c={...scoring.defaults,...C(),...(audit&&C().auditRule||{})};
     const select=(key,name,values)=>`<label class="field"><span>${name}</span><select data-rule="${key}">${values.map(([v,t])=>`<option value="${v}" ${v===c[key]?'selected':''}>${t}</option>`).join('')}</select></label>`;
     const number=(k,name,v,min,max,inc)=>controls.quantity(name,'rule.'+k,`<input data-rule="${k}" type="number" value="${v}" min="${min}" max="${max}" step="${inc}">`);
     const upper=Math.min(9,J().maxScore||10),lower=Math.max(0,upper-1);
     const body=`<div class="rule-form">
+      ${audit?`<div class="grid audit-choice">${number('rate','各分数段抽查比例（%）',C().rate,1,100,1)}
+          <label class="row"><input type="checkbox" id="followFormal" ${C().auditRule?'':'checked'}>沿用批阅给分规则</label></div>
+          <small>每个分数段按比例抽取，不足 1 份按 1 份算。零分卷、评了三次的卷和同一步相差至少 2 分的卷都要查。</small>
+          <div class="source-note" id="linkedSummary">跟随批阅设置。${enc(scoring.describe(C(),step))}取消勾选后可单独设置。</div>`:''}
+      <div id="ruleDetails">
       <div class="grid rule-row">${select('merge','两次评分不同时',scoring.methods)}${select('rounding','有小数时，每 '+step+' 分一档',scoring.rounds)}</div>
       <div class="grid rule-share" id="shareRow">${number('highShare','高分占比（%）',c.highShare,0,100,1)}<div><h3 id="lowShare"></h3><small>按分数高低分配，与先后顺序无关。</small></div></div>
       <div class="example"><div class="spread"><h3>试算一下</h3><small>改示例不会改成绩</small></div>
         <div class="grid three">${number('first','第一次（分）',lower,0,J().maxScore,step)}${number('second','第二次（分）',upper,0,J().maxScore,step)}<div class="rule-value"><small>最后给分</small><strong id="exampleScore"></strong></div></div>
         <p id="exampleText" role="status"></p></div>
-      <div class="grid">${select('sentinel','同一步相差至少 2 分',[['third','再独立评一次'],['flag','标记为必查']])}
+      <div class="grid">${select('sentinel','同一步相差至少 2 分',[['third','再独立评一次'],['flag',audit?'提醒老师核实':'标记为必查']])}
         ${select('thirdPair','第三次评分后，最接近的两次',[['average','取平均分'],['same','沿用上面的取分方法']])}</div>
       <small>总分相差超过 2 分，一定会再评一次。三个不同分数间隔相同时暂停，请老师核对。${existing?'已有成绩，加评条件保持不变。':''}</small>
-      <div id="ruleImpact" aria-live="polite"></div></div>`;
-    dialog('给分规则',body,btn('resetRule',existing?'恢复原规则':'恢复默认','','quiet')+'<span class="grow"></span>'+btn('close','取消')+btn('saveRule',existing?'核对重算结果':'保存规则','check','primary'),'rule-editor');
+      </div><div id="ruleImpact" aria-live="polite"></div></div>`;
+    dialog(audit?'抽查给分规则':'批阅给分规则',body,btn('resetRule',audit?'恢复默认':existing?'恢复原规则':'恢复默认','','quiet')+'<span class="grow"></span>'+btn('close','取消')+btn('saveRule',audit?'保存抽查设置':existing?'核对重算结果':'保存规则','check','primary'),'rule-editor');
     const el=k=>modal.querySelector('[data-rule="'+k+'"]'),saveButton=$('[data-cmd="saveRule"]');
     el('sentinel').disabled=existing;
     function refresh(){
+      const impact=$('#ruleImpact');
+      saveButton.disabled=true;impact.innerHTML='';
+      if(audit){
+        const linked=$('#followFormal').checked;
+        $('#ruleDetails').hidden=linked;$('#linkedSummary').hidden=!linked;
+        const rate=el('rate').valueAsNumber;
+        if(!Number.isInteger(rate)||rate<1||rate>100){
+          impact.textContent='抽查比例请填 1 到 100 之间的整数。';return;
+        }
+        impact.innerHTML='<small>下次抽查使用。只保存设置，不会开始抽查或修改正式成绩。</small>';
+        if(linked){saveButton.disabled=false;return;}
+      }
       for(const k of ['merge','rounding','thirdPair','sentinel'])c[k]=el(k).value;
       const weighted=c.merge==='weighted';
       $('#shareRow').hidden=!weighted;
@@ -50,8 +67,8 @@ const ruleEditor=(()=>{
       $('#lowShare').textContent=Number.isInteger(c.highShare)&&c.highShare>=0&&c.highShare<=100?'低分占 '+(100-c.highShare)+'%':'请填写有效占比';
       const a=el('first').valueAsNumber,b=el('second').valueAsNumber;
       const valid=[el('first'),el('second')].every(n=>n.value!==''&&n.validity.valid);
-      const output=$('#exampleText'),score=$('#exampleScore'),impact=$('#ruleImpact');
-      saveButton.disabled=true;score.textContent='—';impact.innerHTML='';
+      const output=$('#exampleText'),score=$('#exampleScore');
+      score.textContent='—';
       try{
         const mode=scoring.mode(c);
         if(!valid)output.textContent='示例请填 0 到 '+J().maxScore+' 之间的分数，每 '+step+' 分一档。';
@@ -70,20 +87,36 @@ const ruleEditor=(()=>{
             <small>${blocked?'有未完成的操作或老师定分，目前只可试算。':'只用本机已有评分试算。下一步会核对成绩，再次确认才会生效。'}</small>
             ${rows.length?table(['答卷','原分','按新规则'],rows,'compact rule-diffs'):''}`;
           if(changed&&blocked)return;
-        }else impact.innerHTML='<small>本题的试评、正式评分和抽查都使用这套规则。</small>';
+        }else if(!audit)impact.innerHTML='<small>试评和正式评分按此规则计算。'+(C().auditRule?'抽查使用单独设置的规则。':'抽查跟随此规则，也可以单独设置。')+'</small>';
         saveButton.disabled=false;
       }catch(error){output.textContent=error.message;}
     }
-    modal.querySelector('.rule-form').oninput=refresh;
+    modal.querySelector('.rule-form').oninput=e=>{
+      const changesLayout=e.target===el('merge')||e.target.id==='followFormal';
+      const top=changesLayout&&!calm()?modal.getBoundingClientRect().top:null;
+      const last=$('#exampleScore').textContent;
+      refresh();
+      if(top!==null){
+        const delta=top-modal.getBoundingClientRect().top;
+        if(delta)viewMotion.move(modal,{translate:'0 '+delta+'px'},{translate:'0 0'},192);
+      }
+      if(last!==$('#exampleScore').textContent)viewMotion.feedback($('#exampleScore'));
+    };
     $('[data-cmd="resetRule"]').onclick=e=>{
       e.stopPropagation();
-      const base=existing?previous:scoring.defaults;
+      if(audit){$('#followFormal').checked=true;el('rate').value=25;}
+      const base=existing?previous:audit?C():scoring.defaults;
       for(const k of Object.keys(scoring.defaults))el(k).value=base[k];
-      if(!existing)el('sentinel').value='third';
+      if(!existing)el('sentinel').value=audit?C().sentinel:'third';
       controls.refresh(modal);refresh();
     };
     saveButton.onclick=async e=>{
       e.stopPropagation();if(saveButton.disabled||busy())return;
+      if(audit){
+        C().rate=el('rate').valueAsNumber;
+        C().auditRule=$('#followFormal').checked?null:{...scoring.normalize(c),sentinel:c.sentinel};
+        dirty();close();render();toast('下次抽查按新设置执行。正式成绩不变。');return;
+      }
       const rules={...scoring.defaults,...scoring.normalize(c),sentinel:c.sentinel};
       const changed=existing&&!same(previous,rules);
       if(changed){

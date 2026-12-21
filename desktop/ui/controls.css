@@ -115,17 +115,18 @@ button.inline-link:hover:enabled{box-shadow:none;transform:none;color:#143f60}
 .qr-login #qrAgreement{font-size:12px;line-height:2}
 
 
-.progress>i,.guide-progress>span{transition:width .38s linear}
+.progress>i,.guide-progress>span{transform-origin:left center}
+.progress>i{transition:transform .3s linear}
 .task-meter{display:grid;gap:5px;font-variant-numeric:tabular-nums;color:var(--navy)}
 .task-meter strong{font-weight:550;font-size:13px}
 .task-meter b{font-weight:550;letter-spacing:.02em}
 .task-meter .progress{margin:0;height:8px}
-.task-meter .progress>i{background:linear-gradient(90deg,#79a9bf,#32658b);transition:width .32s linear}
+.task-meter .progress>i{background:linear-gradient(90deg,#79a9bf,#32658b)}
 .task-meter .spread{flex-wrap:wrap;gap:2px 10px}
 .task-meter #confirmedCount{white-space:nowrap}
 .task-meter #taskDetail{color:var(--blue)}
 
 
-.nav-panel button.module:hover:enabled,.joblist button.job:hover:enabled,.service-row>button:hover:enabled{transform:none;border-color:#bcd4e4}
-.nav-panel button.module .tile-icon,.joblist button.job .tile-icon{transition:background-color .18s,transform .22s var(--ease)}
-.nav-panel button.module:hover .tile-icon,.joblist button.job:hover .tile-icon{transform:scale(1.04);background-color:#d9ebf5}
+.joblist button.job:hover:enabled,.service-row>button:hover:enabled{transform:none;border-color:#bcd4e4}
+.joblist button.job .tile-icon{transition:background-color .18s,transform .22s var(--ease)}
+.joblist button.job:hover .tile-icon{transform:scale(1.04);background-color:#d9ebf5}

@@ -6,9 +6,9 @@ const deskNav=(()=>{
   let moving=false;
   const cloudOpen=()=>!$('#embedded').hidden;
   function visit(){
-    const {page,taskQuery,onlineTab,undone,tab,filter,options}=state;
+    const {page,taskQuery,undone,tab,filter}=state;
     const panel=integratedCloud.bookmark();
-    return {page,panel,id:d()?.id,taskQuery,onlineTab,undone,tab,filter,options,scroll:viewMotion.savePosition()};
+    return {page,panel,id:d()?.id,taskQuery,undone,tab,filter,scroll:viewMotion.savePosition()};
   }
   function remember(entry){
     if(!stage.childElementCount)return;
@@ -36,7 +36,7 @@ const deskNav=(()=>{
       <div class="crumbs">${prev?`<button class="quiet small" data-cmd="back" data-tip="返回${enc(name(prev))}" ${disabled(prev)?'disabled':''}>${enc(name(prev))}</button>${I('chevron-right')}`:''}<strong>${label(state.page)}</strong></div></nav>`;
   }
   function needJob(page){
-    if(page==='home'||page==='cloud'||d())return false;
+    if(page==='home'||d())return false;
     const choices=env.list.slice(0,5).map(x=>`<button class="job" data-cmd="resumeJob:${x.id}:${page}">
       <span class="grow"><span class="label ellipsis">${enc(x.exam)} · 第 ${enc(x.question||'—')} 题</span><small>已阅 ${x.count} / ${x.total??'—'} 份</small></span>${I('chevron-right')}</button>`).join('');
     dialog(label(page),tip('先选一道题','每道题都有自己的细则、批阅进度和成绩。'+(choices?'可以直接接着上次的题。':'从智慧教育云选考试，打开需要评阅的题。'))+
@@ -53,22 +53,25 @@ const deskNav=(()=>{
     const from=forward?future:past,to=forward?past:future;
     const entry=from.at(-1);if(!entry)return;
     if(busy()&&(entry.panel||entry.id!==d()?.id))return toast('批阅中，请等待本次结束后再换题。');
+    const request=++navigationId;
     moving=true;
     try{
       await save();
       let snapshot=d();
       if(entry.id&&entry.id!==d()?.id)snapshot=await call('get',{id:entry.id});
       if(entry.page==='home')env.list=await call('list');
+      if(request!==navigationId)return;
       close();
       const origin=visit();
       if(cloudOpen())await hideCloud();
+      if(request!==navigationId)return;
       // A live platform pane sits above its originating page. Returning from
       // the pane already exposes that page, so don't duplicate it in history.
       if(!forward||!entry.panel)to.push(origin);
       from.pop();
-      const {page,taskQuery,onlineTab,undone,tab,filter,options,scroll}=entry;
+      const {page,taskQuery,undone,tab,filter,scroll}=entry;
       if(snapshot!==d()){state.logs=[];state.hist=null;changeId++;}
-      Object.assign(state,{page,d:snapshot,taskQuery,onlineTab,undone,tab,filter,options});
+      Object.assign(state,{page,d:snapshot,taskQuery,undone,tab,filter});
       render(true,forward?1:-1);viewMotion.restorePosition(scroll);
       if(entry.panel&&!await window.portalRoute('restore',entry.panel)){
         toast('刚才的平台页面已经关闭或刷新，已回到打开它的位置。');

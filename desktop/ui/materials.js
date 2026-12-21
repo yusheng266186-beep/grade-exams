@@ -14,12 +14,12 @@ const materials=(()=>{
   const modeLabel=mode=>mode==='original'?'沿用答案标准':'请模型拟定';
   function banner(){
     return `<section class="ref-bar"><span class="tile-icon">${I('book-open')}</span><div class="grow"><h3>${J().prompt?'题目与参考答案已保存':'用试卷与答案准备评分细则'}</h3>
-      <small>${editable()?'上传原题和参考答案，核对每个给分点。学生答卷从智慧教育云获取。':'已有正式成绩。只想改怎么算分，请到「批阅工作台 → 给分规则」。'}</small></div>
+      <small>${editable()?'上传原题和参考答案，核对每个给分点。学生答卷从智慧教育云获取。':'已有正式成绩。只想改怎么算分，请到「批阅工作台 → 批阅给分规则」。'}</small></div>
       ${editable()?btn('ref:open','试卷与答案','upload','primary',busy()):btn('go:rubric','核对细则','file-text')}</section>`;
   }
   function reviewBar(){
     const finished=busy()||d().count>=d().total||!!d().pendingCount;
-    return `<section class="ref-bar"><div class="grow"><h3>第 ${enc(J().question)} 题　·　${J().maxScore} 分</h3><small>${C().model?enc(C().model)+' · '+enc(C().effort)+'　·　每批最多 '+advice.batchSize(C())+' 份 · '+enc(limitDesc()):'先到「批阅设置」选择已登录的服务和模型。'}</small></div>
+    return `<section class="ref-bar"><div class="grow"><h3>第 ${enc(J().question)} 题　·　${J().maxScore} 分</h3><small>${C().model?enc(C().model)+' · '+enc(C().effort)+'　·　'+batchSummary():'先到「批阅设置」选择已登录的服务和模型。'}</small></div>
       ${actions(editable()?btn('ref:open','试卷与答案','upload','',busy()):'',btn('go:run','批阅设置','sliders-horizontal'),btn('run:trial','先试评','flask-conical','',finished),btn('run:full','确认并开评','play','primary',finished))}</section>`;
   }
   function reset(){
@@ -60,7 +60,7 @@ const materials=(()=>{
     target.innerHTML=html;
     modal.querySelector('.dialog-foot').innerHTML=foot;
     target.scrollTop=0;
-    controls.arrive(target);
+    viewMotion.arrive(target);
   }
   function uploadBox(key,s){
     const exam=key==='question',label=exam?'考试原题':'参考答案';
@@ -232,7 +232,7 @@ const materials=(()=>{
       const index=state.cloud.tasks?.findIndex(t=>t.slice(0,3).join('\n')===p.task.slice(0,3).join('\n'));
       if(!(index>=0))throw Error('当前任务列表已变化，请重新同步考试。');
       p.link=true;close();
-      if(!await call('pickTask',{index}))toast('请在平台核对考试，选择目标题块，再点「使用本题」。');
+      if(!await call('pickTask',{index,calm:calm()}))toast('请在平台核对考试，选择目标题块，再点「使用本题」。');
       return;
     }
     if(!$('#ref-allow')?.checked||blocked()||p.id!==d().id)throw Error('请核对材料和当前题块。');

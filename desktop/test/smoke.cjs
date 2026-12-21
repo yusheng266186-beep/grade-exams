@@ -69,12 +69,9 @@ async function test(win) {
   await until('document.querySelector(".about img")?.naturalWidth===1254');
   await click('close');
   assert.ok(await js('typeof Terminal==="function"'));
-  assert.ok(await js('!dock.hidden&&dock.querySelectorAll("button").length===6'));
+  assert.ok(await js('!dock.hidden&&dock.querySelectorAll("button").length===5'));
   await click('go:records');await until('modal.open');assert.match(await js('modal.innerText'),/先选一道题/);await click('close');
-  await click('go:cloud');await screen('cloud');
-  await click('back');assert.equal(await js('state.page'),'home');
-  await click('forward');assert.equal(await js('state.page'),'cloud');
-  await click('home');
+  assert.equal(await js(`!!document.querySelector('[data-cmd="go:cloud"]')`),false);
   // Exercise the same IPC boundary used by the authenticated platform, without opening its site.
   const tasks=[
     ['高三数学 · 第一学期期末质量检测','高三数学','2026-12-20','阅卷中'],
@@ -83,7 +80,7 @@ async function test(win) {
     ['高三数学 · 第一次月考','高三数学','2026-10-09','已完成']
   ];
   const paper={scope:'a'.repeat(64),binding:'b'.repeat(64),maxScore:12,exam:tasks[0][0],question:'18',block:'18',total:128,count:76};
-  const data={connected:true,tasks,monitor:[['数学','正式阅卷','100%','已分配','59.38%','0/0']],paper};
+  const data={connected:true,tasks,paper};
   const originalPage=cloud.page;
   cloud.page=async op=>{assert.equal(op,'preview');return paper};
   c.send('desk-event',{type:'online',data});
@@ -102,8 +99,6 @@ async function test(win) {
   assert.ok(await js('!$("#taskQuery").value&&document.activeElement===$("#taskQuery")'));
   await screen('checked');
   assert.equal(await js('document.querySelectorAll(".task-tile").length'),2);
-  await click('onlineTab:monitor');await until('document.body.innerText.includes("59.38%")');
-  await click('onlineTab:tasks');
   await click('capture');
   await until('state.page==="source"&&d().kind==="istudyway"');
   assert.equal(await js('J().exam'),tasks[0][0]);
@@ -169,22 +164,41 @@ async function test(win) {
   await click('modelHelp');await click('recommend:max');
   assert.deepEqual(await js('[C().model,C().effort]'),['DeepSeek V4.1 Flash','max']);
   await click('modelHelp');await click('recommend:high');
-  await click('quality');
   await change('settings.lanes','25');
   assert.match(await js('$("#laneHelp").innerText'),/1 到 24/);
   await change('settings.lanes','1');
   await click('run:probe');assert.ok(await js('!modal.open&&$("#toast").innerText.includes("依次评分")'));
+  await js('window.batchInput=document.querySelector(\'[data-bind="settings.batch"]\')');
   await click('preset:2');
-  assert.match(await js('$("#laneHelp").innerText'),/每批最多 4 份/);
+  assert.match(await js('$("#batchPlan").innerText'),/每批 4 份/);
   await click('preset:0');
   assert.equal(await js('C().lanes'),2);assert.equal(await js('C().chunk'),1);
   await change('settings.batch','2');
-  assert.match(await js('document.getElementById("batchSummary").innerText'),/^1 份/);
+  assert.match(await js('document.getElementById("batchSummary").innerText'),/^下批 1 份/);
   await until('document.getElementById("toast").hidden');
-  assert.match(await js('$("#laneHelp").innerText'),/只领 1 份/);
+  assert.match(await js('$("#laneHelp").innerText'),/最多领 1 份/);
   await click('preset:3');
   assert.match(await js('$("#laneHelp").innerText'),/其余 4 个名额/);
-  await click('quality');await js('dismissToast()');await screen('online-run');
+  await change('settings.batch','2');await change('settings.chunk','2');await change('settings.lanes','9');
+  assert.ok(await js('batchInput.isConnected'));
+  await js(`document.querySelector('[data-bind="settings.batch"]').parentElement.querySelector('[data-step="1"]').click()`);
+  assert.match(await js('$("#batchPlan").innerText'),/^每批 3 份/);
+  await js(`document.querySelector('[data-bind="settings.batch"]').parentElement.querySelector('[data-step="-1"]').click()`);
+  assert.equal(await js('$("#batchPlan").textContent'),'每批 2 份 · 每次 2 份 · 并发 9');
+  assert.match(await js('$("#batchSummary").innerText'),/^下批 2 份/);
+  assert.equal(await js('!!$(".guide-presets button.chosen")'),false);
+  await change('settings.rate','40');
+  assert.match(await js('$("#auditSummary").textContent'),/^40%/);
+  await change('settings.limit','until');await change('settings.quantity','77');
+  assert.match(await js('$("#batchSummary").innerText'),/^下批 1 份/);
+  await change('settings.quantity','76');
+  assert.match(await js('$("#batchSummary").innerText'),/^下批 0 份/);
+  await change('settings.limit','all');
+  await click('auditRules');assert.equal(await js('$("#followFormal").checked'),true);
+  await js('$("#followFormal").click()');await click('close');
+  assert.ok(!await js('C().auditRule'));
+  await change('settings.rate','25');await click('preset:1');
+  await js('dismissToast()');await screen('online-run');
   await click('rules');await screen('rules-default');
   const ruleSet=async(k,v)=>js(`(()=>{const e=document.querySelector('[data-rule="${k}"]');e.value='${v}';e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await ruleSet('merge','weighted');await ruleSet('highShare',70);await ruleSet('rounding','down');
@@ -206,8 +220,6 @@ async function test(win) {
   await until('!document.querySelector("select:open")');
   await click('modelHelp');await screen('model-options');
   await click('close');
-  await click('quality');assert.equal(await js('$("#moreSettings").hidden'),false);
-  await click('quality');
   await change('settings.limit','until');await change('settings.quantity','70');await click('run:full');
   assert.ok(await js('!modal.open&&$("#toast").innerText.includes("已达到目标")'));
   await change('settings.limit','all');

@@ -8,26 +8,14 @@ const windowIcon=process.platform==='win32'&&app.isPackaged?path.join(process.re
 const base='https://www.istudyway.com.cn/zhihuiyun/';
 const center='dajingOnlineReading/index.html#/';
 const routes={
-  login:['平台登录','login/pc/login.html#/','log-in'],
-  home:['教师首页','home/index.html#/','house'],
-  overview:['智能测评',center,'panels-top-left'],
-  tasks:['阅卷任务',center+'markingTask','clipboard-list'],
-  monitor:['评阅监控',center+'reMonitoring','activity'],
-  analysis:['新成绩分析','testpaperanalysis/index.html#/newtestpaper/index','chart-no-axes-combined'],
-  legacy:['成绩分析','testpaperanalysis/index.html#/','chart-column'],
-  lessons:['命题备课','precisionteaching/index.html#/subjectteacher','notebook-pen'],
-  homework:['智慧作业','smarthomework/index.html#/','book-open-check'],
-  resources:['资源中心','resource-center/index.html#/','library-big'],
-  timetable:['教师课表','coursetable/','calendar-days'],
-  more:['更多业务','home/index.html#/morefeatures','layout-grid']
+  login:['平台登录','login/pc/login.html#/'],
+  tasks:['阅卷任务',center+'markingTask']
 };
-const catalog=Object.fromEntries(Object.entries(routes).map(([key,[title,,icon]])=>[key,{title,icon}]));
 const partition='persist:jw-istudyway';
 let host,view,configured=false,goBack,emit,started=false;
-let desk={connected:false,tasks:null,monitor:null,paper:null,loading:false,remembered:false,expired:false};
+let desk={connected:false,tasks:null,paper:null,loading:false,remembered:false,expired:false};
 let account,fillId=0,clearing=false;
 let handoff,loadTimer,busy=()=>false,watching=false,afterLogin=false;
-let destination='tasks';
 const flag=()=>path.join(app.getPath('userData'),'cloud-session');
 function publish(patch){
   if(Object.keys(patch).every(k=>JSON.stringify(patch[k])===JSON.stringify(desk[k])))return;
@@ -54,7 +42,7 @@ function connected(patch={}){
 function resetSession(expired=desk.connected||desk.expired||fs.existsSync(flag())){
   finishHandoff();
   fs.rmSync(flag(),{force:true});
-  publish({connected:false,tasks:null,monitor:null,paper:null,loading:false,expired});
+  publish({connected:false,tasks:null,paper:null,loading:false,expired});
 }
 // Automatic navigation can run several documents and a slow SPA before the
 // list exists. Keep the native view hidden for the entire trip, not just until
@@ -83,9 +71,7 @@ function startHandoff(next){
 }
 function guardNavigation(c,url){
   if(c!==view?.webContents||!afterLogin||handoff)return;
-  if((homeUrl(url)&&destination!=='home')||(centerUrl(url)&&destination==='tasks')||taskUrl(url)){
-    startHandoff(taskUrl(url)?'tasks':destination);
-  }
+  if(homeUrl(url)||centerUrl(url))startHandoff('tasks');
 }
 function onRoute(c){
   if(c.isDestroyed())return;
@@ -98,10 +84,10 @@ function onRoute(c){
   if(!url.startsWith(base))return;
   if(c!==view?.webContents)return;
   guardNavigation(c,url);
-  if(taskUrl(url)){afterLogin=false;destination='tasks';return;}
+  if(taskUrl(url)){afterLogin=false;return;}
   if(!homeUrl(url)&&!(centerUrl(url)&&handoff?.next==='tasks'))return;
   connected();
-  afterLogin=false;destination='tasks';
+  afterLogin=false;
   const trip=handoff;
   if(!trip||trip.failed||trip.nextTimer)return;
   // The provider finishes writing session state on its landing page.
@@ -161,7 +147,7 @@ function sync(){
   const tabs=pages().map(c=>{
     const entry=panes.get(c);
     const key=pageKey(c.getURL())||entry.key;
-    return {id:entry.id,title:catalog[key]?.title||(key==='paper'?'题块评阅':'平台业务'),active:c===selected};
+    return {id:entry.id,title:routes[key]?.[0]||(key==='paper'?'题块评阅':'阅卷任务'),active:c===selected};
   });
   const key=p&&(!p.loading?pageKey(selected.getURL()):'')||p?.key;
   const data={visible,handoff:handoff?(handoff.failed?'failed':'pending'):null,goal:handoff?.next,revision:++revision,active:key,tabs,ready:pages().some(w=>allowed(w.getURL())),
@@ -355,7 +341,7 @@ function createPane(options={},key='more'){
 }
 function open(key='resume',background=false,trip=null){
   if(busy()){
-    emit('notice','任务进行中，请先完成或停止，再切换平台功能。');return;
+    emit('notice','任务进行中，请先完成或停止，再切换阅卷任务。');return;
   }
   configure();
   if(!started){started=true;setInterval(refresh,1800).unref();}
@@ -370,9 +356,8 @@ function open(key='resume',background=false,trip=null){
     finishHandoff();publish({loading:false});
   }
   if(!background&&!desk.connected&&key!=='login'&&!trip){
-    destination=key;
     key='login';
-  }else if(!background&&key==='login')destination='tasks';
+  }
   afterLogin=key==='login';
   clearTimeout(loadTimer);
   if(key==='tasks'){
@@ -464,66 +449,55 @@ async function page(op,arg={}){
   return value;
 }
 // Reflect only visible list text. Never read forms, cookies, login fields or account secrets.
-function visibleRows(kind){
+function visibleRows(){
   if(/登录信息不存在|登录已失效|登录已过期|请重新登录/.test(document.body.innerText))return 'expired';
   const lines=document.body.innerText.split(/\n+/).map(s=>s.trim()).filter(Boolean);
   if(lines.some(t=>/^(暂无数据|暂无相关数据|暂无任务|暂无考试|无数据|没有符合条件的记录)$/.test(t)))return 'empty';
-  if(kind==='tasks'){
-    const list=[];
-    for(let i=1;i<lines.length;i++){
-      if(!/考试科目\s*[：:]/.test(lines[i]))continue;
-      let end=i+1;
-      while(end<lines.length&&!/考试科目\s*[：:]/.test(lines[end]))end++;
-      const chunk=lines.slice(i,Math.min(end,i+12)).join(' ');
-      const detail=chunk.match(/考试科目\s*[：:]\s*(.*?)\s*考试日期\s*[：:]\s*([\d ./年月日—至~-]+)/);
-      if(!detail)continue;
-      const status=chunk.match(/已完成|进行中|待批阅|未开始|批阅中|已结束|阅卷中|未完成|未开启|待阅卷|已关闭|已截止/)?.[0]||'查看任务';
-      const title=lines[i].split(/考试科目\s*[：:]/)[0].trim()||lines[i-1];
-      list.push([title.slice(0,120),detail[1].slice(0,45),detail[2].trim(),status]);
-    }
-    return list.slice(0,100);
+  const list=[];
+  for(let i=1;i<lines.length;i++){
+    if(!/考试科目\s*[：:]/.test(lines[i]))continue;
+    let end=i+1;
+    while(end<lines.length&&!/考试科目\s*[：:]/.test(lines[end]))end++;
+    const chunk=lines.slice(i,Math.min(end,i+12)).join(' ');
+    const detail=chunk.match(/考试科目\s*[：:]\s*(.*?)\s*考试日期\s*[：:]\s*([\d ./年月日—至~-]+)/);
+    if(!detail)continue;
+    const status=chunk.match(/已完成|进行中|待批阅|未开始|批阅中|已结束|阅卷中|未完成|未开启|待阅卷|已关闭|已截止/)?.[0]||'查看任务';
+    const title=lines[i].split(/考试科目\s*[：:]/)[0].trim()||lines[i-1];
+    list.push([title.slice(0,120),detail[1].slice(0,45),detail[2].trim(),status]);
   }
-  const all=Array.from(document.querySelectorAll('tr')).filter(t=>t.getClientRects().length)
-    .map(row=>Array.from(row.querySelectorAll('td')).map(td=>td.innerText.trim().slice(0,58)));
-  let data=all.filter(r=>r.length>=9&&r.some(s=>s.includes('%'))).slice(0,80).map(r=>[r[0],r[1],r[5],r[6],r[7],r[8]]);
-  if(!data.length){
-    const cells=lines.flatMap(s=>s.split(/\t+/)).map(s=>s.trim()).filter(Boolean);
-    for(let i=7;i<cells.length-1;i++)if(/^[\d.]+%$/.test(cells[i])&&/\d+\s*\/\s*\d+/.test(cells[i+1])){
-      data.push([cells[i-7],cells[i-6],cells[i-2],cells[i-1],cells[i],cells[i+1]]);
-    }
-  }
-  return data.slice(0,80);
+  return list.slice(0,100);
 }
-function bringTaskIntoView(title) {
+function bringTaskIntoView(title,calm) {
   const matches=Array.from(document.querySelectorAll('div,span,p,b,strong,h1,h2,h3,h4,h5,li,a')).filter(el=>
     el.getClientRects().length&&el.innerText.trim()===title&&
     !Array.from(el.children).some(x=>x.innerText?.trim()===title));
   if(matches.length!==1)return false;
   const node=matches[0];
-  node.scrollIntoView({block:'center',behavior:'smooth'});
-  node.animate([{backgroundColor:'#b3dff4',boxShadow:'0 0 0 6px #b3dff4'},{backgroundColor:'transparent',boxShadow:'none'}],{duration:2600});
+  const quiet=calm||matchMedia('(prefers-reduced-motion: reduce)').matches;
+  node.scrollIntoView({block:'center',behavior:quiet?'instant':'smooth'});
+  if(quiet)return true;
+  node.animate([{backgroundColor:'#b3dff4',boxShadow:'0 0 0 6px #b3dff4'},{backgroundColor:'transparent',boxShadow:'none'}],{duration:1050,easing:"ease-out"});
   return true;
 }
-const listed=(c,key)=>key==='tasks'?taskUrl(c.getURL()):c.getURL().split('?')[0]===base+routes[key][1];
-async function readList(kind,quiet=false){
-  if(!['tasks','monitor'].includes(kind))throw Error('请指定要同步的列表。');
+const listed=c=>taskUrl(c.getURL());
+async function readList(quiet=false){
   const trip=handoff;
-  const target=trip?view?.webContents:pages().find(w=>listed(w,kind));
+  const target=trip?view?.webContents:pages().find(listed);
   const epoch=panes.get(target)?.epoch;
-  if(trip&&(!target||!listed(target,kind)))return [];
-  if(!target)throw Error('请先在平台中打开「'+routes[kind][0]+'」，选择学期和考试后再读取。');
-  const rows=await target.executeJavaScript('('+visibleRows.toString()+')('+JSON.stringify(kind)+')');
-  if(target.isDestroyed()||!panes.has(target)||panes.get(target).epoch!==epoch||trip!==handoff||!listed(target,kind))return [];
+  if(trip&&(!target||!listed(target)))return [];
+  if(!target)throw Error('请先在平台中打开「'+routes.tasks[0]+'」，选择学期和考试后再读取。');
+  const rows=await target.executeJavaScript('('+visibleRows.toString()+')()');
+  if(target.isDestroyed()||!panes.has(target)||panes.get(target).epoch!==epoch||trip!==handoff||!listed(target))return [];
   if(rows==='expired'){
     resetSession(true);
-    if(target===view?.webContents&&listed(target,kind))open('login',!visible);
+    if(target===view?.webContents&&listed(target))open('login',!visible);
     if(!quiet)throw Error('智慧教育云登录已过期，请重新登录。');
     return [];
   }
   if(rows==='empty'||Array.isArray(rows)&&rows.length){
     const result=rows==='empty'?[]:rows;
-    connected({[kind]:result,loading:false});
-    if(kind==='tasks'&&trip&&trip.next==='tasks'){
+    connected({tasks:result,loading:false});
+    if(trip?.next==='tasks'){
       finishHandoff();afterLogin=false;
       if(visible)hide();else sync();
     }
@@ -537,9 +511,7 @@ async function refresh(){
   if(watching||busy())return;
   watching=true;
   try{
-    for(const kind of ['tasks','monitor']){
-      if(pages().some(c=>listed(c,kind)&&!c.isLoadingMainFrame()))await readList(kind,true);
-    }
+    if(pages().some(c=>taskUrl(c.getURL())&&!c.isLoadingMainFrame()))await readList(true);
     const papers=pages().filter(c=>allowed(c.getURL()));
     if(papers.length!==1){
       if(desk.paper)publish({paper:null});
@@ -558,16 +530,16 @@ async function refresh(){
     if(desk.paper && !busy())publish({paper:null});
   }finally{watching=false;}
 }
-async function pick(index){
+async function pick(index,calm=false){
   const info=desk.tasks?.[index];
   if(!info)throw Error('任务列表已变，请重新同步。');
   if(busy())throw Error('批阅进行中，请先停止或完成本次批阅。');
-  if(!view||!listed(view.webContents,'tasks'))open('tasks');
+  if(!view||!listed(view.webContents))open('tasks');
   const c=view.webContents;
   present(c);
   for(let attempt=0;attempt<22;attempt++){
-    if(!c.isDestroyed()&&listed(c,'tasks')&&!c.isLoadingMainFrame()){
-      const visible=await c.executeJavaScript('('+bringTaskIntoView.toString()+')('+JSON.stringify(info[0])+')');
+    if(!c.isDestroyed()&&listed(c)&&!c.isLoadingMainFrame()){
+      const visible=await c.executeJavaScript('('+bringTaskIntoView.toString()+')('+JSON.stringify(info[0])+','+Boolean(calm)+')');
       if(visible)return true;
     }
     await new Promise(resolve=>setTimeout(resolve,250));
@@ -587,10 +559,10 @@ function close(){
 async function clear(){
   clearing=true;
   try{
-    close();resetSession(false);destination='tasks';afterLogin=false;
+    close();resetSession(false);afterLogin=false;
     forgetAccount();
     const ses=session.fromPartition(partition);
     await ses.clearStorageData();await ses.clearCache();await flush();
   }finally{clearing=false;}
 }
-module.exports={open,page,clear,close,register,saveAccount,forgetAccount,cancelSave:()=>account?.cancelSave(),flush,catalog,readList,visibleRows,restore,pick,hide,updateProgress,windowIcon,state:()=>desk};
+module.exports={open,page,clear,close,register,saveAccount,forgetAccount,cancelSave:()=>account?.cancelSave(),flush,readList,visibleRows,restore,pick,hide,updateProgress,windowIcon,state:()=>desk};

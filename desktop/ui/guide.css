@@ -4,11 +4,8 @@ html.with-cloud,html.with-cloud body{overflow:hidden;scrollbar-gutter:auto}
 .mac .platform-bar{padding-left:82px}
 .platform-bar .brand{display:flex;align-items:center;gap:10px;font-size:20px}
 .platform-bar .location{max-width:none}
-.platform-body{display:grid;grid-template-columns:169px 1fr;gap:14px;flex:1;min-height:0}
-.platform-body aside,.platform-page,.login-panel{border-radius:19px;border:1px solid #fff;background:var(--card);box-shadow:var(--material-shadow);min-width:0;min-height:0}
-.platform-body aside{overflow:auto;display:flex;flex-direction:column;gap:3px;padding:10px}
-.platform-body aside button{justify-content:flex-start;padding:9px 12px;width:100%}
-.platform-body aside button.chosen{background:#dcecf6;color:#254e70;border-color:#d4e6f2}
+.platform-page,.login-panel{border-radius:19px;border:1px solid #fff;background:var(--card);box-shadow:var(--material-shadow);min-width:0;min-height:0}
+.platform-page{flex:1}
 .platform-page,.login-panel{display:flex;padding:3px}
 .portal-tabs{display:flex;overflow-x:auto;flex:none;gap:10px}
 .portal-tabs .row{gap:0}
@@ -22,7 +19,7 @@ html.with-cloud,html.with-cloud body{overflow:hidden;scrollbar-gutter:auto}
 .login-intro .row svg{width:16px;height:16px}
 .login-paper{width:90%;height:clamp(145px,32vh,380px);object-fit:contain;align-self:center}
 .login-panel{height:min(600px,81vh);align-self:center;background:#f9fcff;box-shadow:0 22px 95px -42px #32567562,inset 0 0 0 1px white}
-@media(max-width:1100px){.platform-body{grid-template-columns:141px 1fr}.platform-body aside{padding:7px}.platform-body aside button{padding:8px}.platform-bar{gap:6px}.login-layout{gap:30px;width:91vw}}
+@media(max-width:1100px){.platform-bar{gap:6px}.login-layout{gap:30px;width:91vw}}
 @media(max-height:730px){.login-paper{height:24vh}.login-intro .school{margin-bottom:15px}.login-panel{height:78vh}}
 
 dialog.guide{width:min(940px,94vw);max-height:93vh;border-radius:24px}
