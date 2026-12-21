@@ -222,3 +222,24 @@ body.fullscreen :is(#bar,.platform-bar) .location{min-width:0;flex-shrink:1}
   body.fullscreen :is(#bar,.platform-bar) .location{display:none}
   body.fullscreen .platform-bar .brand{margin-right:auto}
 }
+
+/* Independent inspection keeps the same viewport when revealing a score. */
+.blind-start{margin:8px 0 12px;gap:12px}
+dialog.sheet-reader{width:min(1240px,95vw);height:92vh;max-height:94vh}
+.sheet-reader .dialog-main{flex:1;display:grid;min-height:0;padding:14px 20px}
+.sheet-grid{display:grid;min-height:0;grid-template-columns:minmax(0,1.58fr) minmax(288px,1fr);gap:18px}
+.sheet-grid>section{min-width:0;min-height:0}
+.sheet-grid>section:first-child{display:flex;flex-direction:column;gap:10px}
+.sheet-grid .paper-view{max-height:none;flex:1;min-height:0;scrollbar-gutter:stable}
+#sheetNotes{padding:19px;background:#ffffffa6;border-radius:16px;border:1px solid var(--line);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+#sheetNotes p{font-size:14px;line-height:1.8}
+#sheetNotes .grade-note{margin-block:20px}
+#sheetNotes .grade-note p{color:#325570}
+#sheetNotes .grade-note h3{line-height:1.7}
+#sheetCount{min-width:66px;text-align:center;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.sheet-reader .dialog-foot{justify-content:space-between}
+.sheet-reader .dialog-head,.sheet-reader .dialog-foot{padding:13px 20px}
+.blind-prompt{margin:clamp(15px,8vh,88px) auto 0;max-width:25em}
+.blind-prompt>svg{height:30px;width:30px;color:var(--blue);margin-bottom:18px}
+.blind-prompt p{margin-top:14px;color:var(--muted)}
+@media(max-width:1010px){.sheet-grid{gap:12px}.sheet-reader .dialog-main,#sheetNotes{padding:12px}}

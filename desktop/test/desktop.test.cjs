@@ -165,6 +165,14 @@ test('A lane expiring before the batch deadline retries the original stop point 
   assert.ok(ws.snapshot(s.dir).audit.rows.length>0);
 });
 
+test('A long multi-part note retains the evidence for the final part',()=>{
+  const {validate}=require('../../engine/grading.cjs');
+  const answer={id:'01',status:'OK',points:[2,3],total:5,note:'依据。'.repeat(76)+'最后一行只写了中间结果'};
+  const result=note=>validate({papers:[{...answer,note}]},[{id:'01'}],[2,3]).get('01').note;
+  assert.equal(result(answer.note),answer.note);
+  assert.equal(result('字'.repeat(1400)).length,1200);
+});
+
 test('A timeout cannot mask a HOLD, invalid score, rate limit or teacher stop',async()=>{
   const {screenAndGrade,ratingTimedOut}=require('../../engine/grading.cjs');
   const err=()=>Object.assign(Error('timeout after 85s'),{timedOut:true});

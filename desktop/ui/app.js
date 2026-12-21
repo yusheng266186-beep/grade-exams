@@ -336,7 +336,8 @@ function filteredRecords(){
   const rows={formal:x.rows,trial:x.trials,pending:x.waiting,review:all.filter(r=>r.review),issue:all.filter(r=>r.review?.status.includes('核实')&&!r.review.teacher||r.review?.teacher?.pending)}[k]||[];
   rowsView=rows.filter(r=>[r.label,r.number,r.review?.status].join(' ').toLowerCase().includes(state.filter.trim().toLowerCase()));
   if(!rowsView.length)return blank('inbox',state.filter?'未找到匹配答卷':'暂无'+({formal:'正式成绩',trial:'试评记录',review:'抽查记录',pending:'待核记录',issue:'待裁定答卷'}[k]),state.filter?'换个关键词再试。':'完成批阅或抽查后，相应记录会显示在这里。',state.filter?btn('clearSearch','清空搜索','x'):btn('go:run','前往批阅工作台','arrow-right'));
-  return table(['答卷','一评','二评','三评','合分','抽查','状态',''],rowsView.map((r,i)=>{
+  const blind=btn('blind','逐份看原图','scan-eye','small',false,'按当前清单逐卷核对，先隐藏分数和评语');
+  return '<div class="spread blind-start"><small>共 '+rowsView.length+' 份　·　先看原图，再核对得分依据</small>'+blind+'</div>'+table(['答卷','一评','二评','三评','合分','抽查','状态',''],rowsView.map((r,i)=>{
     const v=r.result,a=r.review;
     return [enc(r.label),v?.a?.total??'—',v?.b?.total??'—',v?.c?.total??'—','<b class="num">'+enc(r.score)+'</b>',a?.review?.total??'—',chip(a?.status||(v?.sentinelFlag?'分项差异':r.state),a?.status.includes('核实')||k==='pending'?'hot':k==='formal'?'good':''),btn('detail:'+i,'详情','eye','small')];
   }));
@@ -519,6 +520,69 @@ function showJobs(){
   btn('create:demo','体验样卷','book-open-check','quiet',busy())+btn('create:local','本地作业','images','',busy())+btn('cloud:tasks','选择在线考试','cloud','primary',busy()),'drawer');
 }
 const note=(title,r)=>r?`<div class="grade-note"><h3>${title}　${r.total??'待定'} 分　<small>${enc((r.points||[]).join(' + '))}</small></h3><p>${enc(r.note)}</p></div>`:'';
+// Freeze the filtered list while flipping. Never pair a late image response
+// with the notes for another paper, or reopen a dialog that was dismissed.
+let sheetReader;
+function readSheets(start,blind){
+  const list=rowsView.slice(),jobId=d()?.id;
+  if(!list[start])return;
+  let index=start,serial=0,show=!blind;
+  const stillHere=()=>sheetReader===reader&&modal.open&&jobId===d()?.id;
+  const reader={
+    async page(step){
+      const next=index+step,r=list[next];
+      if(!r||!stillHere())return;
+      const version=++serial;
+      index=next;show=!blind;zoom=100;
+      $('#dialogTitle').textContent=r.label||'答卷原图';
+      $('#sheetCount').textContent=(index+1)+' / '+list.length;
+      $('#modal [data-cmd="sheet:prev"]').disabled=index===0;
+      $('#modal [data-cmd="sheet:next"]').disabled=index===list.length-1;
+      $('#sheetImage').textContent='正在读取答卷原图…';
+      $('#sheetInfo').textContent='原图';
+      $('#sheetImage').scrollTo(0,0);
+      reader.notes();
+      try{
+        const images=await use('image',{row:{batch:r.batch,index:r.index,file:r.file,id:r.id}});
+        if(!stillHere()||version!==serial)return;
+        $('#sheetInfo').textContent='原图 · '+images.length+' 页';
+        $('#sheetImage').innerHTML=images.length?images.map((x,i)=>`<img alt="答卷第 ${i+1} 页" style="width:${zoom}%" src="${enc(x)}">`).join(''):blank('images','没有缓存原图','请在平台已阅清单核对。');
+      }catch(e){if(stillHere()&&version===serial)$('#sheetImage').textContent=e.message;}
+    },
+    notes(){
+      const r=list[index],g=r.result,a=r.review,v=a?.graded;
+      const pane=$('#sheetNotes'),toggle=$('#modal [data-cmd="sheet:toggle"]');
+      toggle.innerHTML=I('eye')+(show?'隐藏评分':'显示评分');
+      toggle.setAttribute('aria-expanded',String(show));
+      pane.innerHTML=show?`<div class="spread"><h2>${r.state==='试评'?'试评分':'合分'}　${enc(r.score??'—')} 分</h2>${chip(r.state||'平台已阅')}</div>
+        ${g?note('一评',g.a)+note('二评',g.b)+note('三评',g.c)+`<small>${enc(r.model)} · ${enc(r.effort)}　${fmt(r.time)}</small>`:''}
+        ${a?line+`<h3>分层抽查　${enc(a.status)}</h3>`+note('回评一',v?.a)+note('回评二',v?.b)+note('回评三',v?.c):''}
+        ${a?.status.includes('核实')&&!r.external?btn('run:teacher','教师裁定','pen-line','primary',busy()):''}`:
+        `<div class="blind-prompt">${I('scan-eye')}<h2>先独立看卷</h2><p>找到每小问的最后一行，核对符号、单位和所求量。留意只写中间结果的情况。</p>
+        <p>看完后点「显示评分」，对照两评依据。翻到下一份将继续隐藏评分。</p></div>`;
+      pane.scrollTop=0;
+      if(show)typeset(pane);
+    },
+    toggle(){blind=true;show=!show;reader.notes();}
+  };
+  function arrows(e){
+    if(!stillHere()||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.isComposing||e.defaultPrevented)return;
+    if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+    const img=$('#sheetImage');
+    if(img.scrollWidth>img.clientWidth+1&&img.contains(e.target))return;
+    e.preventDefault();reader.page(e.key==='ArrowLeft'?-1:1);
+  }
+  dialog('答卷原图',`<div class="sheet-grid"><section><div class="spread"><span class="sub" id="sheetInfo">原图</span>${actions(btn('shrink','','zoom-out','small',false,'缩小'),btn('grow','','zoom-in','small',false,'放大'))}</div>
+    <div class="paper-view" id="sheetImage" tabindex="0" aria-label="可滚动的答卷原图"></div></section><section id="sheetNotes" tabindex="0" aria-label="评分依据"></section></div>`,
+    actions(btn('sheet:prev','上一份','chevron-left','small'),'<span id="sheetCount" aria-live="polite"></span>',btn('sheet:next','下一份','chevron-right','small'))+
+    actions(btn('sheet:toggle','显示评分','eye'),btn('close','完成','check','primary')),'sheet-reader',()=>{
+      modal.removeEventListener('keydown',arrows);sheetReader=null;serial++;
+      modal.replaceChildren();
+    });
+  sheetReader=reader;
+  modal.addEventListener('keydown',arrows);
+  return reader.page(0);
+}
 async function inspect(r,kind){
   zoom=100;
   const images=kind==='history'?await use('fetchImage',{paper:r.id}):await use('image',{row:{batch:r.batch,index:r.index,file:r.file,id:r.id}});
@@ -660,7 +724,9 @@ async function command(cmd){
     }
     case 'remove':await save();state.d=await use('remove',{file:filesView[arg].file});render();return;
     case 'paper':return inspect(filesView[arg],'paper');
-    case 'detail':return inspect(rowsView[arg],'detail');
+    case 'detail':return readSheets(Number(arg),false);
+    case 'blind':return readSheets(0,true);
+    case 'sheet':return arg==='toggle'?sheetReader?.toggle():sheetReader?.page(arg==='prev'?-1:1);
     case 'grow':case 'shrink':zoom=Math.max(55,Math.min(350,zoom+(action==='grow'?25:-25)));modal.querySelectorAll('.paper-view img').forEach(img=>img.style.width=zoom+'%');return;
     case 'rubricFile':{
       const doc=await use('importRubric');if(!doc)return;
