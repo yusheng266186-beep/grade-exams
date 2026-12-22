@@ -12,7 +12,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node-version: [20, 22]
+        node-version: [20, 24]
 
     steps:
       - name: Checkout
@@ -33,9 +33,9 @@ jobs:
       - name: Run unit test suite
         run: npm test
       - name: Install desktop test dependencies
-        if: matrix.node-version == 22
+        if: matrix.node-version == 24
         run: npm ci --prefix desktop --ignore-scripts --no-fund --no-audit
       - name: Run offline desktop test suites
-        if: matrix.node-version == 22
+        if: matrix.node-version == 24
         shell: bash
         run: node --test desktop/test/*.test.cjs

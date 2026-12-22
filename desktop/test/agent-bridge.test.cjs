@@ -40,6 +40,7 @@ function createPair(){
   const wrap=(readable,writable)=>{
     const d=new Duplex({
       allowHalfOpen:true,
+      autoDestroy:false,
       read(){readable.resume();},
       write(chunk,enc,cb){writable.write(chunk,enc,cb);},
       final(cb){writable.end(cb);},

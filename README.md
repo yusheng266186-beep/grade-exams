@@ -402,9 +402,9 @@ node grade.cjs "../jobs/q18" --validate
 | --- | --- |
 | `npm test` | 根目录 24 组套件，覆盖核心阅卷、调度、合分与恢复逻辑 |
 | `npm test --prefix desktop` | Windows 115 项，macOS / Linux 116 项，覆盖材料、助手、试评、模拟提交、分区、迁移与控台 |
-| [CI](.github/workflows/ci.yml) | Ubuntu、macOS、Windows × Node.js 20 / 22。两档运行语法检查和根测试，22 另跑桌面套件 |
+| [CI](.github/workflows/ci.yml) | Ubuntu、macOS、Windows × Node.js 20 / 24。两档运行语法检查和根测试，24 另跑桌面套件 |
 
-在仓库根目录用 Node.js 22 或更新版本执行。安装依赖需要网络，离线测试使用合成答卷和模拟平台，无需真实账号。
+在仓库根目录用 Node.js 24（与桌面端内置版本一致）执行。安装依赖需要网络，离线测试使用合成答卷和模拟平台，无需真实账号。
 
 ```sh
 npm test
