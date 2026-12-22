@@ -134,7 +134,7 @@ const viewMotion=(()=>{
     const mid=event?.clientY??(y+bounds.top+pane.clientTop);
     const anchor=images.find(i=>i.getBoundingClientRect().bottom>=mid)||images.at(-1);
     const before=anchor?.getBoundingClientRect();
-    const start=event?.type==='wheel'||calm()?null:images.map(img=>img.getBoundingClientRect());
+    const start=event?.type==='wheel'||event?.type==='pinch'||calm()?null:images.map(img=>img.getBoundingClientRect());
     zoom=next;
     for(const img of images)img.style.width=zoom+'%';
     if(before?.height&&before.width){
@@ -164,6 +164,33 @@ const viewMotion=(()=>{
   function enableZoom(){
     const pane=dialog.querySelector('.paper-view:not(.ref-preview)');
     if(!pane)return;
+    const touches=new Map();
+    let origin;
+    function gesture(){
+      const [a,b=a]=touches.values();
+      return {type:'pinch',clientX:(a.x+b.x)/2,clientY:(a.y+b.y)/2,distance:Math.hypot(a.x-b.x,a.y-b.y)};
+    }
+    function begin(){
+      origin=touches.size?{...gesture(),zoom}:null;
+    }
+    pane.addEventListener('pointerdown',e=>{
+      if(e.pointerType!=='touch')return;
+      pane.querySelectorAll('img').forEach(cancel);
+      touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      pane.setPointerCapture(e.pointerId);
+      begin();
+    });
+    pane.addEventListener('pointermove',e=>{
+      if(!touches.has(e.pointerId))return;
+      const previous=gesture();
+      touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      const next=gesture();
+      if(origin.distance)magnify(origin.zoom*next.distance/origin.distance,previous);
+      pane.scrollBy(previous.clientX-next.clientX,previous.clientY-next.clientY);
+    });
+    for(const type of ['pointerup','pointercancel','lostpointercapture']){
+      pane.addEventListener(type,e=>{if(touches.delete(e.pointerId))begin();});
+    }
     pane.addEventListener('wheel',e=>{
       if(!e.ctrlKey||!e.cancelable||!e.deltaY)return;
       e.preventDefault();

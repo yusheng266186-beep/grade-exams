@@ -32,3 +32,12 @@ node_modules/
 /desktop/build/.dist/
 /desktop/build/.cache/
 /desktop/build/.qa/
+
+# Android build outputs and generated runtime
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/build/
+/android/app/build/
+/android/app/src/main/assets/app/
+/android/app/src/main/jniLibs/

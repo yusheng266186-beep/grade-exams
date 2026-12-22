@@ -1,0 +1,90 @@
+name: Android ARM64 preview APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_run_id:
+        description: Successful android-node.yml run ID (blank for latest)
+        type: string
+        required: false
+      publish_prerelease:
+        description: Publish or update the Android preview on GitHub Releases
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            desktop/build/cli/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Fetch ARM64 Bionic runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.node_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUN_ID" ]]; then
+            RUN_ID=$(gh run list --workflow android-node.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "No successful Node build found"; exit 1; }
+          gh run download "$RUN_ID" --pattern 'android-node-*-arm64-v8a' --dir "$RUNNER_TEMP/runtime"
+          src=$(find "$RUNNER_TEMP/runtime" -path '*/arm64-v8a/libnode_bin.so' -print -quit)
+          test -s "$src"
+          dest=android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$dest"
+          install -m755 "$src" "$dest/"
+          if [[ -f "$(dirname "$src")/libc++_shared.so" ]]; then
+            cp "$(dirname "$src")/libc++_shared.so" "$dest/"
+          fi
+      - name: Stage JavaScript, UI and WASM
+        run: |
+          npm ci --prefix desktop --ignore-scripts
+          node --test desktop/test/android-host.test.cjs
+          node android/scripts/stage-assets.cjs
+      - name: Assemble and verify signed debug APK
+        run: |
+          version=$(node -p 'require("./desktop/package.json").version')
+          gradle -p android assembleDebug -PappVersion="$version"
+          apk="自动阅卷-${version}-Android-arm64-debug.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/apksigner" verify "$apk"
+          unzip -tq "$apk" lib/arm64-v8a/libnode_bin.so assets/app/bundle-version.txt assets/app/bundle-files.txt
+          echo "APK=$apk" >> "$GITHUB_ENV"
+          echo "TAG=v${version}-android-preview" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-debug
+          path: ${{ env.APK }}
+          if-no-files-found: error
+      - name: Publish Android preview
+        if: inputs.publish_prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --prerelease --title "$TAG" --notes 'Android ARM64 真机测试版（调试签名）'
+          fi
