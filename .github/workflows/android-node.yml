@@ -95,7 +95,8 @@ jobs:
             --without-npm \
             --without-corepack
 
-          make -j"$(nproc)" out/Release/node
+          make -j"$(nproc)"
+          ls -lh out/Release/node
 
       - name: Verify ELF 16 KB alignment & collect jniLibs bundle
         env:
