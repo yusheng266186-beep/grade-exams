@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const { cleanupDiagnosticLogs, writeDiagnostic, laneSummary } = require('./diagnostic-logs.cjs');
 const { findBin, log } = require('./config.cjs');
 
 const PRIO_THIRD = 0;   // C (third review) gets top priority
@@ -50,12 +51,16 @@ function drainWaiters() {
   }
 }
 
-async function acquireSlot(priority, deadlineMs, cancelSignal, workDir, idleOnly = false) {
+async function acquireSlot(priority, deadlineMs, cancelSignal, workDir, idleOnly = false, onIdleSkip) {
   const aborted = () => Boolean(cancelSignal?.aborted) || Date.now() >= deadlineMs || !fs.existsSync(workDir);
   if (aborted()) return false;
 
   if (idleOnly) {
-    if (activeSlots >= maxSlots || waiters.length > 0 || Date.now() < rateLimitUntilMs) return false;
+    if (Date.now() < rateLimitUntilMs) return false;
+    if (activeSlots >= maxSlots || waiters.length > 0) {
+      onIdleSkip?.();
+      return false;
+    }
     activeSlots++;
   } else if (activeSlots < maxSlots && waiters.length === 0) {
     activeSlots++;
@@ -183,16 +188,13 @@ function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt, textO
   return { exe: resolved, args, shell: false, stdinPrompt };
 }
 
+const {meter,serviceFailure}=require('./usage.cjs');
+const cliContext=require('./cli-context.cjs');
+const {sanitize}=require('./diagnostic-logs.cjs');
+const inflight=new Set();
+const drainUsage=()=>Promise.allSettled([...inflight]);
 function isRateLimited(r) {
-  // Inspect ONLY structured errors & stderr (never normal grading response text!).
-  const errBlob = `${(r.errors || []).map(String).join(' ')} ${r.stderr || ''}`.toLowerCase();
-  if (['710022004', 'capacity_exceeded', 'too many requests', 'rate limit', 'quota exceeded'].some(k => errBlob.includes(k))) {
-    return true;
-  }
-  if ((r.rc ?? 0) !== 0 && /(?:http|status|code|error)[^\d]{0,12}429\b/.test(errBlob)) {
-    return true;
-  }
-  return false;
+  return serviceFailure(r).rateLimited;
 }
 
 function emptyErrorResult(elapsed, expectedFiles, errMsg, rateLimited = false) {
@@ -236,14 +238,22 @@ function hashTag(str) {
   return h;
 }
 
-function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effort, timeoutSec, tag, logDir, cancelSignal, textOnly = false) {
+const readTools = new Set(['read', 'readfile', 'viewimage', 'readimage', 'openimage']);
+const writeTool = /^(?:(?:write|edit|create|delete|remove|append|move|rename|patch|replace|modify|save)(?:file|files|textfile|image|document|directory|text|content)?|writetofile|filewrite|fileedit|multiedit|notebookedit|applypatch|strreplace|strreplaceeditor)$/;
+const commandTool = /^(?:bash|powershell|shell|terminal|cmd|command|exec|execute|(?:exec|run|execute)?(?:shell|bash|terminal|powershell|cmd|code|script|python|process)?commands?|(?:exec|run|execute)(?:shell|bash|terminal|powershell|cmd|code|script|python|process))$/;
+
+function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effort, timeoutSec, tag, cancelSignal, opts) {
   return new Promise(resolve => {
+    const textOnly = opts.textOnly === true;
     const spec = buildCliLaunchSpec(engine, workDir, modelCliId, effort, prompt, textOnly);
-    const realWorkDir = fs.realpathSync(workDir);
+    const realWorkDir = fs.realpathSync.native(workDir);
     const expectedSet = new Set(expectedFiles);
     const t0 = Date.now();
 
+    const id = require('node:crypto').randomUUID(), counter = meter();
+    let spawned = false;
     const child = spawn(spec.exe, spec.args, {
+      env: cliContext.cliEnv(engine),
       cwd: workDir,
       detached: process.platform !== 'win32',
       windowsHide: true,
@@ -251,13 +261,23 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
       stdio: [spec.stdinPrompt != null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
 
+    child.once('spawn', () => {
+      spawned = true;
+      cliContext.report({kind:'start',id});
+      opts.onSpawn?.();
+    });
     if (spec.stdinPrompt != null && child.stdin) {
+      child.stdin.on('error', () => {}); // Broken pipe when an interrupted CLI exits early.
       child.stdin.end(spec.stdinPrompt, 'utf8');
     }
 
-    let stderrTxt = '';
+    let stderrTxt = '', stderrBuffer = '';
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', chunk => {
+      stderrBuffer += chunk;
+      const lines = stderrBuffer.split(/\r?\n/);
+      stderrBuffer = lines.pop().slice(-65536);
+      for (const line of [...lines, stderrBuffer]) if (line.trim()) observeFailure({stderr:line});
       if (stderrTxt.length < 8192) stderrTxt += chunk.slice(0, 8192 - stderrTxt.length);
     });
 
@@ -268,12 +288,66 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
     const readCalls = new Map();
     const readOk = new Set();
     const otherTools = [];
-    const errors = [];
+    const errors = [], errors_info = [];
+    let resultFault, firstFaultMs = null, resultSeen = false;
+    function observeFailure(event) {
+      if (resultFault?.reason === 'authFailed') return;
+      const fault = serviceFailure(event);
+      if (!fault.reason) return;
+      firstFaultMs ??= Date.now() - t0;
+      if (!resultFault || resultFault.reason === 'rateLimited' || fault.reason === 'authFailed') resultFault = fault;
+      if (fault.reason === 'authFailed') {
+        resultIsError = true;
+        clearTimeout(timeoutTimer);
+        killProcessTree(child);
+        opts.onAuthFailed?.(fault);
+      }
+    }
     let resultIsError = false;
     let tReadsDone = null;
     let lastEvType = '';
     let tLastEv = 0;
     let thinkingChars = 0;
+
+    let violation = null;
+    function rejectTool(reason) {
+      violation = reason;
+      errors.push(reason);
+      killProcessTree(child);
+    }
+
+    function toolUse(blk) {
+      if (violation) return;
+      const name = String(blk?.name || blk?.function?.name || '');
+      const tool = name.toLowerCase().split(/__|[.:/]/).at(-1).replace(/[-_]/g, '');
+      if (textOnly) {
+        otherTools.push(name || 'tool');
+        return rejectTool('text-only tool call');
+      }
+      if (readTools.has(tool)) {
+        const tid = String(blk.id || blk.tool_call_id || '');
+        try {
+          let inp = blk.input ?? blk.arguments ?? blk.function?.arguments;
+          if (typeof inp === 'string') inp = JSON.parse(inp);
+          const paths = [inp.image_path, inp.file_path, inp.path, inp.imagePath, inp.filePath].filter(v => v != null);
+          if (!paths.length || new Set(paths).size !== 1) throw Error();
+          const fp = paths[0];
+          // Keep the original path for the OS, including any symlink/.. components.
+          const target = path.isAbsolute(fp) ? fp : workDir + path.sep + fp;
+          const resolved = fs.realpathSync.native(target);
+          const base = path.basename(resolved);
+          if (path.dirname(resolved) !== realWorkDir || !expectedSet.has(base) ||
+              base !== path.basename(fp) || !fs.lstatSync(target).isFile()) throw Error();
+          readCalls.set(tid, base);
+        } catch {
+          otherTools.push('unselected page');
+          rejectTool('unauthorized image path');
+        }
+        return;
+      }
+      otherTools.push(name || 'unknown');
+      if (writeTool.test(tool) || commandTool.test(tool) || /^assistant(?:_a\d+)?$/.test(tag)) rejectTool('unauthorized tool call');
+    }
 
     function handleLine(rawLine) {
       const line = rawLine.trim();
@@ -282,52 +356,35 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
       try {
         ev = JSON.parse(line);
       } catch {
-        return;
+        return false;
       }
+      if (!ev || resultFault?.reason === 'authFailed') return;
+      if (counter.observe(ev)) cliContext.report({kind:'update',id,usage:counter.read()});
+      if (violation) return;
       tLastEv = (Date.now() - t0) / 1000;
       if (ev.session_id && !sessionId) sessionId = String(ev.session_id);
       const et = ev.type;
       lastEvType = String(et || '');
-      if (et === 'assistant') {
-        for (const blk of ev.message?.content || []) {
+      resultSeen ||= et === 'result';
+      if (ev.errors_info) errors_info.push(...[ev.errors_info].flat());
+      observeFailure(ev);
+      if (resultFault?.reason === 'authFailed') return;
+      if (et === 'tool_use' || et === 'tool_call') {
+        toolUse(ev.tool_call || ev);
+      } else if (et === 'assistant') {
+        for (const call of Array.isArray(ev.message?.tool_calls) ? ev.message.tool_calls : []) toolUse(call);
+        for (const blk of Array.isArray(ev.message?.content) ? ev.message.content : []) {
           const bt = blk?.type;
           if (bt === 'thinking') {
             thinkingChars += String(blk.thinking || blk.text || '').length;
-          } else if (bt === 'tool_use') {
-            const tn = String(blk.name || '');
-            if (textOnly) {
-              otherTools.push(tn || 'tool');
-              killProcessTree(child);
-              continue;
-            }
-            const tid = String(blk.id || '');
-            if (['read', 'viewimage', 'view_image'].includes(tn.toLowerCase())) {
-              const inp = blk.input || {};
-              const fp = inp.image_path || inp.file_path || inp.path || '';
-              if (fp) {
-                try {
-                  const target = path.isAbsolute(fp) ? fp : path.join(workDir, fp);
-                  const resolved = fs.existsSync(target) ? fs.realpathSync(target) : path.resolve(target);
-                  const base = path.basename(resolved);
-                  if (path.dirname(resolved) === realWorkDir && expectedSet.has(base)) {
-                    readCalls.set(tid, base);
-                  }
-                } catch {}
-              }
-              if(/^assistant(?:_a\d+)?$/.test(tag)&&!readCalls.has(tid)){
-                otherTools.push('unselected page');
-                killProcessTree(child);
-              }
-            } else if (tn) {
-              otherTools.push(tn);
-              if(/^assistant(?:_a\d+)?$/.test(tag))killProcessTree(child);
-            }
+          } else if (bt === 'tool_use' || bt === 'tool_call') {
+            toolUse(blk);
           } else if (bt === 'text' && blk.text) {
             assistantTexts.push(blk.text);
           }
         }
       } else if (et === 'user') {
-        for (const blk of ev.message?.content || []) {
+        for (const blk of Array.isArray(ev.message?.content) ? ev.message.content : []) {
           if (blk?.type === 'tool_result') {
             const tid = String(blk.tool_use_id || '');
             if (readCalls.has(tid) && !blk.is_error) {
@@ -340,7 +397,7 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
         }
       } else if (et === 'result') {
         if (ev.session_id) sessionId = String(ev.session_id);
-        if (ev.is_error) {
+        if (ev.is_error || resultFault?.reason) {
           resultIsError = true;
           const errs = Array.isArray(ev.errors) && ev.errors.length ? ev.errors : [String(ev.result || 'result error')];
           errors.push(...errs);
@@ -366,6 +423,8 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
         handleLine(stdoutBuf.slice(0, nl));
         stdoutBuf = stdoutBuf.slice(nl + 1);
       }
+      // Some fatal events are flushed without a newline before the CLI stalls.
+      if (stdoutBuf.trimEnd().endsWith('}') && handleLine(stdoutBuf) !== false) stdoutBuf = '';
     });
 
     const onAbort = () => killProcessTree(child);
@@ -398,21 +457,16 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
       }
       const missing = expectedFiles.filter(f => !readOk.has(f));
 
-      if (logDir) {
-        try {
-          fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
-          const content =
-            `engine=${engine} tag=${tag} rc=${exitCode} elapsed=${elapsed.toFixed(1)}s sid=${sessionId} reads_done=${tReadsDone?.toFixed(1) ?? 'null'} last_ev=${lastEvType}@${tLastEv.toFixed(1)}s think_chars=${thinkingChars}\n` +
-            `expected=${JSON.stringify(expectedFiles)} read_ok=${JSON.stringify([...readOk].sort())} missing=${JSON.stringify(missing)} other_tools=${JSON.stringify(otherTools)}\n` +
-            `errors=${JSON.stringify(errors)}\n--- TEXT ---\n${finalText.slice(0, 3000)}\n--- STDERR ---\n${stderrTxt.slice(0, 1500)}\n`;
-          fs.writeFileSync(path.join(logDir, `${Date.now()}_${tag}.log`), content, 'utf8');
-        } catch {}
-      }
-
-      const rc = resultIsError ? (exitCode || 1) : (exitCode ?? -1);
-      resolve({
-        rc,
-        timedOut,
+      const rc = violation || resultIsError || timedOut || cancelSignal?.aborted ? (exitCode || 1) : (exitCode ?? -1);
+      const failure=violation?{rateLimited:false}:resultFault?.reason?resultFault:
+        {...resultFault,...serviceFailure({errors,errors_info,stderr:stderrTxt,rc})};
+      const usage=counter.read();
+      if(spawned)cliContext.report({kind:'finish',id,usage,...failure,
+        connected:failure.reason==='authFailed'?false:!rc&&!failure.reason&&sessionId?true:undefined});
+      resolve(sanitize({
+        rc:failure.reason?rc||1:rc, violation, usage, ...failure, errors_info,
+        timedOut: timedOut && !failure.reason,
+        firstFaultMs, resultSeen, exitCode, closeMs: Date.now() - t0,
         elapsed,
         sessionId,
         text: finalText,
@@ -422,18 +476,18 @@ function runCliLaneOnce(engine, workDir, prompt, expectedFiles, modelCliId, effo
         expected: expectedFiles.length,
         otherTools,
         errors,
-        stderr: stderrTxt.slice(0, 400),
+        stderr: cliContext.removeSecret(stderrTxt).slice(0, 400),
         readsDoneSec: tReadsDone !== null ? Number(tReadsDone.toFixed(1)) : null,
         lastEv: `${lastEvType}@${tLastEv.toFixed(1)}s`,
         thinkingChars,
-      });
+      },cliContext.removeSecret));
     };
 
     child.on('error', err => {
       errors.push(err.message || String(err));
       finish(-1);
     });
-    child.on('close', code => finish(code ?? -1));
+    child.on('close', code => finish(code));
   });
 }
 
@@ -448,10 +502,14 @@ async function runCliLane(engine, workDir, prompt, expectedFiles, modelCliId, ef
   for (let attempt = 0; attempt <= maxRlRetries; attempt++) {
     const remSec = (deadlineMs - Date.now()) / 1000;
     if (remSec < 15 || cancelSignal?.aborted) break;
-    const gotSlot = await acquireSlot(priority, deadlineMs - 10000, cancelSignal, workDir, idleOnly);
+    let skippedIdle = false;
+    const gotSlot = await acquireSlot(priority, deadlineMs - 10000, cancelSignal, workDir, idleOnly, () => {
+      skippedIdle = true;
+      opts.onIdleSkip?.();
+    });
     if (!gotSlot) {
       const missed = !idleOnly && !cancelSignal?.aborted && Date.now() >= deadlineMs - 10000;
-      return lastRes || { ...emptyErrorResult((Date.now() - tOverall) / 1000, expectedFiles, 'skipped or cancelled waiting slot'), timedOut: missed };
+      return lastRes || { ...emptyErrorResult((Date.now() - tOverall) / 1000, expectedFiles, 'skipped or cancelled waiting slot'), timedOut: missed, skippedIdle };
     }
     let res;
     try {
@@ -459,19 +517,25 @@ async function runCliLane(engine, workDir, prompt, expectedFiles, modelCliId, ef
       if (effTimeout < 10 || cancelSignal?.aborted) {
         return lastRes || { ...emptyErrorResult((Date.now() - tOverall) / 1000, expectedFiles, 'timeout waiting for a free slot'), timedOut: !cancelSignal?.aborted };
       }
-      res = await runCliLaneOnce(
+      const attemptRun = runCliLaneOnce(
         engine, workDir, prompt, expectedFiles, modelCliId, effort,
-        effTimeout, attempt ? `${tag}_a${attempt}` : tag, logDir, cancelSignal, opts.textOnly === true
+        effTimeout, attempt ? `${tag}_a${attempt}` : tag, cancelSignal, opts
       );
+      inflight.add(attemptRun);
+      try { res = await attemptRun; } finally { inflight.delete(attemptRun); }
     } finally {
       releaseSlot();
     }
-    res.rateLimited = isRateLimited(res);
+    if (logDir) {
+      const failure = res.violation ? 'violation' : res.rateLimited ? 'rateLimit' : res.timedOut ? 'timeout' :
+        cancelSignal?.aborted ? 'cancelled' : res.rc || !res.sessionId ? 'process' : res.missing.length ? 'missing' : null;
+      writeDiagnostic(logDir, { engine, lane: laneSummary('cli', res, failure) });
+    }
     lastRes = res;
-    if (!res.rateLimited || attempt >= maxRlRetries || cancelSignal?.aborted) return res;
+    if (res.reason !== 'rateLimited' || attempt >= maxRlRetries || cancelSignal?.aborted) return res;
 
     const backoff = Math.min(30, 8 * (attempt + 1) + (hashTag(tag) % 5));
-    log(`[${tag}] ⏳ 触发限流(710022004/429)，退避 ${backoff.toFixed(1)}s 后重试 (${attempt + 1}/${maxRlRetries})...`);
+    log(`[${tag}] ⏳ 触发短时限流，退避 ${backoff.toFixed(1)}s 后重试 (${attempt + 1}/${maxRlRetries})...`);
     triggerGlobalBackoff(backoff * 0.7);
     const endSleep = Date.now() + backoff * 1000;
     while (Date.now() < endSleep && !cancelSignal?.aborted && fs.existsSync(workDir)) {
@@ -485,6 +549,7 @@ module.exports = {
   PRIO_THIRD,
   PRIO_PRIMARY,
   PRIO_HEDGE,
+  cleanupDiagnosticLogs,
   configureConcurrency,
   getMaxConcurrency,
   inRateLimitBackoff,
@@ -492,6 +557,6 @@ module.exports = {
   acquireSlot,
   releaseSlot,
   buildCliLaunchSpec,
-  isRateLimited,
+  isRateLimited, serviceFailure, drainUsage,
   runCliLane,
 };

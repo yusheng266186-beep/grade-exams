@@ -13,7 +13,7 @@
  *   recommend         Show the local comparison, without opening the site or running models
  *   once              Run 1 formal batch + automatic post-submit verification
  *   full              Run full continuous grading (default 4 lanes = 2 pairs x 1 paper = 2/batch) + 25% audit
- *   audit-all         Run standalone 20%-30% full A/B/C stratified audit (slowMode 280s/180s retry on timeout)
+ *   audit-all         Run a stratified blind audit with independent A/B/C timeouts
  *   verify            Verify any pending submission records (no CLI required)
  */
 const path = require('node:path');
@@ -47,9 +47,9 @@ const HELP = `Universal Exam Grading Commander v3.0 (Pure Node.js · Single-Prim
   --batch-size <1..30>        单批份数（默认 2）
   --chunk-size <1..4>         每次看几份（默认 1，多页建议 1）
   --max-concurrency <int>     全局最大并发会话数（默认 4，每份同时评两次）
-  --merge <balanced|high>     合分策略（默认 balanced）
+  --merge <balanced|high>  给分规则（默认 balanced）
   --sentinel <third|flag>     分项偏差哨兵 ≥2 处理方式（默认 third）
-  --audit-rate <0.05..1>      批后抽查比例（默认 0.25）
+  --audit-rate <0.05..1>      普通卷随机抽查比例（默认 0.25，另加必查卷）
   --hedge-after <sec>         A/B 慢路对冲触发秒数（默认 60）
   --trial-count <10..20>      试评总数（默认 10，剩余不足时全部试评，不提交）
   --levels <list|auto>        并发探测档位（默认 4,8）
@@ -153,6 +153,19 @@ function parseCliArgs(argv) {
   return opts;
 }
 
+let tracker;
+function trackUsage(engine,jobDir){
+  const {identity}=require('./engine/policy.cjs');
+  const {configure}=require('./orchestrator/cli-context.cjs');
+  const cb=engine==='codebuddy',env=process.env;
+  const api=cb&&!!(env.CODEBUDDY_API_KEY||env.CODEBUDDY_AUTH_TOKEN);
+  const site=env.CODEBUDDY_INTERNET_ENVIRONMENT==='internal'||!api&&!env.CODEBUDDY_INTERNET_ENVIRONMENT?'internal':'global';
+  const serviceRoute=cb?(env.CODEBUDDY_BASE_URL?identity(['custom',env.CODEBUDDY_BASE_URL.replace(/\/$/,'')]):site):undefined;
+  const info={profileId:api?'env':'qr',authMode:api?'api':'qr',serviceRoute,switchedAt:null};
+  const store=require('./orchestrator/usage-ledger.cjs').ledger(path.join(jobDir,'records'),()=>console.error('本作业用量账本无法读写。'));
+  tracker=store.track(engine,info,identity(jobDir));
+  configure({...info,standalone:true},tracker.receive);
+}
 async function main() {
   let args;
   try {
@@ -228,6 +241,7 @@ async function main() {
   const engine = resolveEngine(args.engine);
   const modelCliId = resolveModelCliId(engine, args.model, args.modelCliId);
   configureConcurrency(args.maxConcurrency);
+  trackUsage(engine,args.jobDir);
 
   if (args.mode === 'check-env') {
     await cmdCheckEnv(engine, args.model, modelCliId, args.effort, args.gradeCjs);
@@ -259,6 +273,10 @@ async function main() {
 }
 
 main()
+  .finally(async()=>{
+    await require('./orchestrator/cli-runner.cjs').drainUsage();
+    tracker?.close();
+  })
   .then(code => process.exit(code ?? 0))
   .catch(err => {
     console.error(err?.message || err);

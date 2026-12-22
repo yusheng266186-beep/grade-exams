@@ -1,11 +1,19 @@
 'use strict';
 // Keep a draft separate from the autosaved job while the teacher tries examples.
 const ruleEditor=(()=>{
+  function scale(){return d().legacyScale?null:J().maxScore;}
+  function thresholds(){
+    const limits=J().criteria?.map(x=>x.points);
+    const th=scoring.questionThresholds(scale(),limits);
+    return {thirdGap:th.thirdGap,itemText:scoring.itemText(th,limits),auditText:scoring.itemText(th,limits,'单项分差达到 ')};
+  }
   function current(){
-    return {...scoring.defaults,...scoring.normalize(d().rows[0]?.mergeMode||C())};
+    const rule=d().rows[0]?.mergeMode||C();
+    return {...scoring.defaults,...scoring.normalize(scoring.isSingle(rule)?undefined:rule)};
   }
   function same(a,b){return JSON.stringify(scoring.mode(a))===JSON.stringify(scoring.mode(b));}
   function summary(c){
+    if(scoring.isSingle(c))return '请重新选择双评规则';
     const r=scoring.normalize(c);
     return ({balanced:'按分差取分',average:'取平均分',high:'取高分',low:'取低分',weighted:'高分占 '+r.highShare+'%'})[r.merge]+
       (['high','low'].includes(r.merge)?'':' · '+scoring.rounds.find(([v])=>v===r.rounding)[1]);
@@ -13,8 +21,9 @@ const ruleEditor=(()=>{
   function explain(result,step,rule){
     if(!result)return '';
     if(result.hold)return result.errorReason||'分数暂时无法确定，请对照原卷核对。';
+    if(scoring.historical(rule,result))return scoring.describeHistory(rule,result);
     try{
-      const p=scoring.fromRecord(result,step,rule);
+      const p=scoring.fromRecord(result,step,rule,scale());
       const source=p.extra?'最接近的两个分数是 ':'两次给分是 ';
       const method=p.weight===50?'取平均分':p.weight===100?'取高分':p.weight===0?'取低分':'高分占 '+p.weight+'%，低分占 '+(100-p.weight)+'%';
       return p.low===p.high?(p.extra?'最接近的两次':'两次')+'都给了 '+p.score+' 分。':
@@ -24,25 +33,30 @@ const ruleEditor=(()=>{
   }
   function open(audit=false){
     if(busy()||sample())return;
-    const data=d(),previous=current(),existing=!audit&&!!data.checked,step=J().step;
+    if(audit&&scoring.isSingle(C()))return toast('请先重新选择批阅给分规则。');
+    const data=d(),previous=current(),legacy=data.legacySingle;
+    const existing=!audit&&!!data.checked&&!legacy,step=J().step;
+    const maxScore=scale(),{thirdGap,itemText,auditText}=thresholds();
+    const methods=scoring.methods.map(([v,t])=>[v,v==='balanced'?scoring.balancedLabel(maxScore):t]);
     const c={...scoring.defaults,...C(),...(audit&&C().auditRule||{})};
     const select=(key,name,values)=>`<label class="field"><span>${name}</span><select data-rule="${key}">${values.map(([v,t])=>`<option value="${v}" ${v===c[key]?'selected':''}>${t}</option>`).join('')}</select></label>`;
     const number=(k,name,v,min,max,inc)=>controls.quantity(name,'rule.'+k,`<input data-rule="${k}" type="number" value="${v}" min="${min}" max="${max}" step="${inc}">`);
     const upper=Math.min(9,J().maxScore||10),lower=Math.max(0,upper-1);
     const body=`<div class="rule-form">
-      ${audit?`<div class="grid audit-choice">${number('rate','各分数段抽查比例（%）',C().rate,1,100,1)}
+      ${audit?`<div class="grid audit-choice">${number('rate','普通卷抽查比例（%）',C().rate,1,100,1)}
           <label class="row"><input type="checkbox" id="followFormal" ${C().auditRule?'':'checked'}>沿用批阅给分规则</label></div>
-          <small>每个分数段按比例抽取，不足 1 份按 1 份算。零分卷、评了三次的卷和同一步相差至少 2 分的卷都要查。</small>
-          <div class="source-note" id="linkedSummary">跟随批阅设置。${enc(scoring.describe(C(),step))}取消勾选后可单独设置。</div>`:''}
+          <small>零分卷、评了三次的卷和${auditText}的卷全部检查。其余答卷按设定比例 分层随机抽取，每个有普通卷的分数段至少抽 1 份。</small>
+          <div class="source-note" id="linkedSummary">跟随批阅设置。${enc(scoring.describe(C(),step,maxScore))}取消勾选后可单独设置。</div>`:''}
       <div id="ruleDetails">
-      <div class="grid rule-row">${select('merge','两次评分不同时',scoring.methods)}${select('rounding','有小数时，每 '+step+' 分一档',scoring.rounds)}</div>
+      <div class="grid rule-row">${select('merge','两次评分不同时',methods)}${select('rounding','有小数时，每 '+step+' 分一档',scoring.rounds)}</div>
+      ${legacy?'<p class="warn">已有历史单评成绩。保存双评规则后，请按新标准重评。保存设置不会改分。</p>':''}
       <div class="grid rule-share" id="shareRow">${number('highShare','高分占比（%）',c.highShare,0,100,1)}<div><h3 id="lowShare"></h3><small>按分数高低分配，与先后顺序无关。</small></div></div>
       <div class="example"><div class="spread"><h3>试算一下</h3><small>改示例不会改成绩</small></div>
         <div class="grid three">${number('first','第一次（分）',lower,0,J().maxScore,step)}${number('second','第二次（分）',upper,0,J().maxScore,step)}<div class="rule-value"><small>最后给分</small><strong id="exampleScore"></strong></div></div>
         <p id="exampleText" role="status"></p></div>
-      <div class="grid">${select('sentinel','同一步相差至少 2 分',[['third','再独立评一次'],['flag',audit?'提醒老师核实':'标记为必查']])}
+      <div class="grid">${select('sentinel',itemText,[['third','再独立评一次'],['flag',audit?'提醒老师核实':'标记为必查']])}
         ${select('thirdPair','第三次评分后，最接近的两次',[['average','取平均分'],['same','沿用上面的取分方法']])}</div>
-      <small>总分相差超过 2 分，一定会再评一次。三个不同分数间隔相同时暂停，请老师核对。${existing?'已有成绩，加评条件保持不变。':''}</small>
+      <small>总分相差超过 ${thirdGap} 分，一定会再评一次。三个不同分数间隔相同时暂停，请老师核对。${existing?'已有成绩，加评条件保持不变。':''}</small>
       </div><div id="ruleImpact" aria-live="polite"></div></div>`;
     dialog(audit?'抽查给分规则':'批阅给分规则',body,btn('resetRule',audit?'恢复默认':existing?'恢复原规则':'恢复默认','','quiet')+'<span class="grow"></span>'+btn('close','取消')+btn('saveRule',audit?'保存抽查设置':existing?'核对重算结果':'保存规则','check','primary'),'rule-editor');
     const el=k=>modal.querySelector('[data-rule="'+k+'"]'),saveButton=$('[data-cmd="saveRule"]');
@@ -73,17 +87,17 @@ const ruleEditor=(()=>{
       try{
         const mode=scoring.mode(c);
         if(!valid)output.textContent='示例请填 0 到 '+J().maxScore+' 之间的分数，每 '+step+' 分一档。';
-        else if(Math.abs(a-b)>2)output.textContent='分差超过 2 分，需要第三次评分。';
+        else if(Math.abs(a-b)>thirdGap)output.textContent='分差超过 '+thirdGap+' 分，需要第三次评分。';
         else{
           const result={a:{total:a},b:{total:b}};
-          score.textContent=scoring.fromRecord(result,step,mode).score+' 分';
+          score.textContent=scoring.fromRecord(result,step,mode,maxScore).score+' 分';
           output.textContent=explain(result,step,mode);
         }
         if(existing){
           const changed=!same(previous,mode);
           saveButton.textContent=changed?'核对重算结果':'保留原规则';
-          const rows=changed?data.rows.map(r=>[enc(r.label),r.score,scoring.fromRecord(r.result,step,mode).score]).filter(r=>r[1]!==r[2]):[];
-          const blocked=data.pendingCount||data.revision||data.audit?.rows.some(r=>r.teacher||['未开始','已送评'].includes(r.status)||r.status.includes('核实'));
+          const rows=changed?data.rows.map(r=>[enc(r.label),r.score,scoring.fromRecord(r.result,step,mode,maxScore).score]).filter(r=>r[1]!==r[2]):[];
+          const blocked=data.pendingCount||data.hasTeacher||data.revision||data.audit?.rows.some(r=>r.teacher||['未开始','已送评'].includes(r.status)||r.status.includes('核实'));
           impact.innerHTML=`<h3>已阅 ${data.checked} 份，${rows.length} 份分数会变化</h3>
             <small>${blocked?'有未完成的操作或老师定分，目前只可试算。':'只用本机已有评分试算。下一步会核对成绩，再次确认才会生效。'}</small>
             ${rows.length?table(['答卷','原分','按新规则'],rows,'compact rule-diffs'):''}`;
@@ -124,9 +138,10 @@ const ruleEditor=(()=>{
         state.ruleProposal=rules;
         return ask('recalculate').catch(err=>{state.ruleProposal=null;toast(err.message);});
       }
+      if(scoring.isSingle(C().auditRule))C().auditRule=null;
       Object.assign(C(),rules);dirty();close();render();toast('已保存本题的给分规则。');
     };
     controls.refresh(modal);refresh();
   }
-  return {open,summary,explain,currentProposal:scoring.normalize};
+  return {open,summary,explain,scale,thresholds,currentProposal:scoring.normalize};
 })();

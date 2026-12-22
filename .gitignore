@@ -16,6 +16,7 @@ calibration/
 exchange/
 commander_logs/
 job.json
+*.autograde.zip
 *-approval.json
 *-confirmed.json
 *-audit.json

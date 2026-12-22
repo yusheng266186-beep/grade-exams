@@ -161,7 +161,7 @@ async function runCalibrate(edge, opts, destination = jobDir) {
       const fn = 'cal-' + String(idx + 1).padStart(2, '0') + '-score' + it.score + suf + (data[0] === 0x89 ? '.png' : '.jpg');
       const fp = path.join(calDir, fn);
       fs.writeFileSync(fp, data, { mode: 0o600 });
-      files.push(fp);
+      files.push('calibration/' + fn);
     }
     samples.push({ platformIndex: fetched.index, score: it.score, file: files[0], ...(files.length > 1 ? { files } : {}) });
   }
@@ -243,11 +243,17 @@ async function start() {
     edge ??= online ? await attach({ current }) : localSource(dir, job);
 
     let channel;
+    // The standalone exchange only learns the engine identity during the probe.
+    const provider = {
+      serviceRoute:process.env.JW_PILOT_ROUTE||undefined,
+      get engine() { return process.env.JW_PILOT_ENGINE || channel?.reportedEngine; },
+      cliId: process.env.JW_PILOT_CLI_ID || scoring.adapter || null,
+    };
     const target = { question, block, maxScore, step };
     const invoke = async (op, arg = {}) => {
       if (!['history', 'discard', 'fetchImage'].includes(op) && identity(load(file)) !== jobHash) throw Error('配置已变，请重新启动并确认');
       const data = await edge.page(op, { ...arg, target, owner });
-      return { ...data, jobHash, maxScore, step, scoring: { model, effort }, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate };
+      return { ...data, jobHash, maxScore, step, scoring: { model, effort, serviceRoute:provider.serviceRoute }, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate };
     };
 
     input ??= rl.createInterface({ input: process.stdin, output: process.stdout });
@@ -277,7 +283,11 @@ async function start() {
         if (channel) return;
         connecting ??= (async () => {
           const sel = detect(scoring);
-          await connect(sel, dir, sig);
+          await connect(sel, dir, sig, opts.lanes);
+          if(process.env.JW_PILOT_AUTH){
+            const authMode=process.env.JW_PILOT_AUTH==='api'?'api':'qr';
+            sel.attribution={profileId:authMode==='api'?'env':'qr',authMode,switchedAt:null,serviceRoute:provider.serviceRoute};
+          }
           channel = sel;
         })();
         await connecting;
@@ -296,7 +306,7 @@ async function start() {
       }
       controller = new AbortController();
       const { prepareCh, scoreFn } = makeScorer(controller.signal);
-      await run({ page, dir, score: scoreFn, prepare: prepareCh, n: sessionState.n, split, stop: controller.signal, limit: -2, chunkSize: opts.chunkSize, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate, sessionState });
+      await run({ page, dir, score: scoreFn, prepare: prepareCh, provider, n: sessionState.n, split, stop: controller.signal, limit: -2, lanes: opts.lanes, chunkSize: opts.chunkSize, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate, sessionState });
       return;
     }
 
@@ -319,11 +329,11 @@ async function start() {
       try {
         const { prepareCh, scoreFn } = makeScorer(controller.signal);
         const pilot = require('./engine/pilot.cjs').config({
-          model,effort,hedgeAfter:Number(process.env.JW_PILOT_HEDGE||60),engine:process.env.JW_PILOT_ENGINE || (scoring.adapter?'adapter':'exchange'),
+          model,effort,serviceRoute:provider.serviceRoute,hedgeAfter:Number(process.env.JW_PILOT_HEDGE||60),engine:process.env.JW_PILOT_ENGINE || (scoring.adapter?'adapter':'exchange'),
           cliId:process.env.JW_PILOT_CLI_ID || scoring.adapter || null,split,
           batch:sessionState.n,chunk:opts.chunkSize,lanes:opts.lanes,trialCount:opts.trialCount,
           mergeMode:opts.mergeMode,sentinel:opts.sentinelMode});
-        const cfg = { page, dir, pilot, score: scoreFn, prepare: prepareCh, n: sessionState.n, split, stop: controller.signal, chunkSize: opts.chunkSize, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate, sessionState, ...limits };
+        const cfg = { page, dir, pilot, score: scoreFn, prepare: prepareCh, provider, n: sessionState.n, split, stop: controller.signal, chunkSize: opts.chunkSize, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate, sessionState, ...limits };
         if (s === 'm') await revise({ ...cfg, input });
         else await run({ ...cfg, limit: { 1: 0, 2: 1, 3: Infinity, v: -1, r: -2 }[s] });
       } catch (e) {

@@ -13,7 +13,7 @@ const assistantLibrary=(()=>{
     ['选题与材料','home tasks login jobs capture source material file local sample select directory rubric rubricFile reference draft validate exportRubric'],
     ['模型与设置','service check probe run modelHelp restoreService rules auditRules configure'],
     ['试评与正式阅卷','trial recommend pilotRules results once full status stop log recovery verify pending void refresh'],
-    ['查卷与回评','paper details overview blind history difference audit teacher review issues records revision recalculate'],
+    ['查卷与回评','paper details overview peerStats blind history difference audit teacher review issues records revision recalculate'],
     ['文件与帮助','exportTrial exportScores exportReport calibrate folder openRecords guide account cbSwitch settings about back forward']
   ];
   const flow='我的阅卷选考试和题块 → 题目与进度关联作业 → 试卷与答案读教师材料 → 核对细则和满分 → 批阅工作台选模型、双评和抽查规则 → 试评 → 查看证据与用时 → 确认后正式批阅 → 逐批核对 → 抽查 → 老师核对争议卷。每份可有多页，试评分与正式成绩分开保存。作业夹切换题目，不混用不同题的记录。';

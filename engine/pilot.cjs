@@ -1,43 +1,48 @@
 'use strict';
+const reviewRules=require('./review.js');
 // A trial can only read images and check progress. It never receives a submit callback.
 const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {identity,hash}=require('./policy.cjs');
 const {save,done}=require('./records.cjs');
 const {screenAndGrade}=require('./grading.cjs');
-const {mode}=require('./scoring.js');
+const {timing,timingVersion,downloadSeconds}=require('./timing.cjs');
+const {mode,thresholds,isSingle}=require('./scoring.js');
 const version=1, validity=24*3600000;
 const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
 const load=file=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
-const config=({engine,model,effort,batch,chunk,lanes,trialCount=10,sentinel,split=false,cliId=null,hedgeAfter=60,...rules})=>
-  ({engine,model,effort,batch,chunk,lanes,trialCount,sentinel,split,cliId,hedgeAfter,mergeMode:mode(rules.mergeMode??rules)});
-const keys=c=>[c.engine,c.model,c.effort,c.batch,c.chunk,c.lanes,c.trialCount,c.sentinel,c.split,c.cliId,c.hedgeAfter??60,c.mergeMode];
+const config=({engine,serviceRoute,model,effort,batch,chunk,lanes,trialCount=10,sentinel,split=false,cliId=null,hedgeAfter=60,...rules})=>
+  ({engine,...(engine==='codebuddy'?{serviceRoute:serviceRoute||'internal'}:{}),model,effort,batch,chunk,lanes,trialCount,sentinel,split,cliId,hedgeAfter,mergeMode:mode(rules.mergeMode??rules)});
+const keys=c=>[c.engine,c.model,c.effort,c.batch,c.chunk,c.lanes,c.trialCount,c.sentinel,c.split,c.cliId,c.hedgeAfter??60,c.mergeMode,c.serviceRoute||'internal'];
 function validate(c){
+  mode(c.mergeMode);
   assert(Number.isInteger(c.trialCount)&&c.trialCount>=10&&c.trialCount<=20,'试评份数请填 10 到 20 之间的整数。');
   assert(Number.isInteger(c.lanes)&&c.lanes>=1&&c.lanes<=24,'并发数请填 1 到 24 之间的整数。');
 }
 const fmt=c=>c.model+' · '+c.effort+'，并发 '+c.lanes+'，每批 '+c.batch+' 份，每次看 '+c.chunk+' 份';
 const reportPath=(dir,scope)=>path.join(dir,scope+'-pilot.json');
 const sampleTag=i=>identity([i.scope,i.binding,i.count,i.total,i.checksum]);
-const fresh=(r,now=Date.now())=>r?.version===version&&now>=r.time&&now-r.time<=validity;
+const recent=(r,now=Date.now())=>r?.version===version&&now>=r.time&&now-r.time<=validity;
+const fresh=(r,now)=>recent(r,now)&&r.timingVersion===timingVersion&&!isSingle(r.config?.mergeMode);
 const read=(dir,scope)=>load(reportPath(dir,scope));
 // Only compare complete trials with identical inputs. Consistency is a warning signal,
 // not an estimate of accuracy. Reliability is a hard constraint, throughput a tiebreaker.
-function measure(records,count,budget){
+function measure(records,count,budget,maxScore=null,limits=null){
+  const {thirdGap}=thresholds(maxScore);
   const times=records.map(b=>b.seconds).sort((a,b)=>a-b);
   const all=records.flatMap(b=>b.result);
   const held=all.filter(x=>x.hold||!Number.isFinite(x.score)).length;
   const pairs=all.filter(x=>Number.isFinite(x.a?.total)&&Number.isFinite(x.b?.total));
   const gaps=pairs.map(x=>Math.abs(x.a.total-x.b.total));
-  const disputed=gaps.filter(x=>x>2).length;
-  const warn=all.filter(x=>[x.a,x.b,x.c].some(r=>/请核对|无法辨认|字迹不清/.test(r?.note||''))).length;
+  const disputed=gaps.filter(x=>x>thirdGap).length;
+  const warn=all.filter(x=>reviewRules.warning(x,null,maxScore,limits)).length;
   const batches=records.map(b=>({size:b.result.length,seconds:+b.seconds.toFixed(1),
     third:b.result.filter(r=>r.c).length,overBudget:b.seconds>=budget}));
-  const thirds=all.filter(x=>x.c).length;
+  const thirds=pairs.length?all.filter(x=>x.c).length:0;
   const overBudget=times.filter(x=>x>=budget).length;
   const p95=times[Math.ceil(times.length*.95)-1]??0;
   const elapsed=times.reduce((s,x)=>s+x,0);
   const flags=all.filter(x=>x.sentinelFlag).length;
-  return {overBudget,warn,timing:batches,count:all.length,requested:count,held,thirds,flags,disputed,batches:times.length,
+  return {overBudget,warn,thirdGap,timing:batches,count:all.length,requested:count,held,thirds,flags,disputed,batches:times.length,
     meanGap:gaps.length?+(gaps.reduce((a,b)=>a+b,0)/gaps.length).toFixed(2):null,
     budget:+budget.toFixed(1),p95:Math.ceil(p95),perMinute:elapsed?+(60*all.length/elapsed).toFixed(2):0};
 }
@@ -72,7 +77,8 @@ function decision(metrics,c,problem=''){
     candidate.batch=Math.min(2,c.batch);candidate.lanes=2*candidate.batch;
   }
   const ready=!reasons.length&&count>0&&Number.isFinite(p95)&&Number.isFinite(budget)&&budget>=45;
-  return {ready,candidate,reason:ready?'全部完成，耗时和分歧在建议范围内。请抽看原卷后决定是否提交。':reasons.join('。')+'。'};
+  const success='全部完成，耗时和分歧在建议范围内。';
+  return {ready,candidate,reason:ready?success+'请抽看原卷后决定是否提交。':reasons.join('。')+'。'};
 }
 function best(list){
   const latest=new Map(list.map(r=>[identity(keys(r.config)),r]));
@@ -88,7 +94,7 @@ function explain(r,lastRun){
 }
 function describe(r){
   const m=r.metrics;
-  return '试评 '+m.count+' / '+m.requested+' 份，未提交。三评 '+m.thirds+' 份，待核 '+m.held+' 份，批次用时 P95 为 '+m.p95+' 秒。'+explain(r)+
+  return '试评 '+m.count+' / '+m.requested+' 份，未提交。'+'三评 '+m.thirds+' 份，'+'待核 '+m.held+' 份，批次用时 P95 为 '+m.p95+' 秒。'+explain(r)+
     (r.ready?' 本次验证通过。':' 需重新试评。')+' 建议 '+fmt(r.recommendation)+'。';
 }
 function recommend(home){
@@ -104,23 +110,50 @@ function recommend(home){
     reason:explain(r),measured:r.config,metrics:r.metrics,compared:r.history.length,
     comparison:r.history.map(({ready,config,metrics})=>({ready,config,metrics})),
     summary:describe(r),
-    recommendation:choice?.config||r.candidate,verified:!!choice&&fresh(r)&&!r.used,
+    recommendation:choice?.config||(fresh(r)&&!isSingle(r.candidate?.mergeMode)?r.candidate:null),verified:!!choice&&fresh(r)&&!r.used,
     rules:'只比较同一组答卷。未评完、有待定分、超时或分歧过多都要复试。通过后，依次比较分歧、三评和速度。更换配置后必须重新验证。'};
 }
 function matches(r,c){
   return !!r&&identity(keys(r.config))===identity(keys(c));
 }
-function guard({dir,info,policy,config:c,records}){
-  const r=read(dir,info.scope);
-  const rows=records.filter(x=>x.pilotId===r?.id&&x.state==='试评');
+function verifiedTrial(r,info,policy,c,records){
+  if(r?.ready!==true||!fresh(r)||r.job!==info.jobHash||r.policy!==policy.id||r.tag!==sampleTag(info)||!matches(r,c))return false;
+  if(!Number.isInteger(r.n)||r.n<1||r.n>c.batch||!(r.download>=0)||r.metrics.budget!==+(timing(r.n).scoring-r.download).toFixed(1))return false;
+  const rows=records.filter(x=>x.pilotId===r.id&&x.state==='试评');
   const items=rows.flatMap(b=>b.plan);
   const count=Math.min(c.trialCount,info.total-info.count);
-  assert(r?.ready&&fresh(r)&&!r.used&&r.tag===sampleTag(info)&&r.job===info.jobHash&&r.policy===policy.id&&matches(r,c)&&
-    r.digest===identity(rows)&&items.length===count&&new Set(items.map(x=>x.imgKey)).size===count&&
-    r.metrics.count===count&&decision(measure(rows,count,r.metrics.budget),c).ready&&
-    rows.every(x=>x.policy===policy.id&&x.binding===info.binding&&x.result.every(y=>!y.hold&&Number.isFinite(y.score))),
+  return r.digest===identity(rows)&&items.length===count&&new Set(items.map(x=>x.imgKey)).size===count&&
+    r.metrics.count===count&&decision(measure(rows,count,r.metrics.budget,policy.adaptive===false?null:policy.maxScore,policy.limits),c).ready&&
+    rows.every(x=>x.policy===policy.id&&x.binding===info.binding&&x.result.length===x.plan.length&&x.result.every(y=>y.a&&y.b&&!y.hold&&Number.isFinite(y.score)));
+}
+function canResume(r,{info,policy,config:c,records}){
+  if(r?.used!==true||!fresh(r)||!policy||!(info.count>r.count&&info.count<info.total)||
+    !Number.isInteger(c.batch)||c.batch<1||!(c.batch<=r.config?.batch))return false;
+  // Reconstruct the original sample from the first verified submission. Older
+  // batches under the same policy cannot vouch for a newly consumed trial.
+  const first=records.find(b=>done(b)&&b.policy===policy.id&&b.binding===info.binding&&b.start===r.count);
+  if(!first)return false;
+  const original={...info,count:r.count,total:r.total,checksum:first.before};
+  return verifiedTrial(r,original,policy,{...c,batch:r.config.batch},records);
+}
+function guard({dir,info,policy,config:c,records,log=console.log}){
+  validate(c);
+  const r=read(dir,info.scope);
+  if(canResume(r,{info,policy,config:c,records})){
+    log('沿用本轮已验证试评配置继续批阅剩余答卷。');
+    return;
+  }
+  assert(!r?.used&&verifiedTrial(r,info,policy,c,records),
     '正式阅卷前，请按当前题目、细则和设置完成试评。未领新卷，未提交。');
+  const initialLength=records.length;
   save(reportPath(dir,info.scope),{...r,used:true});
+  // Only a classified service interruption before the first submission
+  // releases this receipt. guard() rechecks the entire sample on next use.
+  return () => {
+    const current=read(dir,info.scope);
+    if(current?.id===r.id && initialLength===records.length)
+      save(reportPath(dir,info.scope),{...current,used:false});
+  };
 }
 function saveImage(cache,row){
   const pngs=row.pngs?.length?row.pngs:[row.png];
@@ -133,40 +166,47 @@ function saveImage(cache,row){
   return {id:row.id,fingerprint:row.fingerprint,imgKey:hash(pngs.map(x=>x.split(',')[1]).join('|')),...pages[0],pages};
 }
 async function trial({dir,info,policy,config:c,n,call,judge,check,prepare,activity,stop,log,journal,images,used,readCachedPages}){
+  validate(c);
   const tag=sampleTag(info),count=Math.min(c.trialCount,info.total-info.count);
   assert(n<=count||info.total-info.count===count,'请把每批份数调到试评总数以内，再开始试评。');
   const file=reportPath(dir,info.scope),previous=read(dir,info.scope);
-  // A completed batch is the smallest restart point. Never resume against
-  // a new assignment, a changed rubric, or an already completed trial.
-  const resumable=previous&&fresh(previous)&&(!previous.metrics||previous.problem==='stopped')&&previous.tag===tag&&previous.job===info.jobHash&&
-    previous.policy===policy.id&&matches(previous,c);
+  // Old reports cannot grant permission. An explicit new trial may replay
+  // the unchanged measured batches and recheck progress under today's limits.
+  const replay=previous?.metrics&&!previous.used&&!previous.problem&&previous.timingVersion!==timingVersion&&
+    previous.digest===identity(journal.records.filter(b=>b.pilotId===previous.id));
+  const resumable=previous&&recent(previous)&&(replay||!previous.metrics||['stopped','limited'].includes(previous.problem))&&
+    previous.tag===tag&&previous.job===info.jobHash&&previous.policy===policy.id&&matches(previous,c);
   const id=resumable?previous.id:randomUUID();
   const cache=path.join(dir,info.scope+'-originals');
   const sampleFile=path.join(dir,info.scope+'-sample.json');
-  const entry={version,id,tag,job:info.jobHash,policy:policy.id,config:c,count:info.count,total:info.total,time:resumable?previous.time:Date.now()};
+  const entry={version,timingVersion,id,tag,job:info.jobHash,policy:policy.id,config:c,count:info.count,total:info.total,time:resumable?previous.time:Date.now()};
   const pending={...entry,ready:false,reason:'试评尚未完成。保持设置不变，再点试评可从已保存的批次继续。'};
-  save(file,{...pending,pool:previous?.pool,history:previous?.history});
+  // Images can be reused for an independent trial, timing recommendations cannot cross engines.
+  const priorTrials=(previous?.history||[]).filter(x=>x.config?.engine===c.engine&&(x.config.serviceRoute||'internal')===(c.serviceRoute||'internal')&&fresh(x)).slice(-19);
+  save(file,{...pending,pool:previous?.pool,history:priorTrials});
   activity?.begin('grading',count,false);
   stop.throwIfAborted();
   const old=load(sampleFile);
   if(prepare)await prepare();
   stop.throwIfAborted();
-  let sample=old&&fresh(old)&&old.tag===tag&&old.rows.length>=count?old:null;
+  let sample=old&&recent(old)&&old.tag===tag&&old.rows.length>=count?old:null;
   if(!sample){
     assert(!resumable||!journal.records.some(b=>b.pilotId===id),'试评样卷缺失或已过期，请检查本机作业。');
     assert(call,'没有可用的本机样卷，请在工作台重新试评。');
     log('读取 '+count+' 份试评样卷。成绩只保存在本机。');
-    const snap=await call('read',{n:count,first:true,checksum:info.checksum});
+    const snap=await call('read',{n:count,timing:timing(count),first:true,checksum:info.checksum});
     try{
       stop.throwIfAborted();
       assert(snap.count===info.count&&snap.rows.length===count,'平台返回的样卷不足，请刷新进度后重新试评。');
       fs.mkdirSync(cache,{recursive:true,mode:0o700});
-      sample={version,tag,time:Date.now(),budget:Math.min(180,snap.time,((snap.expiresAt??Infinity)-Date.now())/1000)-15,
+      sample={version,tag,time:Date.now(),download:downloadSeconds(snap,count),
         rows:snap.rows.map(r=>saveImage(cache,r))};
     }finally{await call('discard',{lease:snap.lease});}
   }else log('使用相同的本机样卷重新独立评分，不重复领卷。');
-  const {budget}=sample;
-  assert(Number.isFinite(budget)&&budget>=45,'领卷用时太长，请稍后重新试评。');
+  // Legacy samples recorded the remaining 180s lease less the 15s margin.
+  const download=sample.download??(timing(2).scoring-sample.budget);
+  const budget=timing(n).scoring-download;
+  assert(download>=0&&Number.isFinite(budget)&&budget>=45,'领卷用时太长，请稍后重新试评。');
   const rows=sample.rows.slice(0,count);
   for(const r of rows){
     assert(r.id&&!used.has(r.id)&&!images.has(r.imgKey),'试评样卷重复或已评，请核对进度。');
@@ -174,12 +214,12 @@ async function trial({dir,info,policy,config:c,n,call,judge,check,prepare,activi
   }
   if(sample!==old)save(sampleFile,sample);
   const pool=identity([tag,info.jobHash,c.sentinel,c.mergeMode,rows.map(x=>[x.id,x.imgKey])]);
-  const trials=previous?.pool===pool?(previous.history||[]).filter(x=>fresh(x)).slice(-19):[];
+  const trials=previous?.pool===pool?priorTrials:[];
   const batches=resumable?journal.records.filter(b=>b.pilotId===id):[];
   let skip=0;
   for(const b of batches){
     assert(b.state==='试评'&&b.policy===policy.id&&b.binding===info.binding&&b.before===info.checksum&&
-      b.start===info.count+skip&&b.plan.length===Math.min(n,count-skip)&&b.result.length===b.plan.length&&
+      b.result.every(y=>y.hold||y.a&&y.b)&&b.start===info.count+skip&&b.plan.length===Math.min(n,count-skip)&&b.result.length===b.plan.length&&
       b.plan.every((x,i)=>x.imgKey===rows[skip+i]?.imgKey&&x.id===rows[skip+i]?.id)&&Number.isFinite(b.seconds),
       '已保存的试评与本次答卷不一致，请核对记录。');
     skip+=b.plan.length;
@@ -204,12 +244,12 @@ async function trial({dir,info,policy,config:c,n,call,judge,check,prepare,activi
       // but measure against the *original* submission budget, including the third read.
       const limit=start+480000;
       const signal=AbortSignal.any([stop,AbortSignal.timeout(limit-start)]);
-      const result=await screenAndGrade(inputs,(role,part)=>judge(role,part,signal,{deadlineMs:limit,trial:true}),log,
-        policy.limits,policy.step,c.split,{chunkSize:c.chunk,batchCap:n,mergeMode:c.mergeMode,sentinelMode:c.sentinel,
+      const result=await screenAndGrade(inputs,(role,part)=>judge(role,part,signal,{phase:'trial',deadlineMs:limit,trial:true}),log,
+        policy.limits,policy.step,c.split,{chunkSize:c.chunk,batchCap:n,adaptive:policy.adaptive,mergeMode:c.mergeMode,sentinelMode:c.sentinel,
           toleratePaperError:true,onRating:batch?.rating});
       stop.throwIfAborted();check();
       const seconds=(Date.now()-start)/1000;
-      const record={pilotId:id,jobHash:info.jobHash,binding:info.binding,policy:policy.id,model:policy.model,effort:policy.effort,
+      const record={pilotId:id,jobHash:info.jobHash,binding:info.binding,policy:policy.id,engine:c.engine,model:policy.model,effort:policy.effort,
         mergeMode:c.mergeMode,sentinelMode:c.sentinel,before:info.checksum,time:new Date().toISOString(),state:'试评',
         start:info.count+offset,plan:group.map((r,i)=>({...r,score:result[i].score})),result,seconds};
       journal.records.push(record);journal.save();batches.push(record);
@@ -223,23 +263,22 @@ async function trial({dir,info,policy,config:c,n,call,judge,check,prepare,activi
     stop.throwIfAborted();check();
   }catch(e){
     failure=e;
-    problem=stop.aborted?'stopped':e.rateLimited||/429|限流|请求过多/i.test(e.message)?'limited':e.timedOut||/超时|aborted|timeout|限时/i.test(e.message+' '+e.name)?'timeout':'error';
+    problem=stop.aborted?'stopped':e.reason||e.rateLimited||/429|限流|请求过多/i.test(e.message)?'limited':e.timedOut||/超时|aborted|timeout|限时/i.test(e.message+' '+e.name)?'timeout':'error';
   }
-  const metrics=measure(batches,count,budget);
+  const metrics=measure(batches,count,budget,policy.adaptive===false?null:policy.maxScore,policy.limits);
   const result=decision(metrics,c,problem);
   if(journal.records.some(done)){
-    // Scored assignments retain the original service and rubric until the
-    // teacher reviews a revision. Only adjust throughput in that case.
+    // A throughput recommendation must preserve the selected channel and rubric.
     const {engine,model,effort,cliId}=c;
     Object.assign(result.candidate,{engine,model,effort,cliId});
     if(!result.ready)result.reason+='已有正式成绩，保留原来的模型和思考强度。';
   }
-  const history=[...trials,{time:entry.time,version,config:c,metrics,ready:result.ready}];
+  const history=[...trials,{time:entry.time,version,timingVersion,config:c,metrics,ready:result.ready}];
   const recommendation=best(history)?.config||result.candidate;
-  const report={...entry,...result,problem,metrics,pool,history,recommendation,digest:identity(batches)};
+  const report={...entry,n,download,...result,problem,metrics,pool,history,recommendation,digest:identity(batches)};
   save(file,report);
   log(describe(report));
   if(failure)throw failure;
   return report;
 }
-module.exports={explain,recommend,config,validate,read,trial,guard,measure,decision,best,describe,fmt,reportPath,fresh,matches,saveImage};
+module.exports={explain,recommend,config,validate,read,trial,guard,canResume,measure,decision,best,describe,fmt,reportPath,fresh,matches,saveImage};

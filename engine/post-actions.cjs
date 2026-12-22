@@ -3,22 +3,26 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const scoring = require('./scoring.js');
-const { approved, hash, draft } = require('./policy.cjs');
-const { ledger, legacy, pending, done, keyOf, save } = require('./records.cjs');
-const { screenAndGrade } = require('./grading.cjs');
+const { approved, hash, draft, sameRubric } = require('./policy.cjs');
+const { ledger, legacy, pending, done, keyOf, save, effectiveScore, effectiveTeacher } = require('./records.cjs');
+const { openEvalCache, imageKey } = require('./eval-cache.cjs');
+const { screenAndGrade, reviewAgent } = require('./grading.cjs');
 const { report } = require('./audit.cjs');
 
 function check(ok, message) {
   if (!ok) throw Error(message);
 }
 
-async function revise({ page, dir, activity, recalculate = false, approveRules, score, prepare, n = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', split = false, input, stop, log = console.log }) {
+async function revise({ page, dir, activity, recalculate = false, approveRules, score, prepare, pilot, provider = pilot, n = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', split = false, input, stop, log = console.log }) {
+  scoring.mode(mergeMode);
   const meta = await page('info');
   const { scope, binding, jobHash } = meta;
   const policy = recalculate ? draft(dir, meta) : approved(dir, meta);
   const journal = ledger(dir, scope);
   const batches = journal.records.filter(done);
-  const target = batches.filter(b => b.policy !== policy.id);
+  const migrating = batches.some(scoring.singleBatch);
+  check(!migrating || !recalculate, '历史单评成绩须先按新标准重评（revision）。');
+  const target = batches.filter(b => b.policy !== policy.id || scoring.singleBatch(b));
   const file = path.join(dir, scope + '-revision.json');
   const reportFile = path.join(dir, scope + '-回评差异.md');
   const archive = path.join(dir, scope + '-revision-' + policy.id + '-' + Date.now() + '.json');
@@ -28,13 +32,14 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
   check(!journal.records.some(pending), '上次提交尚未核清，请先用 V');
   const auditPath=path.join(dir,scope+'-audit.json');
   const audit=fs.existsSync(auditPath)?read(auditPath):null;
+  check(!batches.some(b=>b.plan.some(p=>p.teacher)), '已有老师定分，为保留裁定不能重算或回评。');
   if(audit){
-    check(recalculate,'抽查已开始。可单独调整给分规则，不能换评分细则重新评卷。');
-    check(!audit.rows.some(x=>x.teacher||['未开始','已送评'].includes(x.status)||x.status.includes('核实')),'抽查尚未完成、有待确认的分数或已有老师定分。为保留这些记录，请先逐份核对。');
+    check(recalculate||migrating,'抽查已开始。可单独调整给分规则，不能换评分细则重新评卷。');
+    check(!audit.rows.some(x=>x.teacher||(!migrating&&(['未开始','已送评'].includes(x.status)||x.status.includes('核实')))),'抽查尚未完成、有待确认的分数或已有老师定分。为保留这些记录，请先逐份核对。');
     check(batches.every(b=>audit.policy===b.policy||b.policy===policy.id),'抽查使用的评分规则已改变，请核对原记录。');
   }
-  const archiveAudit=state=>{
-    if(!state.recalculate||!audit)return;
+  const archiveAudit=()=>{
+    if(!audit)return;
     const stem=archive.slice(0,-5)+'-previous';
     const report=path.join(dir,scope+'-抽查.md');
     if(fs.existsSync(report))fs.renameSync(report,stem+'-抽查.md');
@@ -46,7 +51,7 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     if (fs.existsSync(file)) {
       const last = read(file);
       check(last.policy === policy.id && last.binding === binding && last.finished && last.final === meta.checksum, '有另一份未完成的回评记录，请核实');
-      archiveAudit(last);
+      archiveAudit();
       fs.renameSync(file, archive);
     }
     log('已核对记录均使用当前细则，无需重复回评。');
@@ -54,8 +59,11 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
   }
   const plans = batches.flatMap(b => b.plan);
   const todo = target.flatMap(b => b.plan);
-  const expected = new Map(plans.map(p => [p.id, p.score]));
-  check(plans.length === expected.size && plans.length === meta.count, '本地已核对清单不完整，不能改分');
+  const localIds = new Set(plans.map(p => p.id));
+  check(plans.length === localIds.size && plans.length <= meta.count, '本地已核对清单不完整，不能改分');
+  const expected = new Map(meta.marks.map(m => [m.id, m.score]));
+  check(expected.size === meta.count && plans.every(p => expected.has(p.id)), '本地已核对清单不完整，不能改分');
+  for (const p of plans) expected.set(p.id, effectiveScore(p));
   for (const b of batches) {
     for (const v of b.revisions || []) for (const p of v.plan) if (p.changed) previous.changed.add(p.id);
     if (!target.includes(b)) continue;
@@ -64,15 +72,19 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     const old = read(path.join(dir, b.policy + '-confirmed.json'));
     check(old.id === b.policy && old.binding === binding && old.scope === scope && old.step === policy.step && old.maxScore === policy.maxScore && old.question === policy.question, '题目、教师、满分或评分步长已变，无法沿用原任务');
   }
-  const signature = hash(JSON.stringify(todo.map(p => [p.id, p.sha, p.score])));
-  const state = fs.existsSync(file) ? read(file) : { scope, binding, policy: policy.id, signature, items: [], created: new Date().toISOString() };
+  const signature = hash(JSON.stringify(todo.map(p => [p.id, p.sha, p.pages, p.score])));
+  const externalDigest = keyOf(meta.marks.filter(m => !localIds.has(m.id)));
+  const { count, total } = meta;
+  const state = fs.existsSync(file) ? read(file) : { scope, binding, policy: policy.id, signature, count, total, externalDigest, items: [], created: new Date().toISOString() };
   check(state.scope === scope && state.binding === binding && state.policy === policy.id && state.signature === signature, '回评期间任务或细则变化，请先恢复上次确认的版本');
+  check(state.count === count && state.total === total && state.externalDigest === externalDigest,
+    '回评期间已阅份数、总数或外部手批成绩变化，请先核对。');
   check(!!state.recalculate===recalculate||!fs.existsSync(file),'请先继续上次未完成的操作。');
   if(recalculate){state.recalculate=true;state.mergeMode=mergeMode;}
   check(state.items.length <= todo.length && state.items.every((x, i) => x.id === todo[i].id && x.old === todo[i].score), '回评卷号或原分不一致');
   for (const x of state.items) if (x.posted) expected.set(x.id, x.now);
 
-  const matches = h => h.scope === scope && h.binding === binding && h.count === expected.size && h.marks.every(m => expected.get(m.id) === m.score) && h.checksum === keyOf(h.marks);
+  const matches = h => h.scope === scope && h.binding === binding && h.total === total && h.count === count && h.marks.length === count && new Set(h.marks.map(m=>m.id)).size === count && h.marks.every(m => expected.get(m.id) === m.score) && h.checksum === keyOf(h.marks);
   function settle(h) {
     const pend = state.items.find(x => x.pending);
     if (pend) {
@@ -85,6 +97,7 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     check(matches(h), '平台分数、任务或已阅记录已变化，请核对原始记录');
   }
   settle(meta);
+  if (!recalculate && !fs.existsSync(file)) persist(state);
 
   const originalPages = p => {
     const pages = Array.isArray(p.pages) && p.pages.length ? p.pages : [{ sha: p.sha, ext: p.ext }];
@@ -98,10 +111,11 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
   if(recalculate){
     // The teacher is changing only how completed ratings are combined.
     // No model or platform claim. Recompute from the ledger even on resume.
+    const maxScore=policy.adaptive===false?null:policy.maxScore;
     const items=target.flatMap(b=>b.plan.map((p,i)=>{
       const result=b.result?.[i];
-      check(result?.score===p.score && scoring.fromRecord(result,policy.step,b.mergeMode||'balanced').score===p.score,'原始评分与已提交成绩不一致，请核对原卷。');
-      const {score:now}=scoring.fromRecord(result,policy.step,mergeMode);
+      check(result?.score===p.score && scoring.fromRecord(result,policy.step,b.mergeMode||'balanced',maxScore).score===p.score,'原始评分与已提交成绩不一致，请核对原卷。');
+      const {score:now}=scoring.fromRecord(result,policy.step,mergeMode,maxScore);
       check(now>=0&&now<=policy.maxScore,'重算结果超出满分。');
       return {id:p.id,old:p.score,now,changed:p.score!==now,result:{...result,score:now}};
     }));
@@ -122,8 +136,10 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     await approveRules();
     check(approved(dir,meta).id===policy.id,'给分规则已变，请重新核对。');
   }
-  if(!recalculate)activity?.begin('revision', todo.length);
+  if(!recalculate)activity?.begin('revision', todo.length, false, state.items.length);
   if (state.items.length < todo.length && prepare) await prepare();
+  const ratings = openEvalCache(dir, scope, policy, 'revision', log, { engine: provider?.engine, cliId: provider?.cliId, context: signature });
+  const judge = reviewAgent('revision', stop, (role, list, signal, opts) => score(role, list, signal, policy, opts));
   while (state.items.length < todo.length) {
     stop.throwIfAborted();
     const offset = state.items.length;
@@ -131,20 +147,18 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     const batch = activity?.batch(offset, group.length, Math.floor(offset / n) + 1);
     const rows = group.map((p, i) => {
       const pngs = originalPages(p);
-      return { id: String(i + 1).padStart(2, '0'), png: pngs[0], pngs };
+      return { id: String(i + 1).padStart(2, '0'), png: pngs[0], pngs, imgKey: imageKey(pngs) };
     });
     batch?.received(rows.length);
-    const signal = AbortSignal.any([stop, AbortSignal.timeout(195000)]);
-    const slowAgent = (role, sub) => score(role, sub, AbortSignal.any([stop, AbortSignal.timeout(320000)]), policy, { slowMode: true });
     check(approved(dir, meta).id === policy.id, '当前细则已变');
-    const result = await screenAndGrade(rows, (role, list) => score(role, list, signal, policy), log, policy.limits, policy.step, split, {
+    const result = await screenAndGrade(rows, judge, log, policy.limits, policy.step, split, {
       chunkSize,
       onRating: batch?.rating,
       batchCap: n,
-      mergeMode,
+      mergeMode, adaptive: policy.adaptive,
       sentinelMode,
-      slowRetryOnTimeout: true,
-      slowAgent,
+      ...ratings,
+      signal: stop,
       stop,
     }).catch(e => {
       if (e.paperId) log('需要核实本次回评清单第 ' + (offset + Number(e.paperId)) + ' 份。');
@@ -159,6 +173,7 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
       state.items.push({ id, old, now, changed: old !== now, result: result[i] });
     });
     persist(state);
+    ratings.forget(rows);
     batch?.saved();
     log('按新细则独立回评 ' + state.items.length + ' / ' + todo.length + ' 份');
   }
@@ -185,7 +200,7 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     check(approved(dir, meta).id === policy.id, '当前细则已变');
     const pRec = planById.get(x.id);
     const shas = Array.isArray(pRec.pages) && pRec.pages.length ? pRec.pages.map(pg => pg.sha) : undefined;
-    const args = { id: x.id, sha: pRec.sha, shas, checksum: h.checksum, old: x.old, revision: true, count: meta.count };
+    const args = { id: x.id, sha: pRec.sha, shas, checksum: h.checksum, old: x.old, revision: true, count, total };
     await page('inspect', args);
     stop.throwIfAborted();
     x.pending = true;
@@ -223,104 +238,160 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
   state.final = h.checksum;
   persist(state);
   journal.save();
-  archiveAudit(state);
+  archiveAudit();
   fs.renameSync(file, archive);
   log('已查回全部 ' + plans.length + ' 份，保留原始评分记录。可继续批阅。');
 }
 
-async function teacher({ dir, page, input, log = console.log }) {
+async function teacher({ dir, page, input, log = console.log, stop, paperId, score: proposed, phrase, verifyOnly = false }) {
   const info = await page('history');
-  const { scope } = info;
-  if (!/^[a-f0-9]{64}$/.test(scope) || info.count !== info.total) throw Error('仅处理已完成的题块');
-  const file = path.join(dir, scope + '-audit.json');
-  if (!fs.existsSync(file)) throw Error('没有本次阅卷的抽查报告');
-  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (state.rows.some(x => ['未开始', '已送评'].includes(x.status))) throw Error('请先用 R 完成剩余抽查');
-  const { records } = ledger(dir, scope);
-  const index = new Map(records.filter(done).flatMap(b => b.plan.map(p => [p.id, p])));
-  const current = approved(dir, info);
-  if (state.policy !== current.id) throw Error('细则或任务已切换');
-  const previous = legacy(dir, info, records, current);
-  for (const b of records) for (const v of b.revisions || []) for (const p of v.plan) if (p.changed) previous.changed.add(p.id);
-  const expected = new Map(info.marks.map(m => [m.id, m.score]));
-  const persist = () => {
-    save(file, state);
-    fs.writeFileSync(path.join(dir, scope + '-抽查.md'), report(state), { mode: 0o600 });
-  };
-  const checkHistory = his => {
-    if (his.binding !== info.binding || his.count !== expected.size || his.marks.some(x => expected.get(x.id) !== x.score)) {
-      throw Error('查回成绩不匹配，请人工核对，禁止重交');
+  const { scope, binding, total, count } = info;
+  check(/^[a-f0-9]{64}$/.test(scope) && Number.isInteger(count) && count > 0 && count <= total, '请先核对已阅进度');
+  const base = path.join(dir, scope);
+  const file = base + '-audit.json';
+  const audit = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+  const journal = ledger(dir, scope);
+  const { records } = journal;
+  const batches = records.filter(done);
+  check(!records.some(pending) && !fs.existsSync(base + '-revision.json'), '存在未核清的提交或回评，请先核对。');
+  check(batches.every(b => b.binding === binding), '教师身份或任务已切换');
+  const recovering = verifyOnly || batches.some(b=>b.plan.some(p=>p.teacher?.pending)) || audit?.rows.some(r=>r.teacher?.pending);
+  if(!recovering)check(!batches.some(scoring.singleBatch),'历史单评成绩须先按新标准重评（revision）。');
+  const current = recovering ? null : approved(dir, info);
+  if (current) check(batches.every(b=>sameRubric(dir,b.policy,current)) && (!audit || sameRubric(dir,audit.policy,current)), '教师身份、细则或任务已切换');
+  const previous = current ? legacy(dir, info, records, current) : {changed:new Set()};
+  const reviews = new Map(audit?.rows.map(r => [r.id, r]));
+  const index = new Map();
+  const expected = new Map(info.marks.map(m => [m.id,m.score]));
+  const outstanding = [];
+  for (const b of batches) {
+    for (const v of b.revisions || []) for (const p of v.plan) if (p.changed) previous.changed.add(p.id);
+    for (const p of b.plan) {
+      check(!index.has(p.id), '正式台账含重复答卷，请核对。');
+      index.set(p.id,p);
+      const row = reviews.get(p.id);
+      const t = effectiveTeacher(p,row);
+      expected.set(p.id, effectiveScore(p,row));
+      if (t?.pending) outstanding.push({p,t,row});
     }
+  }
+  // Include every platform-only paper in the expected checksum, even across a restart.
+  for (const r of reviews.values()) if (!index.has(r.id)) {
+    check(!r.teacher?.pending, '外部答卷有未查回裁定，请前往平台人工处理。');
+    expected.set(r.id,effectiveScore(r,r));
+  }
+  const checkHistory = (h, checksum) => {
+    check(h.scope === scope && h.binding === binding && h.total === total && h.count === count &&
+      h.marks.length === count && expected.size === count && new Set(h.marks.map(m=>m.id)).size === count &&
+      h.marks.every(m => expected.get(m.id) === m.score) && keyOf(h.marks) === h.checksum &&
+      (!checksum || checksum === h.checksum), '查回成绩不匹配，请人工核对，禁止重交');
   };
-  for (const row of state.rows) if (row.teacher && !row.teacher.pending) expected.set(row.id, row.teacher.score);
-  for (const x of state.rows) {
-    if (x.teacher?.pending) {
-      expected.set(x.id, x.teacher.score);
-      checkHistory(info);
-      x.teacher.pending = false;
-      x.status = '教师核定 ' + x.teacher.score + ' 分，已查回';
-      persist();
-      log(x.label + ' 已查回，未重复提交');
-      return;
+  const refreshReport = () => {
+    if (audit) fs.writeFileSync(base + '-抽查.md',report(audit,records),{mode:0o600});
+  };
+  const finish = (p,t,row,h) => {
+    check((t.count??total)===count && (t.total??total)===total && (count===total || t.source==='direct' && t.pendingChecksum), '待查回期间进度已变，请人工核对。');
+    expected.set(p.id,t.score);
+    checkHistory(h,t.pendingChecksum);
+    const { pendingChecksum, ...settled } = t;
+    p.teacher = { old:row?.score ?? p.score, source:'audit', history:[], ...settled, pending:false };
+    journal.save();
+    // Keep the legacy interactive T receipt readable by older terminal clients.
+    // Direct changes and reads never migrate old audit JSON or replace its evidence.
+    if (row && p.teacher.source === 'audit') {
+      row.teacher = { ...p.teacher };
+      save(file,audit);
     }
+    refreshReport();
+    log('查回 ' + expected.size + ' 份，已确认该卷 ' + t.score + ' 分，其余未变。');
+  };
+  check(outstanding.length <= 1,'多份裁定待查回，请人工核对，禁止重交。');
+  if (outstanding.length) {
+    const {p,t,row} = outstanding[0];
+    finish(p,t,row,info);
+    log('上次裁定已查回，未重复提交。');
+    return { recovered:true, paperId:p.id };
   }
   checkHistory(info);
-  const flagged = state.rows.filter(x => x.status.includes('核实') && !x.teacher);
-  if (!flagged.length) {
-    log('没有待核实的卷');
-    return;
+  if (verifyOnly) return;
+  const direct = paperId !== undefined;
+  if (!direct) {
+    check(count===total,'仅处理已完成的题块');
+    check(audit,'没有本次阅卷的抽查报告');
+    check(!audit.rows.some(require('./review.js').queued),'请先用 R 完成剩余抽查');
+    const flagged = audit.rows.filter(r=>r.status.includes('核实') && !effectiveTeacher(index.get(r.id),r));
+    if (!flagged.length) return log('没有待核实的卷');
+    flagged.forEach((x,i)=>log(i+1+'　'+x.label+'　原分 '+x.score+'　回评 '+(x.review?.total??'无法判读')));
+    const choice = await input.question('选择待核实编号，回车退出 > ');
+    if (!choice.trim()) return;
+    paperId = flagged[Number(choice)-1]?.id;
+    check(paperId,'编号无效');
   }
-  flagged.forEach((x, i) => log(i + 1 + '　' + x.label + '　原分 ' + x.score + '　回评 ' + (x.review?.total ?? '无法判读')));
-  const choice = await input.question('选择待核实编号，回车退出 > ');
-  if (!choice.trim()) return;
-  const x = flagged[Number(choice) - 1];
-  if (!x) throw Error('编号无效');
-  const p = index.get(x.id);
-  if (!p) {
-    log('该卷为接手前外部已阅卷（非本机台账生成），请对照导出原图 ' + (x.savedImage || '（见 audit-review）') + ' 在平台页面人工改分。');
-    return;
-  }
-  if (p.score !== x.score || !/^[a-f0-9]{64}$/.test(p.sha)) throw Error('原始记录不一致');
-  const pages = Array.isArray(p.pages) && p.pages.length ? p.pages : [{ sha: p.sha, ext: p.ext }];
+  const p = index.get(paperId), row = reviews.get(paperId);
+  const manual = '缺少本机正式记录或原图，请前往平台人工处理。';
+  if (!p && !direct) return log('该卷为接手前外部已阅卷。'+manual);
+  check(p && /^[a-f0-9]{64}$/.test(p.sha), manual);
+  const old = effectiveScore(p,row), prior = effectiveTeacher(p,row);
+  check(!row || prior || row.score===old, '抽查原分与正式台账不符，请核对。');
+  const pages = p.pages?.length ? p.pages : [p];
+  check(pages[0].sha === p.sha, '原图页序不一致');
   const images = pages.map(pg => {
-    const f = path.join(dir, scope + '-originals', pg.sha + (pg.ext === '.jpg' ? '.jpg' : '.png'));
-    if (hash(fs.readFileSync(f)) !== pg.sha) throw Error('本机原图校验失败');
+    check(/^[a-f0-9]{64}$/.test(pg.sha), manual);
+    const f = path.join(base + '-originals', pg.sha + (pg.ext === '.jpg' ? '.jpg' : '.png'));
+    check(fs.lstatSync(f,{throwIfNoEntry:false})?.isFile(),manual);
+    check(hash(fs.readFileSync(f)) === pg.sha,'本机原图校验失败，请前往平台人工处理。');
     return f;
   });
-  const args = { id: x.id, old: x.score, sha: p.sha, shas: pages.length > 1 ? pages.map(pg => pg.sha) : undefined, checksum: info.checksum };
-  const detail = await page('inspect', args);
-  log('成绩清单第 ' + detail.index + ' 项，原图 ' + images.join(' , '));
-  const answer = (await input.question('请查看原图并输入核定总分 0 至 ' + info.maxScore + '，回车取消 > ')).trim();
-  if (!answer) return;
-  if (!/^\d+(?:\.5)?$/.test(answer) || !Number.isInteger(Number(answer) / info.step) || Number(answer) > info.maxScore) {
-    throw Error('分数不符合本题满分或步长');
+  const args = { id:p.id, old, sha:p.sha, shas:pages.map(pg=>pg.sha), checksum:info.checksum, scope, binding, count, total };
+  stop?.throwIfAborted();
+  const detail = await page('inspect',args);
+  check(detail.score === old, '平台原分已变化。');
+  log('成绩清单第 '+detail.index+' 项，原图 '+images.join(' , '));
+  if (!direct) {
+    const answer = (await input.question('请查看原图并输入核定总分 0 至 '+info.maxScore+'，回车取消 > ')).trim();
+    if (!answer) return;
+    proposed = /^\d+(?:\.5)?$/.test(answer) ? Number(answer) : NaN;
   }
-  const score = Number(answer);
-  if (score !== x.score && previous.changed.has(x.id)) log('该卷已有一次改分记录，请先确认平台还允许改分。');
-  const phrase = '核定 ' + p.sha.slice(0, 6) + ' ' + score;
-  if ((await input.question(x.label + '　' + x.score + ' → ' + score + ' 分。请输入「' + phrase + '」 > ')).trim() !== phrase) return;
-  const prevStatus = x.status;
-  x.teacher = { score, at: new Date().toISOString(), pending: true };
-  x.status = '教师已核定，待查回';
-  persist();
-  expected.set(x.id, score);
-  if (score !== x.score) {
+  const score = proposed;
+  check(Number.isFinite(score) && score >= 0 && score <= info.maxScore && Number.isInteger(score/info.step),'分数不符合本题满分或步长');
+  if (score !== old && (prior || previous.changed.has(p.id))) log('该卷已有改分记录，请先确认平台还允许改分。');
+  if (direct) {
+    check(phrase === require('./review.js').phrase(old,score),'确认短语与原分或新分不符，请重新核对。');
+  } else {
+    const confirmation = '核定 '+p.sha.slice(0,6)+' '+score;
+    if ((await input.question(row.label+'　'+old+' → '+score+' 分。请输入「'+confirmation+'」 > ')).trim() !== confirmation) return;
+  }
+  stop?.throwIfAborted();
+  const history = [...(prior?.history || [])];
+  if (prior) {
+    const { history:past, ...entry } = prior;
+    history.push({ old:row?.score ?? p.score, source:'audit', pending:false, ...entry });
+  }
+  const before = p.teacher;
+  expected.set(p.id,score);
+  const pendingChecksum = keyOf(Array.from(expected,([id,score])=>({id,score})));
+  const t = p.teacher = { old, score, at:new Date().toISOString(), pending:true, count, total, source:direct?'direct':'audit', history, pendingChecksum };
+  journal.save();
+  if (score !== old) {
     try {
-      await page('correct', { ...args, score, confirmed: true });
+      await page('correct',{...args,score,confirmed:true});
     } catch (e) {
       if (e.notSent) {
-        delete x.teacher;
-        x.status = prevStatus;
-        persist();
+        if (before) p.teacher = before;
+        else delete p.teacher;
+        journal.save();
+        throw e;
       }
-      throw e;
+      log('改分回执不明确，正在查回。');
     }
   }
-  checkHistory(await page('history'));
-  x.status = '教师核定 ' + score + ' 分，已查回';
-  x.teacher.pending = false;
-  persist();
-  log('查回 ' + expected.size + ' 份，已确认该卷 ' + score + ' 分，其余未变。');
+  try {
+    finish(p,t,row,await page('history'));
+  } catch (e) {
+    if (p.teacher.pending) refreshReport();
+    throw e;
+  }
+  return { paperId:p.id, score };
 }
 
 module.exports = { revise, teacher };

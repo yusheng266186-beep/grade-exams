@@ -83,7 +83,7 @@ function localSource(dir, job) {
       const group = rows.slice(h.count, h.count + arg.n);
       const images = group.map(r => ({ id: r.id, fingerprint: hash(binding + r.id + r.sha), png: read(r) }));
       lease = { id: crypto.randomUUID(), group, images };
-      return { lease: lease.id, rows: images, count: h.count, time: 180 };
+      return { lease: lease.id, rows: images, count: h.count, time: require('./timing.cjs').timing(arg.n).lease };
     }
     if (op === 'submit') {
       if (!lease || lease.id !== arg.lease || h.count !== arg.start || Date.now() >= arg.deadline || arg.plan.length !== lease.group.length) {

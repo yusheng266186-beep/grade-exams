@@ -5,6 +5,7 @@ const { CHROMIUM_UA, resolveBrowser } = require('./browser.cjs');
 
 async function onPaper(op, arg = {}) {
   let sent = false;
+  const unavailable = '当前账号暂未开放同组评阅监控，或平台暂无统计数据。';
   const fail = message => {
     throw Object.assign(new Error(message), { local: true });
   };
@@ -24,12 +25,12 @@ async function onPaper(op, arg = {}) {
       if (v) break;
     }
     requireOk(v?.http?.request, '未找到阅卷请求服务');
-    const d = v.$data, m = v.$options.methods, urls = v.ajaxUrl.rdurl;
+    const d = v.$data, m = v.$options.methods, urls = v.ajaxUrl?.rdurl;
     const block = () => d.blockList[d.blockListAct], q = () => d.questionVos[0];
     const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
     const hash = x => digest(new TextEncoder().encode(JSON.stringify(x)));
     const same = (a, b) => a != null && a !== '' && String(a) === String(b);
-    const preview = op === 'preview' || (op === 'locate' && !arg.target);
+    const preview = op === 'preview' || (['locate','peerStats'].includes(op) && !arg.target);
     const { question, block: expectedBlock, maxScore, step } = preview
       ? { question: String(q()?.name ?? ''), block: String(block()?.blockName ?? ''), maxScore: Number(q()?.score), step: 0.5 }
       : arg.target || {};
@@ -44,13 +45,120 @@ async function onPaper(op, arg = {}) {
     }
 
     const ids = identity(), scope = await hash(ids.slice(0, 2)), binding = await hash(ids);
-    const u = { ...d.upMarkingResultJson }, total = Number(block().totalCount);
+    const u = op === 'peerStats' ? d.upMarkingResultJson : { ...d.upMarkingResultJson }, total = Number(block().totalCount);
     const check = () => {
       requireOk(JSON.stringify(ids) === JSON.stringify(identity()) && total === Number(block().totalCount) && Number.isInteger(total) && total > 0, '任务发生变化');
       requireOk((!arg.scope || scope === arg.scope) && (!arg.binding || binding === arg.binding), '考试、题目或教师已切换');
       requireOk(!d.multiPerson && !d.modal11, '请退出手动批量模式，回到普通单份页面');
     };
     check();
+
+    if (op === 'peerStats') {
+      // No dynamic endpoint or task method. These two reads run only in the bound paper tab.
+      const progressPath = '/testpaper-customer-3.0/tpMarkingMonitor/findMarkingProgressList';
+      const averagePath = '/testpaper-customer-3.0/tpMarkingMonitor/findTeacherAvgScoreByBlockAndType';
+      const read = async (path, data) => {
+        check();
+        const url = new URL(path, location.href);
+        const configured = urls?.[path.split('/').pop()];
+        requireOk((path === progressPath || path === averagePath) && url.protocol === 'https:' &&
+          url.origin === location.origin && url.href === location.origin + path &&
+          (configured === undefined || configured === path || configured === url.href), '监控接口已变化，已停止读取。');
+        let timer, rows;
+        try {
+          const request = v.http.request({ url: path, data });
+          rows = !globalThis.setTimeout ? await request : await Promise.race([request, new Promise(resolve => {
+            timer = setTimeout(() => resolve(null), 12000);
+          })]);
+        } catch { return null; }
+        finally { if (timer !== undefined) clearTimeout(timer); }
+        check();
+        return Array.isArray(rows) && rows.length && rows.success !== 0 ? rows : null;
+      };
+      const number = x => typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x :
+        typeof x === 'string' && /^\d+(?:\.\d+)?$/.test(x.trim()) && Number.isFinite(+x) ? +x : null;
+      const count = x => Number.isSafeInteger(number(x)) ? number(x) : null;
+      const label = (x, teacher = false) => {
+        if (typeof x !== 'string') return '';
+        const s = x.normalize('NFKC').trim();
+        if (s.length > 80 || /[@<>]|账号|帐号|工号|手机|电话|邮箱|编号|学号|登录|密码|account|e-?mail|phone|user_?id|[0-9](?:\D*\d){6}/i.test(s)) return '';
+        return !teacher || /^[\p{L}\p{M} ·•.'-]{1,32}$/u.test(s) ? s : '';
+      };
+      const key = (attr, type) => JSON.stringify([String(attr), String(type)]);
+      const summarize = b => {
+        const { completedCount, totalCount, teachers } = b;
+        let sum = 0, weight = 0, sampleCount = 0;
+        for (const t of teachers) if (t.avgScore !== null && t.completedCount > 0) {
+          sum += t.avgScore * t.completedCount;
+          weight += t.completedCount;
+          sampleCount++;
+        }
+        const groupAvg = weight ? sum / weight : null;
+        const myAvg = teachers.find(t => t.isMe)?.avgScore ?? null;
+        return { completedCount, totalCount, percent: totalCount && completedCount !== null ? 100 * completedCount / totalCount : null,
+          groupAvg, sampleCount, myAvg, delta: myAvg !== null && groupAvg !== null ? Number((myAvg - groupAvg).toFixed(12)) : null };
+      };
+      // Keep the join index in this document's JS heap only. Never return teacher IDs,
+      // hashes, Vue objects or raw responses, even for a one-block lookup.
+      const slot = Symbol.for('grade-exams.peer-index');
+      const teacherKey = id => (typeof id === 'string' && id || Number.isFinite(id)) ? hash([binding, String(id)]) : null;
+      const validId = id => Number.isSafeInteger(id) || (typeof id === 'string' && /^[\w-]{1,128}$/.test(id));
+      const single = arg.blockAttrId !== undefined || arg.markingType !== undefined;
+      let entries, index;
+      if (single) {
+        const cache = globalThis[slot];
+        const entry = cache?.binding === binding && cache.byMode.get(key(arg.blockAttrId, arg.markingType));
+        requireOk(entry, '请先刷新本题同组进度，再查看其他题块均分。');
+        entries = [entry];
+        index = 0;
+      } else {
+        const rows = await read(progressPath, { tableSuffix: u.tableSuffix ?? '', fkPaperId: u.fkPaperId, accordingFlag: 1 });
+        if (!rows) return { unavailable: true, message: unavailable };
+        entries = [];
+        const byMode = new Map();
+        for (const b of rows) for (const mode of Array.isArray(b?.typeList) ? b.typeList : []) {
+          if (!validId(mode?.markingBlockAttrId) || ![1,2,3,4,'1','2','3','4'].includes(mode.type)) continue;
+          const id = key(mode.markingBlockAttrId, mode.type);
+          requireOk(!byMode.has(id), '平台题块数据重复，请稍后再试。');
+          if (b.markingBlockId === u.fkMarkingBlockId && mode.markingBlockAttrId === u.fkMarkingBlockAttrId && mode.type === u.type)
+            index = entries.length;
+          const list = Array.isArray(mode.teacherList) ? mode.teacherList.filter(t => t && typeof t === 'object') : [];
+          const block = {
+            blockName: label(b.blockName), nickName: label(b.nickName), blockNum: count(b.blockNum) ?? label(b.blockNum),
+            blockScore: number(b.blockScore), distributeWay: count(b.distributeWay),
+            type: mode.type, markingBlockAttrId: mode.markingBlockAttrId,
+            completedCount: count(mode.completedCount), totalCount: count(mode.totalCount),
+            teachers: list.map(t => ({
+              teacherName: label(t.teacherName, true) || '未署名', completedCount: count(t.completedCount),
+              totalCount: count(t.totalCount), avgScore: null, isMe: same(t.fkMarkingTeacherId, u.fkMarkingTeacherId)
+            }))
+          };
+          const keys = await Promise.all(list.map(t => teacherKey(t.fkMarkingTeacherId)));
+          const entry = { block, keys };
+          entries.push(entry);
+          byMode.set(id, entry);
+        }
+        if (index === undefined) return { unavailable: true, message: unavailable };
+        check();
+        Object.defineProperty(globalThis, slot, { value: { binding, byMode }, configurable: true });
+      }
+      const { block: selected, keys } = entries[index];
+      const averages = await read(averagePath, { tableSuffix: u.tableSuffix ?? '', paperId: u.fkPaperId,
+        type: selected.type, markingBlockAttrId: selected.markingBlockAttrId });
+      if (!averages && single) return { unavailable: true, message: unavailable };
+      const scores = new Map();
+      for (const r of averages || []) {
+        const value = number(r?.avgScore);
+        if (value === null || (selected.blockScore && value > selected.blockScore)) continue;
+        const id = await teacherKey(r.markingTeacherId);
+        if (id) scores.set(id, value);
+      }
+      check();
+      const blocks = entries.map(e => e.block);
+      blocks[index] = { ...selected, teachers: selected.teachers.map((t, i) => ({ ...t, avgScore: scores.get(keys[i]) ?? null })) };
+      return { blocks, currentIndex: index, summaries: blocks.map(summarize),
+        ...(!averages ? { message: '进度已同步，当前账号暂无可用的均分统计。' } : {}) };
+    }
 
     const routes = {
       hasReadList: 'tpMarking/findCompletedTaskList',
@@ -90,7 +198,7 @@ async function onPaper(op, arg = {}) {
       const r = await request('hasReadList', {
         userId: undefined, type: u.type, fkMarkingBlockId: u.fkMarkingBlockId,
         fkMarkingBlockAttrId: u.fkMarkingBlockAttrId, fkPaperId: u.fkPaperId,
-        fkMarkingTeacherId: u.fkMarkingTeacherId, page: { currentPage: 1, showCount: 10000 }, tableSuffix: '',
+        fkMarkingTeacherId: u.fkMarkingTeacherId, page: { currentPage: 1, showCount: op==='locate'&&arg.heartbeat ? 1 : 10000 }, tableSuffix: '',
       });
       check();
       const list = r?.list;
@@ -199,7 +307,7 @@ async function onPaper(op, arg = {}) {
 
     if (op === 'inspect' || op === 'correct') {
       const { list, meta } = await history(), i = meta.marks.findIndex(x => x.id === arg.id);
-      requireOk((meta.count === total || (arg.revision === true && meta.count === arg.count)) && meta.checksum === arg.checksum && i >= 0 && meta.marks[i].score === arg.old, '平台原分或已阅记录已变化');
+      requireOk(meta.count > 0 && meta.count === arg.count && total === arg.total && meta.checksum === arg.checksum && i >= 0 && meta.marks[i].score === arg.old, '平台原分或已阅记录已变化');
       const h = list[i];
       const { r, a } = await fetchDetailVerified(h, arg.old);
       requireOk(
@@ -209,15 +317,14 @@ async function onPaper(op, arg = {}) {
       );
       const pngs = await Promise.all(r.originalAnswerPics.map(imgUrl => image(imgUrl)));
       const pageShas = await Promise.all(pngs.map(p => digest(Uint8Array.from(atob(p.split(',')[1]), x => x.charCodeAt(0)))));
-      if (Array.isArray(arg.shas) && arg.shas.length) {
-        requireOk(pageShas.length === arg.shas.length && pageShas.every((s, idx) => s === arg.shas[idx]), '答卷多页原图与本机记录不一致');
-      } else {
-        requireOk(pageShas[0] === arg.sha, '答卷原图与本机记录不一致');
-      }
+      const shas = arg.shas ?? [arg.sha];
+      requireOk(Array.isArray(shas) && shas[0] === arg.sha && pageShas.length === shas.length &&
+        pageShas.every((s, idx) => s === shas[idx]), '答卷多页原图与本机记录不一致');
       if (op === 'inspect') return { index: i + 1, score: arg.old };
       const score = arg.score;
       requireOk(valid(score) && score !== arg.old && arg.confirmed === true, '需要教师明确裁定');
-      requireOk((await history()).meta.checksum === arg.checksum, '核实期间成绩有变化');
+      const latest = (await history()).meta;
+      requireOk(latest.count === arg.count && latest.checksum === arg.checksum, '核实期间成绩有变化');
       const body = {
         blockScore: score, recordId: null, collectionRecord: null, fkMarkingBlockId: u.fkMarkingBlockId,
         fkMarkingBlockAttrId: u.fkMarkingBlockAttrId, fkMarkingTeacherId: u.fkMarkingTeacherId, fkPaperId: u.fkPaperId,
@@ -287,10 +394,12 @@ async function onPaper(op, arg = {}) {
       const { meta } = await history();
       requireOk(meta.count < total && arg.checksum === meta.checksum, '进度已变化或题块已完成');
       const n = arg.n, single = n === 1;
+      const { lease: seconds, scoring, submit } = arg.timing || {};
+      requireOk(seconds === (single ? 360 : 180) && scoring === seconds - 15 && submit === seconds - 10, '领卷限时设置异常');
       requireOk(n <= total - meta.count, '批次数超过剩余答卷');
       if (!single) requireOk(['getManyContent', 'uploadMarkingResult', 'suresubmitResult'].every(k => typeof m[k] === 'function'), '批量接口版本异常');
       for (const k of single ? ['singleGet', 'singleSend'] : ['getManyContent', 'uploadManyResult', 'removeMarkingTask']) route(k);
-      if (v[slot] && Date.now() - v[slot].start >= 180000) delete v[slot];
+      if (v[slot] && Date.now() >= v[slot].expiresAt) delete v[slot];
       requireOk(!v[slot], '仍有未核对的批次。先查回再继续。');
       clean();
       if (arg.first && !single) {
@@ -316,8 +425,8 @@ async function onPaper(op, arg = {}) {
       clean();
       requireOk(!items.some(x => meta.marks.some(y => y.id === x.id)), '已阅答卷重复出现');
       const lease = crypto.randomUUID();
-      v[slot] = { lease, binding, owner: arg.owner, start, n, single, meta, items: items.map(({ pngs, ...x }) => x) };
-      return { lease, count: meta.count, expiresAt: start + 180000, time: 180 - Math.ceil((Date.now() - start) / 1000), rows: items.map(({ c, ...row }) => row) };
+      v[slot] = { lease, binding, owner: arg.owner, start, expiresAt: start + seconds * 1000, submitBy: start + submit * 1000, n, single, meta, items: items.map(({ pngs, ...x }) => x) };
+      return { lease, count: meta.count, expiresAt: v[slot].expiresAt, time: seconds - (Date.now() - start) / 1000, rows: items.map(({ c, ...row }) => row) };
     }
 
     if (op === 'submit') {
@@ -325,7 +434,7 @@ async function onPaper(op, arg = {}) {
       const b = v[slot];
       requireOk(b && b.owner === arg.owner && b.lease === arg.lease && b.binding === binding && b.meta.count === arg.start && b.items.length === arg.plan?.length, '批次失效');
       const { meta } = await history();
-      requireOk(meta.checksum === b.meta.checksum && Date.now() < Math.min(arg.deadline, b.start + 170000), '批阅进度变化或已超时');
+      requireOk(meta.checksum === b.meta.checksum && Date.now() < Math.min(arg.deadline, b.submitBy), '批阅进度变化或已超时');
       const multiPersonList = b.items.map(({ id, fingerprint, c }, i) => {
         const p = arg.plan[i];
         requireOk(p.id === id && p.fingerprint === fingerprint && valid(p.score), '答卷顺序、图片或得分不匹配');
@@ -356,7 +465,7 @@ async function onPaper(op, arg = {}) {
         }),
         '平台组包结果不一致'
       );
-      requireOk(v[slot] === b, '批次已使用');
+      requireOk(v[slot] === b && Date.now() < Math.min(arg.deadline, b.submitBy), '批次已使用');
       delete v[slot];
       clean();
       if (b.single) sent = true;
@@ -367,6 +476,8 @@ async function onPaper(op, arg = {}) {
     }
     fail('未支持的接口操作');
   } catch (e) {
+    if (op === 'peerStats') return { unavailable: true, message: e?.local ? e.message : unavailable };
+    if(op==='locate'&&arg.heartbeat&&(e?.status===401||e?.response?.status===401||/登录已过期|请重新登录/.test(e?.message)))return {expired:true};
     return { notSent: (op === 'submit' || op === 'correct') && !sent, retryable: !e?.local, error: e?.local ? e.message : '平台请求失败或连接中断，请核对任务状态' };
   }
 }

@@ -125,7 +125,7 @@ const materials=(()=>{
       <div class="ref-limits"><small>每个文件最多 40 MB，两栏合计最多 16 张图。只选部分页时，请先填页码。</small></div>
       <div class="grid ref-cols">${option('original','file-check-2','答案已写明每一步给几分')+option('draft','pen-line','答案没写分值，请模型建议')}</div>
       ${p.task?'<p class="sub ref-tip">材料暂存在本次窗口中。进入智慧教育云，选择对应题块后再生成细则。</p>':
-        picker({...C(),step:J().step})+`<label class="row ref-agree"><input type="checkbox" id="ref-allow"><span>我已核对考试与材料，允许将以上内容发送给${enc(names[C().engine]||'所选服务')}生成草稿。仅上传教师材料，学生答卷由平台提供。</span></label>`}
+        picker({...C(),step:J().step})+`<label class="row ref-agree"><input type="checkbox" id="ref-allow"><span>我已核对考试与材料，允许将以上内容发送给${enc(accountsUI.recipient(C().engine)||'所选服务')}生成草稿。仅上传教师材料，学生答卷由平台提供。</span></label>`}
       <div role="alert" class="warn" id="ref-error">${enc(p.error)}</div>`;
     body(bodyText,`<small id="ref-next-hint" class="grow" role="status"></small>`+
       btn(p.task?'close':'ref:manual',p.task?'稍后继续':'手动填写')+btn('ref:next',p.task?'前往选择题块':'生成评分细则','arrow-right','primary',true));

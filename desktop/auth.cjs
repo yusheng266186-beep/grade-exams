@@ -13,7 +13,7 @@ const args=isDoubao?['login',imageMode?'--qr=png':'--qr=small']:[findBin('codebu
 const authDir=cb?path.join(process.cwd(),'codebuddy-login'):scratch;
 if(cb)fs.mkdirSync(authDir,{recursive:true,mode:0o700});
 const term=pty.spawn(exe,args,{name:'xterm-256color',cols:cb?256:94,rows:32,cwd:authDir||process.cwd(),
-  env:{...process.env,TERM:'xterm-256color',
+  env:{...require('../orchestrator/cli-context.cjs').cleanEnv(process.env),TERM:'xterm-256color',
     ...(cb?{BROWSER:process.platform==='win32'?path.join(path.dirname(process.execPath),'no-browser.disabled'):'/usr/bin/false'} : {}),...(scratch?{TMPDIR:scratch,TEMP:scratch,TMP:scratch}:{})},useConpty:true});
 let last='',timer;
 const send=data=>{if(process.connected)process.send(data);};

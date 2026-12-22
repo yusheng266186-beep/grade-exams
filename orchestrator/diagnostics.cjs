@@ -7,6 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { PRIO_HEDGE, PRIO_PRIMARY, getMaxConcurrency, inRateLimitBackoff, runCliLane } = require('./cli-runner.cjs');
 const { findBin, log, resolveNodeBin } = require('./config.cjs');
 const { extractJsonObject } = require('./prompt-and-validate.cjs');
+const { redact } = require('./diagnostic-logs.cjs');
 const { makeSyntheticPng } = require('./synthetic.cjs');
 
 const sleep = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
@@ -28,7 +29,7 @@ async function cmdCheckEnv(engine, modelDisplay, modelCliId, effort, gradeCjs) {
     });
     log(auth.status === 0 ? '豆包账号已验证' : '豆包登录校验未通过');
     if (auth.status !== 0) {
-      throw Error('doubao-cli 登录校验未通过，请先运行 `doubao login`');
+      throw Object.assign(Error('豆包登录校验未通过，请先扫码登录。'),{reason:'authFailed'});
     }
   } else {
     const bin = findBin('codebuddy') || 'codebuddy';
@@ -48,10 +49,11 @@ async function cmdCheckEnv(engine, modelDisplay, modelCliId, effort, gradeCjs) {
     const toolHint = engine === 'codebuddy' ? 'ViewImage 工具' : 'Read 工具（若支持 thumbnail_size 请传 "full"）';
     const prompt = `请使用 ${toolHint}查看图片 ${img}，只输出 JSON：{"digits":"你看到的3个数字"}，严禁猜测。`;
     const r = await runCliLane(engine, td, prompt, ['01.png'], modelCliId, effort, 60, 'envcheck', null, new AbortController().signal);
+    if(r.reason)throw Object.assign(Error('服务鉴权或额度检查未通过。'),{reason:r.reason,resetAt:r.resetAt});
     const parsed = r.structured || extractJsonObject(r.text);
     const digits = String(parsed?.digits ?? '').replace(/[^0-9]/g, '');
     const ok = r.rc === 0 && Boolean(r.sessionId) && r.missing.length === 0 && digits === '739';
-    log(`合成图识图预检: ok=${ok} t=${r.elapsed.toFixed(1)}s sid=${r.sessionId} read=${r.readOk}/1 parsed=${JSON.stringify(parsed)}`);
+    log(`合成图识图预检: ok=${ok} t=${r.elapsed.toFixed(1)}s read=${r.readOk}/1`);
     if (!ok) {
       throw Error(`所选引擎/模型 (${engine} / ${modelCliId} / ${effort}) 未通过合成图高清识图验证！`);
     }
@@ -133,7 +135,7 @@ async function cmdProbeConcurrency(engine, modelDisplay, modelCliId, effort, lev
         let primaryRes = null;
         let primaryDone = false;
         let primaryRl = false;
-        let hedged = false;
+        let hedged = false, hedgeAttempted = false, hedgeSkipped = false;
         let hedgeWon = false;
 
         let resolveWin;
@@ -144,6 +146,8 @@ async function cmdProbeConcurrency(engine, modelDisplay, modelCliId, effort, lev
             maxRlRetries: 0,
             priority: prio,
             idleOnly,
+            onSpawn: () => { if (name === 'hedge') hedged = true; },
+            onIdleSkip: () => { hedgeSkipped = true; },
           });
           const [passed, exactOk] = checkProbeRes(r, imgPaths);
           r.passed = passed;
@@ -168,11 +172,14 @@ async function cmdProbeConcurrency(engine, modelDisplay, modelCliId, effort, lev
         };
 
         const pPrimary = runLane('primary', acP, laneTimeout, PRIO_PRIMARY, false);
-        await Promise.race([winPromise, pPrimary, sleep(hedgeAfter * 1000)]);
+        let timer;
+        try {
+          await Promise.race([winPromise, pPrimary, new Promise(resolve => { timer = setTimeout(resolve, hedgeAfter * 1000); })]);
+        } finally { clearTimeout(timer); }
 
         let pHedge = null;
         if (!winner && !primaryDone && !primaryRl && !inRateLimitBackoff()) {
-          hedged = true;
+          hedgeAttempted = true;
           const rem = Math.max(35, laneTimeout - (Date.now() - tW0) / 1000);
           pHedge = runLane('hedge', acH, rem, PRIO_HEDGE, true);
         }
@@ -181,6 +188,8 @@ async function cmdProbeConcurrency(engine, modelDisplay, modelCliId, effort, lev
         if (pHedge) await pHedge;
 
         const win = winner || primaryRes;
+        win.hedgeAttempted = hedgeAttempted;
+        win.hedgeSkipped = hedgeSkipped;
         win.hedged = hedged;
         win.hedgeWon = hedgeWon;
         win.elapsedTotal = win.wallWorker ?? (Date.now() - tW0) / 1000;
@@ -193,12 +202,14 @@ async function cmdProbeConcurrency(engine, modelDisplay, modelCliId, effort, lev
       const sids = new Set(laneRes.map(r => r.sessionId).filter(Boolean));
       const okCnt = laneRes.filter(r => r.passed).length;
       const visCnt = laneRes.filter(r => r.visionOk).length;
+      const fault=laneRes.find(r=>r.reason);
+      if(fault)throw Object.assign(Error('并发测试遇到服务限制。'),{reason:fault.reason,resetAt:fault.resetAt});
       const rlCnt = laneRes.filter(r => r.rateLimited).length;
       const hedgedCnt = laneRes.filter(r => r.hedged).length;
       const hedgeWonCnt = laneRes.filter(r => r.hedgeWon).length;
       for (const r of laneRes) {
         if (!r.passed) {
-          log(`    [fail detail] rc=${r.rc} rl=${r.rateLimited} t=${r.elapsedTotal.toFixed(1)}s sid=${r.sessionId} reads_done=${r.readsDoneSec} last_ev=${r.lastEv} missing=${JSON.stringify(r.missing)} err=${JSON.stringify(r.errors)}`);
+          log(`    [fail detail] rc=${r.rc} rl=${r.rateLimited} t=${r.elapsedTotal.toFixed(1)}s reads_done=${r.readsDoneSec} missing=${JSON.stringify(r.missing)} err=${redact(JSON.stringify(r.errors)).slice(0,400)}`);
         }
       }
       const times = laneRes.map(r => r.elapsedTotal).sort((a, b) => a - b);
@@ -216,6 +227,8 @@ async function cmdProbeConcurrency(engine, modelDisplay, modelCliId, effort, lev
         vision_ok: visCnt,
         rate_limited: rlCnt,
         unique_sessions: sids.size,
+        hedge_attempted: laneRes.filter(r => r.hedgeAttempted).length,
+        hedge_skipped: laneRes.filter(r => r.hedgeSkipped).length,
         hedged: hedgedCnt,
         hedge_won: hedgeWonCnt,
         wall_sec: Number(wall.toFixed(1)),

@@ -26,8 +26,9 @@ const advice=(()=>{
   function selection(cfg,key,value,catalog){
     const next={engine:cfg.engine,model:cfg.model,effort:cfg.effort,[key]:value};
     if(key==='engine'){
-      next.model=catalog[value]?.includes(recommended)?recommended:'';
-      next.effort=next.model?'high':'';
+      const keep=catalog[value]?.includes(cfg.model);
+      next.model=keep?cfg.model:catalog[value]?.includes(recommended)?recommended:'';
+      next.effort=keep&&efforts(value,next.model).includes(cfg.effort)?cfg.effort:next.model?'high':'';
     }else if(key==='model'){
       next.effort=value?'high':'';
     }

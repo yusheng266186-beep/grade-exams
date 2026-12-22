@@ -6,9 +6,9 @@ const deskNav=(()=>{
   let moving=false;
   const cloudOpen=()=>!$('#embedded').hidden;
   function visit(){
-    const {page,taskQuery,undone,tab,filter}=state;
+    const {page,taskQuery,undone,tab,filter,queue,range,exact,level,unread}=state;
     const panel=integratedCloud.bookmark();
-    return {page,panel,id:d()?.id,taskQuery,undone,tab,filter,scroll:viewMotion.savePosition()};
+    return {page,panel,id:d()?.id,taskQuery,undone,tab,filter,queue,range,exact,level,unread,scroll:viewMotion.savePosition()};
   }
   function remember(entry){
     if(!stage.childElementCount)return;
@@ -58,7 +58,7 @@ const deskNav=(()=>{
     try{
       await save();
       let snapshot=d();
-      if(entry.id&&entry.id!==d()?.id)snapshot=await call('get',{id:entry.id});
+      if(entry.id&&(entry.id!==d()?.id||entry.page==='records'&&currentTask()))snapshot=await call('get',{id:entry.id});
       if(entry.page==='home')env.list=await call('list');
       if(request!==navigationId)return;
       close();
@@ -69,9 +69,9 @@ const deskNav=(()=>{
       // the pane already exposes that page, so don't duplicate it in history.
       if(!forward||!entry.panel)to.push(origin);
       from.pop();
-      const {page,taskQuery,undone,tab,filter,scroll}=entry;
-      if(snapshot!==d()){state.logs=[];state.hist=null;changeId++;}
-      Object.assign(state,{page,d:snapshot,taskQuery,undone,tab,filter});
+      const {page,taskQuery,undone,tab,filter,queue,range,exact,level,unread,scroll}=entry;
+      if(snapshot?.id!==d()?.id){state.logs=[];state.hist=null;changeId++;}
+      Object.assign(state,{page,d:snapshot,taskQuery,undone,tab,filter,queue,range,exact,level,unread});
       render(true,forward?1:-1);viewMotion.restorePosition(scroll);
       if(entry.panel&&!await window.portalRoute('restore',entry.panel)){
         toast('刚才的平台页面已经关闭或刷新，已回到打开它的位置。');

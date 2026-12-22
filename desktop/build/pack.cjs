@@ -20,7 +20,7 @@ function stage(){
   for(const item of ['engine','orchestrator','commander.cjs','grade.cjs','LICENSE']){
     copy(path.join(root,item),path.join(dir,item));
   }
-  for(const item of ['auth.cjs','codebuddy-login.cjs','demo.cjs','main.cjs','cloud.cjs','cloud-account.cjs','cloud-fill.cjs','workspace.cjs','task-progress.cjs','worker.cjs','rubric-agent.cjs','assistant.cjs','reference.cjs','preload.cjs','package.json','ui','sample']){
+  for(const item of ['archive.cjs','auth.cjs','codebuddy-accounts.cjs','codebuddy-login.cjs','demo.cjs','main.cjs','agent-bridge.cjs','cloud.cjs','cloud-profiles.cjs','cloud-navigation.cjs','cloud-account.cjs','cloud-fill.cjs','workspace.cjs','task-progress.cjs','worker.cjs','rubric-agent.cjs','assistant.cjs','reference.cjs','preload.cjs','package.json','ui','sample']){
     copy(path.join(desktop,item),path.join(dir,'desktop',item),file=>path.basename(file)!=='.DS_Store');
   }
   // The four document readers are pure JS/WASM, with no native or transitive dependencies.
@@ -48,16 +48,19 @@ function nsis(appDir){
   fs.writeFileSync(uninstaller,'\uFEFF'+cleanup.join('\r\n')+'\r\n');
   run(compiler,['-V3','-INPUTCHARSET','UTF8','-DVERSION='+pkg.version,'-DICONFILE='+art+'.ico','-DARTDIR='+path.dirname(art),'-DDEST='+dest,'-DAPPDIR='+appDir,'-DUNINSTALL='+uninstaller,path.join(__dirname,'setup.nsi')],{env:{...process.env,NSISDIR:path.dirname(path.dirname(compiler))}});
 }
-function dmg(bundle) {
+function signBundle(bundle,identity=process.env.JW_MAC_SIGN_IDENTITY||'-',execute=run) {
   // Resources contain vendor-signed CLI executables. Leave them byte-for-byte intact.
   for(const p of fs.readdirSync(path.join(bundle,'Contents/Frameworks')).filter(f=>f.endsWith('.framework'))){
-    run('codesign',['--force','--deep','--sign','-','--timestamp=none',path.join(bundle,'Contents/Frameworks',p)]);
+    execute('codesign',['--force','--deep','--sign',identity,'--timestamp=none',path.join(bundle,'Contents/Frameworks',p)]);
   }
   for(const p of fs.readdirSync(path.join(bundle,'Contents/Frameworks')).filter(f=>f.endsWith('.app'))){
-    run('codesign',['--force','--sign','-','--timestamp=none',path.join(bundle,'Contents/Frameworks',p)]);
+    execute('codesign',['--force','--sign',identity,'--timestamp=none',path.join(bundle,'Contents/Frameworks',p)]);
   }
-  run('codesign',['--force','--sign','-','--timestamp=none',bundle]);
-  run('codesign',['--verify','--deep','--strict','--verbose=1',bundle]);
+  execute('codesign',['--force','--sign',identity,'--timestamp=none',bundle]);
+  execute('codesign',['--verify','--deep','--strict','--verbose=1',bundle]);
+}
+function dmg(bundle) {
+  signBundle(bundle);
   const disk=path.join(build,'disk');
   reset(disk);
   fs.renameSync(bundle,path.join(disk,'自动阅卷.app'));
@@ -110,4 +113,5 @@ async function pack(){
     if(win)nsis(folder);else dmg(bundle);
   }
 }
-pack().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={signBundle};
+if(require.main===module)pack().catch(e=>{console.error(e);process.exitCode=1});

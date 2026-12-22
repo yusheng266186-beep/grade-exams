@@ -27,7 +27,7 @@ function setup(t,total=36){
     if(op==='history')return info;
     if(op==='discard')return;
     assert.equal(op,'read');
-    return {count:0,time:180,lease:'mock',rows:Array.from({length:a.n},(_,i)=>({id:'p'+i,pngs:[image(i,1),image(i,2)]}))};
+    return {count:info.count,time:180,lease:'mock',rows:Array.from({length:a.n},(_,i)=>({id:'p'+i,pngs:[image(i,1),image(i,2)]}))};
   };
   const judge=async(role,rows,signal,opts)=>{
     assert.equal(opts.trial,true);
@@ -82,6 +82,38 @@ test('Ten distinct multi-page samples in five real-sized batches, no submits, on
   s.gate();assert.throws(()=>s.gate(),/完成试评/);
   assert.equal(JSON.parse(s.cli().stdout).verified,false);
 });
+test('Verified progress from 24 to 44/54 allows only the original pilot or a smaller batch',async t=>{
+  const s=setup(t,54),c={...cfg,engine:'codebuddy',batch:4,lanes:8};
+  s.info.count=24;
+  const report=await s.run(c);
+  assert.throws(()=>s.gate({...c,batch:2}),/完成试评/);
+  s.gate(c);
+  const file=pilot.reportPath(s.dir,s.info.scope),consumed=pilot.read(s.dir,s.info.scope);
+  const info={...s.info,count:44,checksum:identity('progress')},logs=[];
+  const trial=s.journal.records;
+  const first={policy:s.policy.id,binding:info.binding,before:s.info.checksum,state:'已核对',start:24,
+    plan:Array.from({length:4},(_,i)=>({id:'p'+i,score:8}))};
+  const records=[...trial,...Array.from({length:5},(_,i)=>({...first,start:24+i*4}))];
+  const resume=(patch={},extra={})=>s.gate({...c,...patch},{info,records,log:s=>logs.push(s),...extra});
+  resume();
+  resume({batch:2});
+  assert.deepEqual(logs,Array(2).fill('沿用本轮已验证试评配置继续批阅剩余答卷。'));
+  assert.deepEqual(pilot.read(s.dir,s.info.scope),consumed);
+  for(const patch of [{batch:5},{batch:0},{batch:1.5},{engine:'doubao'},{model:'GLM 5.4'},{effort:'high'},
+    {chunk:2},{lanes:4},{trialCount:11},{sentinel:'flag'},{mergeMode:'high'},{split:true},{cliId:'other'},{hedgeAfter:90}])
+    assert.throws(()=>resume({batch:2,...patch}),/完成试评/);
+  for(const patch of [{count:24},{count:23},{jobHash:'changed'},{binding:'other'}])
+    assert.throws(()=>resume({},{info:{...info,...patch}}),/完成试评/);
+  assert.throws(()=>resume({},{policy:{id:'revised'}}),/完成试评/);
+  for(const patch of [{state:'已发起待核'},{state:'已作废'},{policy:'other'},{start:20},{before:'other'}])
+    assert.throws(()=>resume({},{records:[...trial,{...first,...patch}]}),/完成试评/);
+  assert.throws(()=>resume({},{records:trial}),/完成试评/);
+  assert.throws(()=>resume({},{records:records.slice(1)}),/完成试评/);
+  for(const patch of [{ready:false},{used:false},{time:Date.now()-86400001},{digest:'changed'}]){
+    save(file,{...report,used:true,...patch});
+    assert.throws(()=>resume(),/完成试评/);
+  }
+});
 test('Same images compare settings. A changed sample or changed progress cannot reuse verification',async t=>{
   const s=setup(t);
   const first=await s.run({...cfg,trialCount:20,batch:4});
@@ -93,6 +125,18 @@ test('Same images compare settings. A changed sample or changed progress cannot 
   const stale=await s.run(cfg,{call:async op=>{assert.equal(op,'history');return {...s.info,checksum:'changed'};}});
   assert.equal(stale.ready,false);assert.match(stale.reason,/进度/);
   assert.throws(()=>s.gate(),/完成试评/);
+});
+test('Changing engines regrades the same samples without carrying over timing advice',async t=>{
+  const s=setup(t);
+  await s.run();
+  const backup={...cfg,engine:'codebuddy'};
+  assert.throws(()=>s.gate(backup),/完成试评/);
+  const second=await s.run(backup);
+  assert.equal(s.events.filter(([k])=>k==='read').length,1);
+  assert.equal(s.sent.filter(k=>k==='A').length,20);
+  assert.deepEqual(second.history.map(h=>h.config.engine),['codebuddy']);
+  assert.equal(second.recommendation.engine,'codebuddy');
+  s.gate(backup);
 });
 test('Interrupted trial resumes completed batches only if their records and images match',async t=>{
   const s=setup(t);
@@ -129,7 +173,7 @@ test('Decision thresholds, limited service, scores and speed ranking',()=>{
   assert.deepEqual([slow.candidate.batch,slow.candidate.lanes,slow.candidate.chunk,slow.candidate.effort],[1,2,1,'xhigh']);
   const dispute=pilot.decision({...good,disputed:5},cfg);
   assert.equal(dispute.candidate.model,'DeepSeek V4 Pro');assert.equal(dispute.ready,false);
-  const trial={time:Date.now(),version:1,config:cfg,metrics:good,ready:true};
+  const trial={time:Date.now(),version:1,timingVersion:require('../../engine/timing.cjs').timingVersion,config:cfg,metrics:good,ready:true};
   const quick={...trial,config:{...cfg,lanes:8},metrics:{...good,perMinute:6}};
   assert.equal(pilot.best([trial,quick]),quick);
   assert.equal(pilot.best([trial,{...quick,metrics:{...quick.metrics,meanGap:1.5}}]),trial);
@@ -153,4 +197,27 @@ test('A later platform check is reported separately without upgrading cached res
   const msg=pilot.explain(report,{at:110,mode:'verify',ok:true});
   assert.match(msg,/已单独核对平台进度/);assert.match(msg,/分歧/);
   assert.equal(report.ready,false);
+});
+
+test('WO-11 serial dual ratings use the single lease, legacy reports cannot pass',async t=>{
+  const s=setup(t),c=pilot.config({...base,batch:1,chunk:1,lanes:1});
+  assert.throws(()=>pilot.config({...base,merge:'single'}),/双评/);
+  const r=await s.run(c,{call:async(op,a)=>{
+    const value=await s.call(op,a);
+    if(op==='read')value.time-=7;
+    return value;
+  }});
+  assert.ok(r.ready);
+  assert.equal(r.metrics.budget,338);
+  assert.deepEqual(s.sent,Array(10).fill(['A','B']).flat());
+  assert.ok(pilot.decision({...r.metrics,p95:270},c).ready);
+  assert.ok(!pilot.decision({...r.metrics,p95:271},c).ready);
+  const file=pilot.reportPath(s.dir,s.info.scope);
+  save(file,{...r,timingVersion:undefined});
+  assert.throws(()=>s.gate(c),/完成试评/);
+  const replay=await s.run(c);
+  assert.equal(replay.id,r.id);
+  assert.equal(s.sent.length,20);
+  assert.equal(replay.metrics.budget,338);
+  s.gate(c);
 });

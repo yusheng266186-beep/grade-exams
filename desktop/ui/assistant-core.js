@@ -12,7 +12,7 @@ const assistantCore=(()=>{
   const labels={engine:'评分服务',model:'模型',effort:'思考强度',batch:'每批份数',chunk:'每次看几份',lanes:'并发数',trialCount:'试评份数',
     rate:'抽查比例（%）',limit:'何时停',quantity:'目标或预留份数',merge:'两次评分',rounding:'取整',highShare:'高分占比（%）',thirdPair:'三评后合分',sentinel:'分项差异'};
   const actions={...library.actions,
-    status:'查进度',recommend:'推荐配置',recovery:'处理失败',reference:'参考答案',configure:'调整设置',jobs:'切换任务',tasks:'同步考试',
+    status:'查进度',peerStats:'同组进度与均分',recommend:'推荐配置',recovery:'处理失败',reference:'参考答案',configure:'调整设置',jobs:'切换任务',tasks:'同步考试',
     login:'平台登录',refresh:'刷新本题进度',verify:'核对提交',service:'模型登录',check:'测试识图',probe:'测试并发',
     trial:'试评',once:'正式批一批',full:'连续阅卷',stop:'停止当前任务',audit:'抽查',teacher:'逐份定分',revision:'按新标准重评',
     recalculate:'重算成绩',source:'选择答卷',rubric:'编辑细则',material:'上传试卷和答案',run:'批阅设置',rules:'给分规则',auditRules:'抽查设置',
@@ -75,6 +75,7 @@ const assistantCore=(()=>{
   function local(input){
     const t=input.trim().replace(/[？?！!。]+$/,'');
     const patterns=[
+      ['peerStats',/(同组|全组|其他老师|其他教师|组内).*(进度|均分|平均分|偏松|偏严)|(均分|平均分|给分).*(同组|全组|偏松|偏严)/],
       ['status',/^(?:查(?:看|询)?|看看|现在|当前|任务|阅卷|批阅|评卷|试评|本题|的|一下)*(?:进度|状态|还剩多少份?|评了多少份?|批了多少份?|到哪了)(?:怎么样|如何|了|呢)?$/],
       ['recommend',/^(?:推荐(?:配置|模型|设置)?|试评(?:建议|报告|情况)|怎么调并发|为什么没通过)$/],
       ['recovery',/^(?:任务)?(?:超时|失败|重试|恢复|重连|断线|处理失败|重新分配)(?:怎么办|处理|了)?$/],
@@ -100,12 +101,21 @@ const assistantCore=(()=>{
   }
   function recovery(x,running){
     if(running)return {text:'任务仍在进行。程序会跟踪剩余时间，请勿重复开启。需要中断时，等当前提交核对完再继续。',steps:['status','stop']};
+    if(x.teacherPending)return {text:'上次改分尚未查回。请先核对提交，程序只查回，不重交。',steps:['verify','records']};
     if(x.pendingCount)return {text:'有 '+x.pendingCount+' 份还不知道平台是否收到。先核对提交，确认前不会重新领卷或补交。',steps:['verify','records']};
     if(x.revision)return {text:'上次重评还未完成。请先查看已处理的成绩，再继续同一轮。',steps:[x.recalculating?'recalculate':'revision','records']};
     if(x.lastRun?.mode==='audit'&&!x.lastRun.ok)return {text:'上次抽查没有做完，可以接着抽查。',steps:['review','audit']};
     if(x.pilot&&!x.pilot.passed)return {text:x.pilot.metrics?'上轮没有通过。先看用时和分差，调整后用相同样卷复试。':'试评中断了。保持原设置可以接着评已保存的样卷。',steps:['recommend','trial','check']};
     return {text:'请先核对平台进度，测试模型能否读图，再从当前进度继续。不会自动重交旧成绩。',steps:['refresh','check','trial']};
   }
-  return {actions,labels,options,local,parse,proposal,recovery};
+  function peerSummary(stats){
+    const s=stats?.summaries?.[stats.currentIndex];
+    if(!s||!Number.isFinite(stats.fetchedAt))return null;
+    const out={fetchedAt:stats.fetchedAt};
+    for(const k of ['completedCount','totalCount','percent','groupAvg','sampleCount','myAvg','delta'])
+      out[k]=Number.isFinite(s[k])?s[k]:null;
+    return out;
+  }
+  return {actions,labels,options,local,parse,proposal,recovery,peerSummary};
 })();
 if(typeof module!=='undefined')module.exports=assistantCore;

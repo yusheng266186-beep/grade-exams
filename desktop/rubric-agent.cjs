@@ -105,6 +105,7 @@ if(require.main===module){
   let working=false;
   process.on('disconnect',()=>controller.abort());
   process.on('message',async msg=>{
+    if(msg.cli)require('../orchestrator/cli-context.cjs').configure(msg.cli);
     if(msg.type==='stop'){controller.abort();return;}
     if(working)return;
     working=true;

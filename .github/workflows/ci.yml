@@ -26,15 +26,16 @@ jobs:
       - name: Syntax check all modules
         shell: bash
         run: |
-          for f in grade.cjs commander.cjs engine/*.cjs orchestrator/*.cjs test/*.cjs desktop/*.cjs desktop/build/*.cjs desktop/test/*.cjs desktop/ui/*.js; do
+          for f in grade.cjs commander.cjs engine/*.cjs engine/*.js orchestrator/*.cjs test/*.cjs desktop/*.cjs desktop/build/*.cjs desktop/test/*.cjs desktop/ui/*.js; do
             node --check "$f"
           done
 
       - name: Run unit test suite
         run: npm test
-      - name: Install desktop document readers
+      - name: Install desktop test dependencies
         if: matrix.node-version == 22
-        run: npm ci --prefix desktop --omit=dev --ignore-scripts --no-fund --no-audit
-      - name: Test reference materials and the offline desktop grading flow
+        run: npm ci --prefix desktop --ignore-scripts --no-fund --no-audit
+      - name: Run offline desktop test suites
         if: matrix.node-version == 22
-        run: node --test desktop/test/desktop.test.cjs desktop/test/reference.test.cjs desktop/test/pilot.test.cjs desktop/test/assistant.test.cjs
+        shell: bash
+        run: node --test desktop/test/*.test.cjs

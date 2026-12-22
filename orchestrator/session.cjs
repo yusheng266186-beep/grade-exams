@@ -7,7 +7,7 @@ const { PRIO_HEDGE, PRIO_PRIMARY, PRIO_THIRD, inRateLimitBackoff, runCliLane } =
 const { ENGINE_DEFAULTS, log, resolveNodeBin } = require('./config.cjs');
 const { buildPrompt, collectExpectedFiles, extractJsonObject, validatePayload } = require('./prompt-and-validate.cjs');
 
-const sleep = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
+const { writeDiagnostic, laneSummary, redact, cleanupDiagnosticLogs } = require('./diagnostic-logs.cjs');
 
 function writeReply(packetDir, payload) {
   if (!fs.existsSync(packetDir)) return;
@@ -20,46 +20,37 @@ function writeReply(packetDir, payload) {
 async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCliId, effort, logDir, hedgeAfter, stop) {
   const packetDir = path.dirname(reqPath);
   const tag = path.basename(packetDir);
+  const tStart = Date.now();
+  const hedge = { attempted: 0, started: 0, skipped: 0, won: 0 };
+  const lanes = [];
+  let ticket, phase, role, outcome = 'error';
   try {
     if (!fs.existsSync(reqPath)) return;
     const req = JSON.parse(fs.readFileSync(reqPath, 'utf8').replace(/^\uFEFF/, ''));
-    const { operation: op, ticket } = req;
+    const op = req.operation;
+    ticket = req.ticket;
+    phase = op === 'probe' ? 'probe' : req.phase || (req.trial ? 'trial' : 'formal');
+    if (!['formal','trial','audit','revision','probe'].includes(phase)) throw Error('评分阶段无效');
+    role = ['A','B','C'].includes(req.role) ? req.role : '';
     const expectedFiles = collectExpectedFiles(req);
     if (req.model !== modelDisplay || req.effort !== effort) {
-      log(`[${tag}] ERROR: model/effort mismatch (${req.model}/${req.effort})`);
+      log(`[${tag}] ERROR: model/effort mismatch`);
       writeReply(packetDir, { ticket, ok: false, error: 'model/effort mismatch', retryable: false });
       return;
     }
 
     const prompt = buildPrompt(req, packetDir, job, engine);
-    const role = String(req.role || '');
-    const slowMode = Boolean(req.slowMode);
+    const slowMode = Boolean(req.slowMode) || phase === 'audit' || phase === 'revision';
     const deadlineMs = typeof req.deadlineMs === 'number' ? req.deadlineMs : null;
     const remBudget = deadlineMs !== null ? (deadlineMs - Date.now()) / 1000 : null;
 
-    let primaryTimeout;
-    let hedgeDelay;
-    let hedgeTimeout;
-    let prio;
-    if (op === 'probe') {
-      [primaryTimeout, hedgeDelay, hedgeTimeout, prio] = [45, 25, 40, PRIO_PRIMARY];
-    } else if (slowMode) {
-      [primaryTimeout, hedgeDelay, hedgeTimeout] = role === 'C' ? [180, 90, 120] : [280, 130, 160];
-      prio = role === 'C' ? PRIO_THIRD : PRIO_PRIMARY;
-    } else if (role === 'C') {
-      [primaryTimeout, hedgeDelay, hedgeTimeout, prio] = [60, 30, 40, PRIO_THIRD];
-    } else {
-      [primaryTimeout, hedgeDelay, hedgeTimeout, prio] = [125, Number(hedgeAfter), 85, PRIO_PRIMARY];
-    }
-
-    // Multi-page writing often needs more than a minute. Finish a dry run
-    // locally, and keep the hard platform deadline on every real submission.
-    if(op==='score'&&!slowMode){
-      // The pilot can finish late for inspection. Passing trials take at most
-      // 132 seconds, below either normal reader timeout. The real deadline wins.
-      primaryTimeout=req.trial?(role==='C'?185:235):140;
-      if(expectedFiles.length>1)hedgeDelay=Math.max(hedgeDelay,role==='C'?85:110);
-    }
+    const third = role === 'C';
+    const multiPage = op === 'score' && req.images.some(x => Array.isArray(x.files) && x.files.length > 1);
+    const prio = third ? PRIO_THIRD : PRIO_PRIMARY;
+    const extended = phase === 'trial' || req.batchSize === 1;
+    let primaryTimeout = op === 'probe' ? 45 : slowMode ? (third ? 180 : 280) : extended ? (third ? 185 : 235) : 140;
+    const hedgeTimeout = slowMode ? (third ? 120 : 160) : (third ? 50 : 120);
+    let hedgeDelay = third ? 30 : Number(hedgeAfter);
     if (remBudget !== null) {
       if (remBudget < 18) {
         writeReply(packetDir, { ticket, ok: false, error: 'batch deadline nearly reached', retryable: false, timedOut: true });
@@ -69,58 +60,78 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
       hedgeDelay = Math.min(hedgeDelay, Math.max(12, primaryTimeout * 0.55));
     }
 
+    if (multiPage) hedgeDelay = Math.max(75, hedgeDelay);
     const acP = new AbortController();
     const acH = new AbortController();
-    const tStart = Date.now();
     let winner = null;
     let parsedWin = null;
     let primaryDone = false;
-    let rateLimited = false;
-    let timedOut = false, otherFailure = false;
-    let hedged = false;
-    let hedgeWon = false;
+    let rateLimited = false, fault;
+    let timedOut = false, hardFailure = false;
+    let violation = false;
     let lastErr = '';
 
     let resolveWin;
     const winPromise = new Promise(r => { resolveWin = r; });
 
     const runLane = async (name, ac, toSec, lanePrio, idleOnly) => {
+      const failAuth = failure => {
+        fault = failure;
+        (name === 'primary' ? acH : acP).abort();
+      };
+      const signal = stop ? AbortSignal.any([stop, ac.signal]) : ac.signal;
       try {
-        const r = await runCliLane(engine, packetDir, prompt, expectedFiles, modelCliId, effort, toSec, `${tag}_${name}`, logDir, stop ? AbortSignal.any([stop, ac.signal]) : ac.signal, {
-          priority: lanePrio,
-          idleOnly,
+        // Defer the packet log until payload validation and winner selection.
+        const r = await runCliLane(engine, packetDir, prompt, expectedFiles, modelCliId, effort, toSec, `${tag}_${name}`, null, signal, {
+          priority: lanePrio, idleOnly,
+          onAuthFailed: failAuth,
+          onSpawn: () => { if (name === 'hedge') hedge.started++; },
+          onIdleSkip: () => { if (name === 'hedge') hedge.skipped++; },
         });
+        if (signal.aborted || winner) return;
+        if (r.skippedIdle) {
+          lanes.push(laneSummary(name, r, 'skipped'));
+          return;
+        }
         if (r.rateLimited) rateLimited = true;
-        if (r.timedOut) timedOut = true;
-        else if (!idleOnly || !r.errors?.includes('skipped or cancelled waiting slot')) otherFailure = true;
-        if (r.rc !== 0 || !r.sessionId || (op !== 'probe' && r.missing.length)) {
-          lastErr = (r.errors || []).map(String).join('; ') || `rc=${r.rc} missing=${JSON.stringify(r.missing)}`;
+        if (r.reason === 'authFailed') failAuth({ reason:r.reason, resetAt:r.resetAt });
+        else if (r.reason && (!fault || fault.reason === 'rateLimited'))
+          fault = { reason:r.reason, resetAt:r.resetAt, quota:r.quota };
+        if (r.violation) violation = true;
+        const missing = op !== 'probe' && r.missing?.length > 0;
+        if (r.reason || r.rc !== 0 || !r.sessionId || missing || r.violation || r.rateLimited || r.timedOut) {
+          if (r.timedOut) timedOut = true;
+          else hardFailure = true;
+          const reason = r.violation ? 'violation' : r.rateLimited ? 'rateLimit' : r.timedOut ? 'timeout' : missing ? 'missing' : 'process';
+          lanes.push(laneSummary(name, r, reason));
+          lastErr = fault?.reason || redact(r.errors?.join(' ') || reason).slice(0, 400);
           return;
         }
         const parsed = r.structured || extractJsonObject(r.text);
-        if (op === 'probe') {
-          if (!parsed || typeof parsed !== 'object' || parsed.vision !== true) {
-            lastErr = `probe vision check failed: ${JSON.stringify(parsed)}`;
-            return;
-          }
-        } else {
-          const [ok, reason] = validatePayload(op, parsed, req, job);
-          if (!ok) {
-            log(`[${tag}:${name}] JSON校验未通过: ${reason}`);
-            lastErr = reason;
-            return;
-          }
+        const [ok, reason] = op === 'probe'
+          ? [parsed?.vision === true, 'probe vision check failed']
+          : validatePayload(op, parsed, req, job);
+        if (!ok) {
+          lanes.push(laneSummary(name, r, 'invalidJSON'));
+          log(`[${tag}:${name}] JSON校验未通过`);
+          lastErr = redact(reason).slice(0, 200);
+          return;
         }
-        if (!winner) {
-          winner = r;
-          parsedWin = parsed;
-          if (name === 'hedge') {
-            hedgeWon = true;
-            acP.abort();
-          } else {
-            acH.abort();
-          }
-          resolveWin(r);
+        lanes.push(laneSummary(name, r, null));
+        winner = r;
+        parsedWin = parsed;
+        if (name === 'hedge') {
+          hedge.won = 1;
+          acP.abort();
+        } else {
+          acH.abort();
+        }
+        resolveWin(r);
+      } catch (e) {
+        if (!signal.aborted && !winner) {
+          hardFailure = true;
+          lastErr = redact(e.message).slice(0, 400);
+          lanes.push(laneSummary(name, { rc: -1, errors: [lastErr] }, 'exception'));
         }
       } finally {
         if (name === 'primary') primaryDone = true;
@@ -128,24 +139,30 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
     };
 
     const pPrimary = runLane('primary', acP, primaryTimeout, prio, false);
-    // Wake immediately on primary finish/win OR when hedgeDelay elapses.
-    await Promise.race([winPromise, pPrimary, sleep(hedgeDelay * 1000)]);
+    // Reviews can replace a failed lane, but never race a healthy slow one.
+    if (slowMode || op === 'probe') await pPrimary;
+    else {
+      let timer;
+      try {
+        await Promise.race([pPrimary, new Promise(resolve => { timer = setTimeout(resolve, hedgeDelay * 1000); })]);
+      } finally { clearTimeout(timer); }
+    }
 
     let pHedge = null;
-    if (!winner && !stop?.aborted && fs.existsSync(packetDir)) {
-      if (rateLimited || inRateLimitBackoff()) {
+    if (op !== 'probe' && !winner && !violation && !stop?.aborted && fs.existsSync(packetDir)) {
+      if (fault || rateLimited || inRateLimitBackoff()) {
         log(`[${tag}] 🛑 检测到限流退避期，严格禁止补发对冲。`);
       } else {
         let effHTo = hedgeTimeout;
         if (deadlineMs !== null) effHTo = Math.min(effHTo, (deadlineMs - Date.now()) / 1000 - 2);
         if (effHTo >= 16) {
-          hedged = true;
+          hedge.attempted++;
           const idleOnly = !primaryDone; // Slow primary still alive -> hedge uses idle slots only
           const elapsedS = ((Date.now() - tStart) / 1000).toFixed(1);
           if (primaryDone) {
             log(`[${tag}] 🔁 主路未通过校验/退出，立即补派独立会话 (${elapsedS}s)`);
           } else {
-            log(`[${tag}] ⚡ 触发慢路对冲补派（空闲槽位优先） (${elapsedS}s)`);
+            log(`[${tag}] ⚡ 尝试慢路对冲（仅空闲槽位） (${elapsedS}s)`);
           }
           pHedge = runLane('hedge', acH, effHTo, idleOnly ? PRIO_HEDGE : prio, idleOnly);
         }
@@ -159,15 +176,17 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
       await Promise.race([winPromise, bothDone]);
     }
 
-    if (!winner || !fs.existsSync(packetDir)) {
+    if (!winner || fault?.reason==='authFailed' || stop?.aborted || !fs.existsSync(packetDir)) {
+      outcome = stop?.aborted ? 'cancelled' : 'failed';
       log(`[${tag}] FAILED or aborted after ${((Date.now() - tStart) / 1000).toFixed(1)}s (${lastErr})`);
       writeReply(packetDir, {
         ticket,
         ok: false,
-        error: lastErr || 'timeout or failed',
-        retryable: !rateLimited && op !== 'probe',
+        error: fault?.reason || lastErr || 'timeout or failed',
+        ...fault,
+        retryable: !fault && !rateLimited && !violation && !stop?.aborted && op !== 'probe',
         rateLimited,
-        timedOut: timedOut && !otherFailure && !rateLimited,
+        timedOut: timedOut && !hardFailure && !rateLimited && !fault,
       });
       return;
     }
@@ -183,11 +202,14 @@ async function handleExchangePacket(reqPath, job, engine, modelDisplay, modelCli
       ...(op === 'probe' ? { vision: true } : { papers: parsedWin.papers }),
     };
     writeReply(packetDir, replyObj);
-    log(
-      `[${tag}] DONE t=${((Date.now() - tStart) / 1000).toFixed(1)}s sid=${winner.sessionId} read=${winner.readOk}/${winner.expected} slow=${slowMode} hedged=${hedged} hedge_won=${hedgeWon}`
-    );
+    outcome = 'success';
+    log(`[${tag}] DONE t=${((Date.now() - tStart) / 1000).toFixed(1)}s read=${winner.readOk}/${winner.expected} phase=${phase} hedged=${hedge.started > 0} hedge_attempted=${hedge.attempted} hedge_started=${hedge.started} hedge_skipped=${hedge.skipped} hedge_won=${hedge.won > 0}`);
   } catch (e) {
-    log(`[${tag}] EXCEPTION: ${e?.stack || e}`);
+    const error = redact(e.message).slice(0, 400);
+    log(`[${tag}] EXCEPTION: ${error}`);
+    if (ticket) writeReply(packetDir, { ticket, ok: false, error, retryable: false });
+  } finally {
+    writeDiagnostic(logDir, { engine, phase, role, outcome, ms: Date.now() - tStart, hedge, lanes });
   }
 }
 
@@ -219,9 +241,10 @@ async function runGradeSession(args, engine, modelCliId) {
     `Starting v3.0 session (engine=${engine || 'none'}, mode=${args.mode}, batch=${args.batchSize}, chunk=${args.chunkSize}, merge=${args.merge}, sentinel=${args.sentinel}, audit=${Math.round(args.auditRate * 100)}%)`
   );
 
+  const {cleanEnv,publicInfo}=require('./cli-context.cjs');
   const proc = spawn(nodeBin, cmdArgs, {
     cwd: path.dirname(args.gradeCjs),
-    env: {...process.env,JW_PILOT_ENGINE:engine||'',JW_PILOT_CLI_ID:modelCliId||'',JW_PILOT_HEDGE:String(args.hedgeAfter)},
+    env: {...cleanEnv(process.env),JW_PILOT_ROUTE:publicInfo().serviceRoute||'',JW_PILOT_AUTH:publicInfo().authMode||'',JW_PILOT_ENGINE:engine||'',JW_PILOT_CLI_ID:modelCliId||'',JW_PILOT_HEDGE:String(args.hedgeAfter)},
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -342,4 +365,4 @@ async function runGradeSession(args, engine, modelCliId) {
   return 0;
 }
 
-module.exports = { handleExchangePacket, runGradeSession };
+module.exports = { handleExchangePacket, runGradeSession, cleanupDiagnosticLogs };

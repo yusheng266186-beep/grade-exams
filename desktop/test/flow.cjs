@@ -68,6 +68,12 @@ cloud.page=async(op,arg)=>{
   if(v.error)throw Error(v.error);
   return v;
 };
+cloud.lock=async({binding,scope})=>{
+  const page=(op,arg)=>cloud.page(op,{...arg,binding,scope});
+  const verify=()=>page('locate');
+  await verify();
+  return {page,verify,profileId:'default'};
+};
 app.once('browser-window-created',(_,win)=>{
   const c=win.webContents;
   c.on('console-message',e=>{if(e.level>1)console.log('renderer',e.message.slice(0,180));});
@@ -302,7 +308,7 @@ async function run(win,c){
     await screen('paired-review');
     await click('sheet:next');await until('!!$("#sheetImage img")');
     assert.equal(await js('$("#sheetCount").textContent'),'2 / 4');
-    assert.equal(await js('$("#sheetImage img").style.width'),'100%');
+    assert.equal(await js('$("#sheetImage img").style.width'),'125%');
     assert.ok(await js('!$("#sheetNotes").querySelector(".grade-note")'));
     await js('modal.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft"}))');
     await until('$("#sheetCount").textContent==="1 / 4"&&!!$("#sheetImage img")');

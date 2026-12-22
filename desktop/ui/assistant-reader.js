@@ -139,7 +139,7 @@ const assistantReader=(()=>{
       const q=d()?taskLabel():'未关联题目';
       function taskLabel(){return (J().exam||'当前作业')+' · 第 '+(J().question||'—')+' 题';}
       reader.innerHTML=`<div class="dialog-head"><h2>核对要发给模型的材料</h2></div>
-        <div class="dialog-main"><h3>${enc(q)}</h3><p>${enc(names[cfg.engine]+' · '+cfg.model+' / '+cfg.effort)}</p>
+        <div class="dialog-main"><h3>${enc(q)}</h3><p>${enc(accountsUI.recipient(cfg.engine)+' · '+cfg.model+' / '+cfg.effort)}</p>
         <ol>${sources.map(v=>'<li>'+enc(describe(v))+'</li>').join('')}</ol>
         <p class="sub">同时发送本次提问和本题统计。${include?'包含当前题干、参考答案和细则。':''}请确认有权发送所选内容。服务限制请求时，助手会稍后用相同材料再试一次。读取原图不会领新卷、提交或改分。</p>
         </div><div class="dialog-foot"><button data-no>返回核对</button><button class="primary" data-yes>允许发送并读取</button></div>`;

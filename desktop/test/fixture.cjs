@@ -28,7 +28,7 @@ function site(){
         markingPaperRecordVoList:[{score,fkPaperStudentAnswerId:content.answerList[0].paperStudentAnswerId}]})));
     }
   };
-  const config={loseReceipt:false};
+  const config={loseReceipt:false,clockOffset:0};
   const answer=n=>({content:{markingTaskDistributeId:'d'+n,fkPaperStudentId:'s'+n,answerList:[{paperStudentAnswerId:'a'+n,paperTestId:'q'}],
     answerFiles:['https://www.istudyway.com.cn/P0'+n+'.png']}});
   const http={request:async({url,data})=>{
@@ -70,12 +70,39 @@ function site(){
       let png;
       return {getContext:()=>({drawImage:im=>{
         const name=path.basename(new URL(im.src).pathname);
+        if(config.synthetic){
+          png=Buffer.concat([Buffer.alloc(320),Buffer.from(name)]).toString('base64');
+          return;
+        }
         if(!/^P0[1-5]\.png$/.test(name))throw Error('fixture image missing');
         png=fs.readFileSync(path.join(__dirname,'../sample',name)).toString('base64');
       }}),toDataURL:()=>'data:image/png;base64,'+png};
     }
   };
-  const call=vm.runInNewContext('('+onPaper.toString()+')',{atob,crypto:require('node:crypto').webcrypto,URL,URLSearchParams,TextEncoder,document,Image,location});
-  return {call,marks,events,owner,state,config,location};
+  const call=vm.runInNewContext('('+onPaper.toString()+')',{atob,Date:{now:()=>Date.now()+config.clockOffset},crypto:require('node:crypto').webcrypto,URL,URLSearchParams,TextEncoder,document,Image,location,setTimeout,clearTimeout});
+  return {call,marks,events,owner,state,config,location,http,rdurl};
 }
-module.exports={site};
+function monitorSite(){
+  const s=site(),calls=[];
+  const privateData={phone:'13900001111',account:'private-account',employeeNo:'private-no',email:'private@example.com'};
+  const teacher=(id,teacherName,completedCount)=>({...privateData,fkMarkingTeacherId:id,teacherName,completedCount,totalCount:10});
+  const teacherList=[teacher('1001','周老师',3),teacher(1002,'林老师',1),
+    teacher('other','陈老师',4),teacher('hidden','李老师 13900001111',0)];
+  const block={...privateData,markingBlockId:'block',blockName:'18',nickName:'解答题',blockNum:18,blockScore:10,distributeWay:2};
+  const mode={...privateData,teacherList,type:1,markingBlockAttrId:'attr',completedCount:8,totalCount:40};
+  const data={progress:[{...block,markingBlockId:'different',blockName:'17',typeList:[
+    {...mode,markingBlockAttrId:'other-attr',type:2,teacherList:[teacher(1002,'林老师',1),teacher('1001','周老师',2)]}
+  ]},{...block,typeList:[{...mode,type:3},mode]}],
+  averages:[{...privateData,markingTeacherId:'1002',avgScore:'5.00'},{markingTeacherId:1001,avgScore:9},
+    {markingTeacherId:'other',avgScore:''},{markingTeacherId:'hidden',avgScore:3}]};
+  s.owner.fkMarkingTeacherId='1002';
+  s.owner.tableSuffix='_2026';
+  const original=s.http.request;
+  s.http.request=async req=>{
+    if(!req.url.includes('tpMarkingMonitor'))return original(req);
+    calls.push(structuredClone(req));
+    return req.url.endsWith('findMarkingProgressList')?data.progress:data.averages;
+  };
+  return {...s,calls,data};
+}
+module.exports={site,monitorSite};

@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,Menu,dialog,shell,ipcMain,powerSaveBlocker}=require('electron');
+const {app,BrowserWindow,Menu,dialog,shell,ipcMain,powerSaveBlocker,safeStorage,Tray,nativeImage}=require('electron');
 const fs=require('node:fs'),path=require('node:path');
 const {fork}=require('node:child_process');
 const ws=require('./workspace.cjs'), cloud=require('./cloud.cjs'),demo=require('./demo.cjs');
@@ -8,17 +8,42 @@ const {identity,load}=require('../engine/policy.cjs');
 const {save}=require('../engine/records.cjs');
 const {fingerprint}=require('./rubric-agent.cjs');
 const {version}=require('./package.json');
+const archive=require('./archive.cjs');
 const isMac=process.platform==='darwin';
 const rt=app.isPackaged?path.join(process.resourcesPath,'runtime'):process.env.JW_CLI_ROOT||path.resolve(__dirname,'build/.cache/darwin-arm64');
 const node=path.join(rt,isMac?'bin/node':'node.exe');
 function env(){
-  const e={...process.env,JW_CLI_ROOT:rt,DISABLE_AUTOUPDATER:'1',CODEBUDDY_DISABLE_AUTOUPDATE:'1'};
+  const e={...require('../orchestrator/cli-context.cjs').cleanEnv(process.env),JW_CLI_ROOT:rt,DISABLE_AUTOUPDATER:'1',CODEBUDDY_DISABLE_AUTOUPDATE:'1'};
   for(const k of Object.keys(e)) if(/^(path|node_options|node_path|electron_run_as_node|node_channel_fd)$/i.test(k))delete e[k];
   return {...e,PATH:path.dirname(node)+path.delimiter+(process.env.PATH||process.env.Path||'')};
 }
-let main,root,active,login,inDialog=false,quitting=false,changing=false;
+let main,root,active,login,lastFinished=null,inDialog=false,quitting=false,changing=false;
+let accounts,usage,tray,resident=false,resume;
+const {sanitize,redact}=require('../orchestrator/diagnostic-logs.cjs');
+const safe=value=>sanitize(value,accounts.mask);
+const snapshot=dir=>ws.snapshot(dir,accounts.view().serviceRoute);
+function panel(jobId){
+  const account=accounts.view();
+  return {account,autoSwitch:ws.autoSwitchPreference(app.getPath('userData')),usage:usage.view(jobId,account.profiles),resident};
+}
+function approval(meta,mode,proposal){
+  const a=accounts.view();
+  const service=meta.settings.engine==='codebuddy'?[a.active,a.switchedAt,a.serviceRoute]:undefined;
+  return identity({id:meta.id,mode,stamp:fingerprint(meta),proposal,service});
+}
+function watchUsage(proc,engine,cli,jobId){
+  if(!cli)return;
+  const tracker=usage.track(engine,cli,jobId);
+  proc.on('message',msg=>{if(msg.type==='usage')tracker.receive(msg.data);});
+  proc.once('close',()=>{tracker.close();send('usageChanged');});
+}
+function activeStatus(){
+  if(!active)return null;
+  const {id,mode,logs,activity=null,question=null}=active;
+  return {id,mode,logs,activity,question};
+}
 function send(type,data){
-  if(main&&!main.isDestroyed())main.webContents.send('desk-event',{type,data});
+  if(main&&!main.isDestroyed())main.webContents.send('desk-event',{type,data:safe(data)});
 }
 function toFront(){
   if(main.isMinimized())main.restore();
@@ -48,14 +73,18 @@ function cancelChat(){
 async function chatRequest(dir,b){
   ws.ensure(!chat&&!login&&!preparation&&!changing,'请等上次操作结束。');
   ws.ensure(!active,'阅卷中请用本机指令查询进度，结束后再问模型。');
-  const x=dir?ws.snapshot(dir):null;
+  const x=dir?snapshot(dir):null;
   if(b.sources?.length){
     ws.ensure(b.authorizePages===true,'请先确认所选原图和接收服务。');
     if(b.sources.some(r=>!['question','answer','upload'].includes(r.kind)))ws.ensure(x&&x.kind!=='demo'&&['engine','model','effort'].every(k=>b[k]===x.settings[k]),'题目或评分服务已变化，请重新选择原卷。');
   }
-  const data={question:b.question,history:b.history,sources:b.sources,authorizePages:b.authorizePages,context:require('./assistant.cjs').context(x,b.include===true),
+  const assistant=require('./assistant.cjs');
+  const data={question:b.question,history:b.history,sources:b.sources,authorizePages:b.authorizePages,context:assistant.context(x,b.include===true),
     engine:b.engine,model:b.model,effort:b.effort};
+  assistant.checkPeerText(x,data);
+  const cli=accounts.context(data.engine);
   const proc=launch('assistant.cjs',[],app.getPath('temp'));
+  watchUsage(proc,data.engine,cli,x?.id);
   const task=chat={proc};
   proc.stderr.resume();proc.stdout.resume();
   const timer=setTimeout(()=>{if(chat===task)cancelChat();},b.sources?.length?250000:100000);
@@ -63,21 +92,28 @@ async function chatRequest(dir,b){
   try{
     return await new Promise((resolve,reject)=>{
       let result;
-      proc.once('message',r=>{result=r;});
+      proc.on('message',r=>{if(r.type!=='usage')result=safe(r);});
       proc.once('error',()=>{result={error:'无法启动阅卷助手。'};});
       proc.once('close',()=>{
         if(task.cancelled)return reject(Error('已取消提问。'));
         if(result?.value)return resolve(result.value);
         reject(Error(result?.error||'服务没有返回结果，请重试。'));
       });
-      proc.send({type:'ask',data});
+      proc.send({type:'ask',data,cli});
     });
   }finally{clearTimeout(timer);clearTimeout(limit);chat=null;}
 }
 let preparation=null;
+let readingPeers=false;
+const businessBusy=()=>!!active||!!preparation||!!login||!!chat||readingPeers;
+const busy=()=>businessBusy()||changing;
 async function prepareMaterials(type,data){
   ws.ensure(!preparation&&!login&&!active,'请先结束当前任务或服务登录。');
+  const meta=type==='generate'?ws.metaFor(data.dir):null;
+  const engine=meta?.settings.engine;
+  const cli=engine?accounts.context(engine):undefined;
   const proc=launch('rubric-agent.cjs',[],app.getPath('temp'));
+  watchUsage(proc,engine,cli,meta?.id);
   const task=preparation={proc,type};
   const blocker=powerSaveBlocker.start('prevent-app-suspension');
   const timer=setTimeout(()=>{task.timeout=true;proc.kill();},type==='parse'?60000:265000);
@@ -85,7 +121,7 @@ async function prepareMaterials(type,data){
   try{
     return await new Promise((resolve,reject)=>{
       let reply;
-      proc.once('message',message=>{reply=message;});
+      proc.on('message',message=>{if(message.type!=='usage')reply=safe(message);});
       proc.on('error',()=>{reply={error:'无法运行材料处理程序，请检查安装包。'};});
       proc.once('close',()=>{
         if(task.cancelled)return reject(Error('已取消，原细则保留。'));
@@ -93,7 +129,7 @@ async function prepareMaterials(type,data){
         if(reply?.value)return resolve(reply.value);
         reject(Error(reply?.error||'处理未完成，请检查文件格式或服务登录状态。'));
       });
-      proc.send({type,data});
+      proc.send({type,data,cli});
     });
   }finally{
     clearTimeout(timer);
@@ -143,18 +179,82 @@ function auth(engine,terminal=false,switching=false){
   proc.stderr.on('data',()=>{});
   proc.on('close',code=>{proc.cleanup();if(proc===login){login=null;send('authEnd',code);}});
 }
-function run(dir,mode,ok,review,proposal){
-  ws.ensure(!active&&!login&&operations.includes(mode),'请先结束进行中的任务。');
+async function testProfile(profileId,jobId){
+  const cli=accounts.context('codebuddy',profileId);
+  const proc=launch('worker.cjs',[],app.getPath('temp'));
+  watchUsage(proc,'codebuddy',cli,jobId);
+  proc.stdout.resume();proc.stderr.resume();
+  return new Promise((resolve,reject)=>{
+    let result;
+    proc.on('message',m=>{if(m.type==='result')result=m.data;});
+    proc.once('error',()=>reject(Error('无法启动连接测试。')));
+    proc.once('close',()=>result?resolve(safe(result)):reject(Error('测试未完成。')));
+    proc.send({type:'testProfile',cli});
+  });
+}
+function progressStamp(meta,{scope,binding,count,total,checksum}){
+  return identity([fingerprint(meta),meta.progress,scope,binding,count,total,checksum]);
+}
+function matchLegacy(profileId,paper){
+  for(const job of list()){
+    if(!job.readOnly&&job.kind==='istudyway'&&!job.cloudProfileId&&job.binding===paper.binding){
+      ws.matchProfile(resolveDir(job.id),paper,profileId);
+      send('cloudLinked',{id:job.id,profileId});
+    }
+  }
+}
+async function lockPaper(dir,meta){
+  const paper=await cloud.lock(meta);
+  ws.matchProfile(dir,meta,paper.profileId);
+  if(!meta.cloudProfileId)send('cloudLinked',{id:meta.id,profileId:paper.profileId});
+  return paper;
+}
+async function resumeWith(dir,stop,profileId,tried,task){
+  const meta=ws.metaFor(dir);
+  const target=accounts.context('codebuddy',profileId);
+  ws.ensure(stop.engine==='codebuddy'&&target.profileId!==stop.profileId&&target.serviceRoute===stop.route,'服务站点已变化，请先切换并重新确认。');
+  const paper=task?.paper||(meta.kind==='istudyway'?await lockPaper(dir,meta):null);
+  const history=paper
+    ?await paper.page('history')
+    :await require('../engine/local-source.cjs')(path.join(dir,'records'),meta.job).page('history');
+  const {scope,binding,count,total,checksum}=history;
+  const checkpoint={scope,binding,count,total,checksum};
+  function validate(){
+    const x=snapshot(dir);
+    ws.ensure(!quitting&&!task?.stopped&&!x.pendingCount&&!x.teacherPending&&
+      count===x.count&&total===x.total&&scope===x.scope&&(!meta.binding||binding===meta.binding)&&
+      checksum===require('../engine/records.cjs').keyOf(history.marks)&&
+      progressStamp(ws.metaFor(dir),checkpoint)===stop.stamp,'进度或设置已变，请先核对再继续。');
+  }
+  validate();
+  await accounts.change('switch',{profileId},validate);
+  if(paper)await paper.verify();
+  validate();
+  if(task)active=null;
+  run(dir,stop.mode,true,approval(meta,stop.mode),undefined,paper,tried,checkpoint);
+  send('usageChanged');
+}
+function run(dir,mode,ok,review,proposal,paper,tried=new Set(),expectedProgress){
+  ws.ensure(!active&&!login&&!preparation&&!chat&&operations.includes(mode),'请先结束进行中的任务。');
   const data=ws.metaFor(dir);
+  if(data.needsVerification!==undefined)ws.checkTask(dir,mode);
+  else ws.writable(data);
   if(rating.includes(mode)||['check','probe'].includes(mode)){
-    ws.ensure(ok===true&&review===identity({id:data.id,mode,stamp:fingerprint(data),proposal}),'当前任务或细则已变，请重新核对后确认。');
+    ws.ensure(ok===true&&review===approval(data,mode,proposal),'当前任务或细则已变，请重新核对后确认。');
     ws.validateOptions(data.settings,data.kind!=='demo');
   }
+  const engine=data.settings.engine;
+  const cli=data.kind!=='demo'&&['trial','full','once','revision','audit','check','probe'].includes(mode)?accounts.context(engine):undefined;
+  if(paper)cloud.hide();
   const proc=launch('worker.cjs',[],dir);
+  resume=null;
+  if(cli)tried.add(cli.profileId);
+  watchUsage(proc,engine,cli,data.id);
   const blocker=powerSaveBlocker.start('prevent-app-suspension');
-  const task=active={proc,id:data.id,mode,logs:[]};
+  const task=active={proc,id:data.id,mode,logs:[],paper};
+  send('started',{id:data.id,mode});
   const log=line=>{
-    const text=line.replace(/\bsid=\S+/g,'').replaceAll(dir,'作业目录').trim().slice(0,800);
+    const text=redact(accounts.mask(line)).replace(/\bsid=\S+/g,'').replaceAll(dir,'作业目录').trim().slice(0,800);
     if(!text)return;
     task.logs.push(text);if(task.logs.length>160)task.logs.shift();
     send('line',text);
@@ -166,37 +266,61 @@ function run(dir,mode,ok,review,proposal){
   let result;
   proc.on('message',async ({type,data})=>{
     if(active!==task)return;
-    if(type==='result'){result=data;return;}
+    if(type==='usage')return;
+    if(type==='checkpoint'){task.checkpoint=data;return;}
+    if(type==='result'){result=safe(data);return;}
     if(type==='page'){
       try{
+        ws.ensure(data.op!=='peerStats','任务进行中不能读取同组监控。');
         const write=data.op==='submit'||data.op==='correct';
         ws.ensure(!write||data.op==='submit'&&['once','full'].includes(mode)||data.op==='correct'&&['teacher','revision','recalculate'].includes(mode),'当前操作范围不允许写入。');
-        const value=await cloud.page(data.op,data.arg);
+        ws.ensure(paper,'当前任务未关联在线阅卷页。');
+        const value=await paper.page(data.op,data.arg);
         if(proc.connected)proc.send({type:'reply',id:data.id,value});
       }catch(e){
         if(proc.connected)proc.send({type:'reply',id:data.id,value:{error:e.message,notSent:e.notSent===true}});
       }
     }else{
-      if(type==='question')task.question=data;
-      if(type==='activity')task.activity=data;
+      if(type==='question')task.question=safe(data);
+      if(type==='activity')task.activity=safe(data);
       if(type==='progress'&&task.binding)cloud.updateProgress(task.binding,data);
       send(type,data);
     }
   });
   proc.once('error',e=>{result={ok:false,error:e.message}});
-  proc.once('close',()=>{
+  proc.once('close',async()=>{
     if(powerSaveBlocker.isStarted(blocker))powerSaveBlocker.stop(blocker);
-    if(active===task)active=null;
     result??={ok:false,error:'进程提前结束，请先核对本批记录。'};
+    result=safe(result);
+    if(!result.ok&&!task.stopped&&!quitting&&cli&&['authFailed','quotaExhausted','rateLimited'].includes(result.reason))try{
+      const x=snapshot(dir);
+      const nextMode=task.activity?.phase==='audit'?'audit':mode;
+      result.interruption={engine,profileId:cli.profileId,serviceRoute:cli.serviceRoute,checked:x.checked,
+        pending:x.pendingCount,nextMode,progress:x.count,total:x.total};
+      const checkpoint=task.checkpoint,meta=ws.metaFor(dir);
+      if(engine==='codebuddy'&&checkpoint&&!x.pendingCount&&!x.teacherPending&&fingerprint(data)===fingerprint(meta)&&
+        ['trial','once','full','audit','revision'].includes(nextMode)){
+        resume={id:data.id,stamp:progressStamp(meta,checkpoint),mode:nextMode,engine,route:cli.serviceRoute,profileId:cli.profileId};
+        const next=ws.autoSwitchPreference(app.getPath('userData'))&&accounts.nextProfile(cli.serviceRoute,tried);
+        if(next){
+          await resumeWith(dir,resume,next,tried,task);
+          return;
+        }
+      }
+    }catch{resume=null;result.error='未能安全续批，请核对当前进度、成绩和账号。';}
+    if(active===task)active=null;
     try{ws.update(dir,{lastRun:{mode,at:Date.now(),...result,logs:task.logs.slice(-100)}});}catch{}
-    send('finished',{...result,mode,id:data.id});
+    lastFinished={...result,mode,id:data.id};
+    if(resume)lastFinished.resumeToken=resume.token=require('node:crypto').randomUUID();
+    send('finished',lastFinished);
     if(quitting)app.quit();
   });
   const ack=identity({job:data.job,cfg:data.settings,mode,proposal});
   task.binding=data.binding;
-  proc.send({type:'start',data:{dir,mode,ack,proposal}});
+  proc.send({type:'start',cli,data:{dir,mode,ack,proposal,expectedProgress}});
 }
 function stop(){
+  if(active)active.stopped=true;
   if(!active?.proc.connected)return;
   const proc=active.proc;
   proc.send({type:'stop'});
@@ -204,29 +328,71 @@ function stop(){
   if(['check','probe'].includes(active.mode))setTimeout(()=>{if(proc.connected)proc.kill()},3000).unref();
 }
 async function capture(dir){
-  const preview=await cloud.page('preview',{});
+  const profileId=cloud.state().profileId;
+  const preview=await cloud.page('preview',{},dir?ws.metaFor(dir).cloudProfileId:profileId);
   if(!dir){
-    const old=list().find(v=>v.kind==='istudyway'&&ws.metaFor(resolveDir(v.id)).binding===preview.binding);
+    const same=list().filter(v=>v.kind==='istudyway'&&v.binding===preview.binding&&ws.metaFor(resolveDir(v.id)).scope===preview.scope);
+    const old=same.find(v=>!v.readOnly&&(!v.cloudProfileId||v.cloudProfileId===profileId));
+    ws.ensure(old||!same.length,'本题已有作业。请切回原教师档案，或在作业夹选择可写主本。');
     dir=old?resolveDir(old.id):ws.init(root,'istudyway');
   }
-  ws.bindOnline(dir,preview);
+  ws.ensure(!list().some(x=>x.id!==path.basename(dir)&&!x.readOnly&&x.binding===preview.binding&&ws.metaFor(resolveDir(x.id)).scope===preview.scope),'本题已有可写主本，请从作业夹继续。');
+  ws.bindOnline(dir,preview,profileId);
   cloud.updateProgress(preview.binding,{count:preview.count,total:preview.total});
-  return ws.snapshot(dir);
+  return snapshot(dir);
 }
 async function cloudHistory(dir){
   const info=ws.metaFor(dir);
   ws.ensure(info.binding,'请先关联在线题目。');
-  const {question,block,maxScore,step}=info.job;
-  const history=await cloud.page('history',{scope:info.scope,binding:info.binding,target:{question,block,maxScore,step}});
+  const paper=await lockPaper(dir,info);
+  const history=await paper.page('history');
   ws.ensure(history.binding===info.binding&&history.scope===info.scope,'平台题目已变化。');
   const progress={count:history.count,total:history.total};
   ws.update(dir,{progress});
   cloud.updateProgress(info.binding,progress);
-  const local=new Map(ws.snapshot(dir).rows.map(r=>[r.id,r.score]));
+  const local=new Map(snapshot(dir).rows.map(r=>[r.id,r.score]));
   const rows=history.marks.map((x,i)=>({id:x.id,number:i+1,score:x.score,local:local.get(x.id)??null}));
   const found=new Set(rows.map(x=>x.id));
   for(const [id,score] of local)if(!found.has(id))rows.push({id,number:null,score:null,local:score});
   return {rows,progress};
+}
+const peerCooldowns=new Map();
+async function peerStats(dir,{blockAttrId,markingType}){
+  ws.ensure(dir,'请先选择在线作业。');
+  ws.ensure(!busy()||readingPeers,'当前任务进行中，请结束后再刷新同组进度。');
+  const {kind,scope,binding,job,cloudProfileId,peerStats:previous}=ws.metaFor(dir);
+  ws.ensure(kind==='istudyway'&&binding&&scope,'请先进入本题阅卷页并关联在线题目。');
+  const profileId=cloud.state().profileId;
+  ws.ensure(!cloudProfileId||cloudProfileId===profileId,'请切回本题所属的教师档案。');
+  const single=blockAttrId!==undefined||markingType!==undefined;
+  const index=single?previous?.blocks.findIndex(b=>String(b.markingBlockAttrId)===String(blockAttrId)&&String(b.type)===String(markingType)):previous?.currentIndex;
+  const block=previous?.blocks[index];
+  ws.ensure(!single||block,'请先刷新本题同组进度，再选择同场考试的题块。');
+  const keyFor=id=>JSON.stringify([dir,String(id??'')]);
+  const key=keyFor(block?.markingBlockAttrId),now=Date.now();
+  for(const [k,until] of peerCooldowns)if(until<=now)peerCooldowns.delete(k);
+  const until=peerCooldowns.get(key);
+  if(until)return {peerStats:previous,cooldownUntil:until,message:'请在 '+Math.ceil((until-now)/1000)+' 秒后再刷新该题块。'};
+  ws.ensure(!readingPeers,'正在读取同组进度，请稍候。');
+  const {question,block:name,maxScore,step}=job;
+  const arg={scope,binding,target:{question,block:name,maxScore,step}};
+  if(single)Object.assign(arg,{blockAttrId:block.markingBlockAttrId,markingType:block.type});
+  readingPeers=true;
+  peerCooldowns.set(key,now+5000);
+  try{
+    const result=await cloud.page('peerStats',arg,profileId);
+    const fetchedAt=Date.now(),cooldownUntil=fetchedAt+5000;
+    peerCooldowns.set(key,cooldownUntil);
+    if(result.unavailable)return {message:result.message,cooldownUntil};
+    const peerStats=ws.mergePeerStats(previous,result,single?index:undefined,fetchedAt);
+    const info=ws.metaFor(dir);
+    ws.ensure(info.binding===binding&&info.scope===scope,'关联题目已变化，请重新读取。');
+    peerCooldowns.set(keyFor(peerStats.blocks[single?index:peerStats.currentIndex].markingBlockAttrId),cooldownUntil);
+    ws.update(dir,{peerStats,cloudProfileId:profileId});
+    if(!cloudProfileId)send('cloudLinked',{id:info.id,profileId});
+    if(!single)cloud.remember(profileId,peerStats.blocks[peerStats.currentIndex].teachers);
+    return {peerStats,cooldownUntil,message:result.message};
+  }finally{readingPeers=false;}
 }
 async function saveAs(name,content){
   const res=await dialog.showSaveDialog(main,{defaultPath:name,showOverwriteConfirmation:true});
@@ -235,14 +401,20 @@ async function saveAs(name,content){
 }
 async function call(op,b){
   const dir=b.id?resolveDir(b.id):null;
+  if(dir&&['peerStats','capture','history','fetchImage','generateRubric','start','resumeAccount','review'].includes(op))ws.writable(ws.metaFor(dir));
   switch(op){
-    case 'init':return {version,fullscreen:main.isFullScreen(),models:ws.models,list:list(),platform:process.platform,
-      active:active?{id:active.id,mode:active.mode,logs:active.logs,question:active.question,activity:active.activity}:null,
+    case 'resident':return setResident(b.enabled);
+    case 'codebuddyStatus':return accounts.status(usage);
+    case 'accounts':return panel(b.id);
+    case 'official':return shell.openExternal(b.engine==='codebuddy'?'https://www.codebuddy.cn/docs/ide/Account/usage':'https://www.doubao.com/');
+    case 'init':return {version,...panel(),fullscreen:main.isFullScreen(),models:ws.models,list:list(),platform:process.platform,
+      active:activeStatus(),
       components:{node:fs.existsSync(node),codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),doubao:fs.existsSync(path.join(rt,'doubao',isMac?'doubao':'doubao.exe'))}};
     case 'list':return list();
     case 'assist':return chatRequest(dir,b);
     case 'cancelAssist':cancelChat();return;
-    case 'get':return ws.snapshot(dir);
+    case 'get':return snapshot(dir);
+    case 'peerStats':return peerStats(dir,b);
     case 'image':return ws.imageData(dir,b.row);
     case 'folder':{
       const folder=dir?path.join(dir,({records:'records',papers:'papers',calibration:'calibration'})[b.what]||''):root;
@@ -256,37 +428,100 @@ async function call(op,b){
         const scope=ws.currentScope(dir,m);ws.ensure(/^[a-f0-9]{64}$/.test(scope),'题目无效。');
         const audit=ws.json(path.join(dir,'records',scope+'-audit.json'));
         ws.ensure(audit,'还没有抽查记录。');
-        return saveAs('抽查报告.md',require('../engine/audit.cjs').report(audit));
+        return saveAs('抽查报告.md',require('../engine/audit.cjs').report(audit,ws.json(path.join(dir,'records',scope+'.json'),[])));
+      }
+      if(b.kind==='filtered'){
+        ws.ensure(Array.isArray(b.selection),'请先筛选答卷。');
+        return saveAs('筛选答卷.csv',ws.csv(dir,b.trial===true,b.selection));
       }
       return saveAs(b.kind==='trial'?'试评记录.csv':'阅卷成绩.csv',ws.csv(dir,b.kind==='trial'));
     }
-    case 'openCloud':cloud.open(b.key);return;
+    case 'cloudProfiles':return cloud.profiles();
+    case 'openCloud':
+      ws.ensure(!changing&&(!b.profileId||b.profileId===cloud.state().profileId),'当前教师或页面已变化，请重新打开。');
+      cloud.open(b.key);return;
     case 'online':return cloud.state();
-    case 'pickTask':return cloud.pick(b.index,b.calm);
+    case 'pickTask':
+      ws.ensure(!changing&&(!b.profileId||b.profileId===cloud.state().profileId),'教师档案已切换，请重新选择考试。');
+      return cloud.pick(b.index,b.calm);
     case 'cbTerms':return shell.openExternal(b.privacy===true?
       'https://privacy.qq.com/document/preview/284d799a07164d09bfc7cedd0ec3e089':
       'https://cloud.tencent.com/document/product/301/106125');
     case 'authKey':if(login?.connected&&typeof b.key==='string'&&b.key.length<8192)login.send({type:'key',data:b.key});return;
     case 'authClose':endLogin();return;
-    case 'cancelCloudSave':cloud.cancelSave();return;
+    case 'cancelCloudSave':cloud.cancelSave(b.profileId);return;
     case 'answer':if(active?.question?.id===b.token&&active.proc.connected){active.question=null;active.proc.send({type:'reply',id:b.token,value:String(b.value||'')});}return;
     case 'stop':stop();return;
     case 'cancelMaterials':cancelMaterials();return;
     case 'review':{
       const meta=ws.metaFor(dir);
       ws.ensure(identity({job:['probe','check','calibrate'].includes(b.mode)?meta.job:b.job,settings:b.settings})===identity({job:meta.job,settings:{...require('../engine/scoring.js').defaults,trialCount:10,...meta.settings}}),'当前设置与已保存的细则不一致，请重新核对。');
-      return identity({id:meta.id,mode:b.mode,stamp:fingerprint(meta),proposal:b.proposal});
+      return approval(meta,b.mode,b.proposal);
     }
   }
   ws.ensure(!active&&!changing,'当前任务进行中，请稍候。');
+  ws.ensure(!readingPeers||op==='save','正在读取同组进度，请稍候。');
   changing=true;
   try{
     switch(op){
+      case 'exportJob':case 'importJob':case 'promoteJob':{
+        ws.ensure(!businessBusy(),'请先结束当前任务，再迁移作业。');
+        const filters=[{name:'作业备份包 (.autograde.zip)',extensions:['zip']}];
+        if(op==='exportJob'){
+          const {exam,question}=ws.metaFor(dir).job;
+          const name=(exam+'-'+question).replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').slice(0,120);
+          const res=await dialog.showSaveDialog(main,{title:'导出备份包',defaultPath:name+'.autograde.zip',filters,showOverwriteConfirmation:true});
+          if(res.canceled)return;
+          ws.ensure(/\.zip$/i.test(res.filePath),'请使用 .autograde.zip 扩展名。');
+          archive.exportJob(dir,res.filePath);
+          return res.filePath;
+        }
+        if(op==='promoteJob'){
+          const {exam,question}=ws.summary(dir);
+          const res=await dialog.showMessageBox(main,{type:'warning',message:'设为唯一可写主本？',
+            detail:exam+' · '+question+' 题。原主本将变为只读。两份记录不会合并，在线作业需要重新核对提交。',
+            buttons:['取消','设为主本'],cancelId:0,defaultId:0});
+          if(res.response!==1)return;
+          archive.promoteJob(dir);
+          return snapshot(dir);
+        }
+        const res=await dialog.showOpenDialog(main,{title:'导入作业包',properties:['openFile'],filters});
+        if(res.canceled)return;
+        const file=res.filePaths[0],preview=archive.inspectArchive(file,root);
+        const {exam,question,checked,progress,conflict,pendingCount,teacherPending}=preview;
+        ws.ensure(conflict!=='identical','已有相同作业，无需重复导入。');
+        const detail=[exam+' · 第 '+question+' 题','本机已核对 '+checked+' 份'+(progress?'，已阅 '+progress.count+' / '+progress.total+' 份':''),
+          conflict?'同题作业的进度或内容不同，将导入为只读复查副本。':'将新建独立作业，保留原有记录。',
+          pendingCount||teacherPending?'仍有待核提交或改分。请先核对，不能领新卷。':'',
+          '仅导入可信来源的作业包。'].filter(Boolean).join('\n');
+        const answer=await dialog.showMessageBox(main,{message:'确认导入作业包？',detail,buttons:['取消',conflict?'导入只读副本':'导入作业'],cancelId:0,defaultId:0});
+        if(answer.response!==1)return;
+        return snapshot(archive.importJob(file,root,{preview}).dir);
+      }
+      case 'autoSwitch':return ws.autoSwitchPreference(app.getPath('userData'),b.enabled);
+      case 'switchCodebuddy':
+        ws.ensure(!businessBusy()&&Object.keys(b).length===1&&typeof b.profileId==='string','请结束当前操作后选择已保存的账号。');
+        await accounts.change('switch',{profileId:b.profileId});
+        send('usageChanged');
+        return accounts.status(usage);
+      case 'accountChange':case 'resumeAccount':case 'testProfile':{
+        ws.ensure(!login&&!chat&&!preparation,'请等当前登录或模型请求结束。');
+        if(op==='testProfile')return await testProfile(b.profileId,b.id);
+        if(op==='accountChange'){
+          await accounts.change(b.action,b);
+          return panel(b.id);
+        }
+        ws.ensure(resume&&resume.id===b.id&&resume.token===b.token,'请重新确认续批范围。');
+        await resumeWith(dir,resume,b.profileId,new Set());
+        return panel(b.id);
+      }
+      case 'reviewed':return ws.markReviewed(dir,b.paperId,b.value);
+      case 'cleanLogs':return ws.cleanLogs(list().map(job=>resolveDir(job.id)));
       case 'parseReference':return await prepareMaterials('parse',b);
       case 'generateRubric':{
         const data=ws.metaFor(dir);
         ws.ensure(data.kind==='istudyway'&&data.binding&&data.binding===b.binding&&b.allowed===true,'请关联本题并确认使用所选材料。');
-        const snapshot=ws.snapshot(dir);
+        const snapshot=ws.snapshot(dir,accounts.view().serviceRoute);
         ws.ensure(!snapshot.rows.length&&!snapshot.pendingCount&&!snapshot.audit&&!snapshot.revision,'已有正式批阅记录，请在原细则中使用变更回评。');
         const stamp=fingerprint(data);
         const result=await prepareMaterials('generate',{dir,stamp,input:b.input});
@@ -296,9 +531,13 @@ async function call(op,b){
       case 'create':{
         ws.ensure(['local','istudyway','demo'].includes(b.kind),'未知作业类型。');
         const d=b.kind==='demo'?demo.create(root):ws.init(root,b.kind);
-        return ws.snapshot(d);
+        return snapshot(d);
       }
-      case 'save':ws.saveJob(dir,b.job,b.settings,b.final);return ws.snapshot(dir);
+      case 'save':{
+        const proposed=[b.job,b.settings];
+        ws.ensure(JSON.stringify(proposed)===JSON.stringify(safe(proposed)),'作业中含有疑似密钥，请移除后再保存。');
+        ws.saveJob(dir,b.job,b.settings,b.final);return snapshot(dir);
+      }
       case 'importRubric':{
         const res=await dialog.showOpenDialog(main,{properties:['openFile'],filters:[{name:'评分细则',extensions:['json']}]});
         if(res.canceled)return null;
@@ -316,34 +555,81 @@ async function call(op,b){
         }
         ws.ensure(paths?.length,'请先选择 PNG 或 JPG 答卷图片。');
         const d=dir||ws.init(root,'local');
-        await ws.addPapers(d,paths);return ws.snapshot(d);
+        await ws.addPapers(d,paths);return snapshot(d);
       }
-      case 'remove':ws.removePaper(dir,b.file);return ws.snapshot(dir);
+      case 'remove':ws.removePaper(dir,b.file);return snapshot(dir);
       case 'trash':{
         const m=ws.summary(dir);
         const res=await dialog.showMessageBox(main,{type:'warning',message:'移至废纸篓或回收站？',detail:m.exam+' 的作业副本、细则和本地记录都会移走，原始文件与平台成绩保持不变。',buttons:['取消','移走作业'],cancelId:0,defaultId:0});
         if(res.response===1){await shell.trashItem(dir);return true;}return false;
       }
       case 'auth':auth(b.engine,b.terminal===true,b.switching===true);return;
+      case 'switchCloudProfile':
+        ws.ensure(Object.keys(b).length===1&&typeof b.profileId==='string','请选择已保存的教师档案。');
+        return await cloud.change('switch',b);
+      case 'createCloudProfile':return await cloud.change('create',b);
+      case 'renameCloudProfile':return await cloud.change('rename',b);
+      case 'removeCloudProfile':return await cloud.change('remove',b);
       case 'saveCloudAccount':await cloud.saveAccount(b);return;
-      case 'forgetCloudAccount':cloud.forgetAccount();return;
-      case 'clearCloud':await cloud.clear();return;
-      case 'cloudList':return cloud.readList();
-      case 'capture':return capture(dir);
-      case 'history':return cloudHistory(dir);
+      case 'forgetCloudAccount':cloud.forgetAccount(b.profileId);return;
+      case 'clearCloud':return await cloud.change('clear',b);
+      case 'cloudList':return await cloud.readList();
+      case 'capture':
+        ws.ensure(!b.profileId||b.profileId===cloud.state().profileId,'教师档案已切换，请重新关联题目。');
+        return await capture(dir);
+      case 'history':return await cloudHistory(dir);
       case 'fetchImage':{
-        const {binding,scope,job:{question,block,maxScore,step}}=ws.metaFor(dir);
-        ws.ensure(binding&&/^[0-9a-f]{64}$/.test(b.paper),'请选择一份已阅答卷。');
-        const resp=await cloud.page('fetchImage',{binding,scope,id:b.paper,target:{question,block,maxScore,step}});
+        const meta=ws.metaFor(dir);
+        ws.ensure(meta.binding&&/^[0-9a-f]{64}$/.test(b.paper),'请选择一份已阅答卷。');
+        const paper=await lockPaper(dir,meta);
+        const resp=await paper.page('fetchImage',{id:b.paper});
         return resp.pngs;
       }
-      case 'start':run(dir,b.mode,b.ok,b.review,b.proposal);return;
+      case 'start':{
+        const proposal=b.mode==='teacher'&&b.paperId!==undefined?{paperId:b.paperId,score:b.score,phrase:b.phrase}:b.proposal;
+        if(b.mode==='teacher'&&proposal){
+          const s=snapshot(dir);
+          ws.ensure(!preparation&&!chat&&s.count>0&&s.count<=s.total&&!s.pendingCount&&!s.revision&&!s.teacherPending,'请等任务结束并核对提交后再改分。');
+          const r=s.rows.find(r=>r.id===proposal.paperId);
+          ws.ensure(r,'缺少本机正式记录，请前往平台人工处理。');
+          ws.ensure(proposal.phrase===require('../engine/review.js').phrase(r.score,proposal.score),'原分或新分已变化，请重新确认。');
+        }
+        const meta=ws.metaFor(dir);
+        const paper=meta.kind==='istudyway'&&!['check','probe','calibrate'].includes(b.mode)?await lockPaper(dir,meta):null;
+        run(dir,b.mode,b.ok,b.review,proposal,paper);return;
+      }
       default:throw Error('不支持的操作。');
     }
   }finally{changing=false;}
 }
-function start(){
-  root=path.join(app.getPath('userData'),'jobs');ws.mkdir(root);
+function setResident(enabled,persist=true){
+  const created=enabled&&!tray;
+  if(created){
+    const icon=nativeImage.createFromPath(path.join(__dirname,'ui/assets/school-crest.png'));
+    if(icon.isEmpty())throw Error('无法加载托盘图标。');
+    tray=new Tray(icon.resize({width:isMac?18:24}));
+    tray.setToolTip('自动阅卷');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      {label:'显示主窗口',click:toFront},
+      {label:'查看阅卷进度',click:()=>{cloud.hide();toFront();send('showProgress');}},
+      {type:'separator'},{label:'彻底退出',click:()=>app.quit()}
+    ]));
+    tray.on('click',toFront);
+  }
+  try{
+    if(persist)ws.residentPreference(app.getPath('userData'),enabled);
+    resident=enabled;
+  }finally{
+    if(!resident){tray?.destroy();tray=null;}
+  }
+  return resident;
+}
+async function start(){
+  const home=app.getPath('userData');
+  root=path.join(home,'jobs');ws.mkdir(root);
+  accounts=require('./codebuddy-accounts.cjs').accountStore(home,safeStorage);
+  await accounts.load().catch(()=>{}); // Locked vault is visible and blocks CodeBuddy launches only.
+  usage=require('../orchestrator/usage-ledger.cjs').ledger(home,()=>send('notice','用量账本读写失败，统计可能不完整。'));
   if(!isMac)app.setAppUserModelId('cn.yusheng.autograding');
   main=new BrowserWindow({width:1360,height:910,minWidth:960,minHeight:675,title:'自动阅卷',icon:cloud.windowIcon,show:false,backgroundColor:'#eaf1f6',autoHideMenuBar:true,
     titleBarStyle:isMac?'hiddenInset':'default',trafficLightPosition:isMac?{x:24,y:40}:undefined,
@@ -353,9 +639,16 @@ function start(){
   main.webContents.session.setPermissionRequestHandler((w,p,cb)=>cb(false));
   ipcMain.handle('desk',async(e,op,b={})=>{
     if(e.sender!==main.webContents||e.senderFrame!==main.webContents.mainFrame)throw Error('无权访问。');
-    try{return {value:await call(op,b)}} catch(err){return {error:err.message};}
+    try{return {value:safe(await call(op,b))}} catch(err){return {error:redact(accounts.mask(err.message))};}
   });
-  cloud.register(send,captureNow=>{toFront();if(captureNow)send('capture')},()=>!!active||!!preparation||!!login,main);
+  cloud.register(send,captureNow=>{toFront();if(captureNow)send('capture',cloud.state().profileId)},businessBusy,main,matchLegacy);
+  let bridge;
+  try{
+    bridge=await require('./agent-bridge.cjs').start({version,cloud,call:async(...args)=>safe(await call(...args)),status:()=>({active:activeStatus(),lastFinished})});
+  }catch{
+    main.once('ready-to-show',()=>send('notice','本机控台未开启，请检查路径及权限。'));
+  }
+  app.once('will-quit',()=>bridge?.close());
   Menu.setApplicationMenu(Menu.buildFromTemplate([...(isMac?[{role:'appMenu'}]:[]),
     {label:'文件',submenu:[{label:'返回刚才的页面',accelerator:'CmdOrCtrl+1',click:()=>{if(main.isFullScreen())main.setFullScreen(false);cloud.hide();toFront();}},{label:'智慧教育云',accelerator:'CmdOrCtrl+2',click:()=>{if(!login&&!preparation)send('showCloud');}},{type:'separator'},{role:'close',label:'关闭窗口'}]},
     {label:'编辑',submenu:['undo','redo','cut','copy','paste','selectAll'].map(role=>({role}))},
@@ -365,17 +658,24 @@ function start(){
   main.on('app-command',(_,key)=>{if(key==='browser-backward'||key==='browser-forward')send('navigateHistory',key==='browser-forward'?'forward':'back');});
   main.on('swipe',(_,dir)=>{if(dir==='left'||dir==='right')send('navigateHistory',dir==='right'?'forward':'back');});
   main.once('ready-to-show',()=>{main.show();cloud.restore()});
+  try{if(ws.residentPreference(home))setResident(true,false);}
+  catch{main.once('ready-to-show',()=>send('notice','托盘未能启动，本次关闭窗口将退出。'));}
+  app.on('activate',()=>{if(!main.isDestroyed())toFront();});
+  app.on('before-quit',()=>{quitting=true;});
+  app.once('will-quit',()=>{tray?.destroy();usage.flush();});
   let closing=false,flushed=false;
   main.on('close',async e=>{
     if(flushed)return;
+    if(resident&&!quitting){e.preventDefault();main.hide();return;}
     if(closing){e.preventDefault();return;}
     if(active||preparation){
       e.preventDefault();if(inDialog)return;inDialog=true;
       const res=await dialog.showMessageBox(main,{message:'任务仍在进行',detail:preparation?'中止材料处理将丢弃本次生成结果。':'停止后请核对已经发出的提交。',buttons:['继续运行','停止并退出'],cancelId:0,defaultId:0});
-      inDialog=false;if(res.response===1){quitting=true;if(active)stop();else if(preparation)cancelMaterials();else app.quit();}
+      inDialog=false;if(res.response!==1)quitting=false;
+      if(res.response===1){quitting=true;if(active)stop();else if(preparation)cancelMaterials();else app.quit();}
     }else{
-      e.preventDefault();closing=true;cancelChat();endLogin();cloud.cancelSave();
-      await Promise.race([cloud.flush(),new Promise(resolve=>setTimeout(resolve,1500))]);
+      e.preventDefault();closing=true;bridge?.close();cancelChat();endLogin();cloud.cancelSave();
+      usage.flush();await cloud.flush();
       cloud.close();flushed=true;if(!main.isDestroyed())main.close();
     }
   });

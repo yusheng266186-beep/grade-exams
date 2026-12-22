@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const scoring = require('./scoring.js');
 
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const validText = x => typeof x === 'string' && x.trim().length > 0 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(x);
@@ -52,6 +53,27 @@ function draft(dir, info) {
   const file = path.resolve(dir, '../job.json');
   const job = load(file);
   if (info.jobHash !== identity(job)) throw Error('任务文件已修改，请重新启动并确认版本');
+  return buildPolicy(dir, info, file, job);
+}
+
+// Only active, verified batches can pin a question to its original scale.
+function resolveRuleScale(dir, {scope,binding}, maxScore) {
+  if (!scoring.highScale(maxScore) || ![scope,binding].every(id=>/^[a-f0-9]{64}$/.test(id))) return maxScore;
+  const file = path.join(dir, scope + '.json');
+  if (!fs.existsSync(file)) return maxScore;
+  const records = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const policies = new Set(records.filter(b => b.state === '已核对' && b.binding === binding).map(b => b.policy));
+  for (const id of policies) {
+    if (!/^[a-f0-9]{64}$/.test(id)) continue;
+    const receipt = path.join(dir, id + '-confirmed.json');
+    if (!fs.existsSync(receipt)) continue;
+    const old = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+    if (old.id === id && old.scope === scope && old.binding === binding && old.maxScore === maxScore && old.adaptive !== true) return null;
+  }
+  return maxScore;
+}
+
+function buildPolicy(dir, info, file, job) {
   const { exam, question, block, maxScore, step, criteria, prompt, answer, notes, source } = job;
   const { model = null, effort = null } = info.scoring || {};
   const limits = criteria.map(x => x.points);
@@ -63,21 +85,28 @@ function draft(dir, info) {
     ...criteria.map((x, i) => i + 1 + '. ' + x.key + '　' + x.points + ' 分　' + x.rule),
     notes || '',
   ].join('\n');
-  const scoring = require('./scoring.js');
   const mergeMode = scoring.mode(info.mergeMode || 'balanced');
   const sentinelMode = info.sentinelMode || 'third';
   const auditRate = info.auditRate || 0.25;
   const formalRate = info.formalRate ?? auditRate;
-  const mergeDesc = mergeMode === 'high' ? '两评分差 ≤ 2 分取高分，否则三评' : '两评分差 ≤ 1 分取高分，1 < 分差 ≤ 2 取均值，> 2 分三评';
-  const sentinelDesc = sentinelMode === 'third' ? '单分项差 ≥ 2 触发三评' : '单分项差 ≥ 2 标黄进必查';
+  const receipt = path.join(dir, info.scope + '-approval.json');
+  const scale = resolveRuleScale(dir, info, maxScore);
+  const th = scoring.questionThresholds(scale, limits);
+  const { thirdGap, balancedHighGap } = th;
+  const mergeDesc = mergeMode === 'high' ? '两评分差 ≤ ' + thirdGap + ' 分取高分，否则三评'
+    : '两评分差 ≤ ' + balancedHighGap + ' 分取高分，' + balancedHighGap + ' < 分差 ≤ ' + thirdGap + ' 取均值，> ' + thirdGap + ' 分三评';
+  const itemRule = th.highScale ? scoring.itemText(th, limits, '单分项差 ≥ ') : '单分项差 ≥ ' + th.itemGap;
+  const sentinelDesc = itemRule + (sentinelMode === 'third' ? ' 触发三评' : ' 标黄进必查');
+  const auditDesc = '原分与抽查分相差超过 ' + thirdGap + ' 分或' + scoring.itemText(th, limits) + '时交教师。';
   const rules = typeof mergeMode==='object'
-    ? '空白记零。'+scoring.describe(mergeMode, step)+' '+sentinelDesc+'。三个分数间隔相同时交给老师。抽查比例 '+Math.round(formalRate*100)+'%。'
+    ? '空白记零。'+scoring.describe(mergeMode, step, scale)+' '+sentinelDesc+'。三个分数间隔相同时交给老师。抽查比例 '+Math.round(formalRate*100)+'%。'
     : '空白记零。' + mergeDesc + '（' + sentinelDesc + '）。三评最近一对取平均，向上取至 ' + step +
     ' 分整数倍，等距交教师。抽查比例 ' + Math.round(formalRate * 100) +
-    '%（正批同口径一二三评，超时卷单卷放宽重评），分差超过 2 分交教师。';
+    '%（正批同口径一二三评，超时卷单卷放宽重评），分差超过 ' + thirdGap + ' 分交教师。';
   const { scope, binding } = info;
   const engine = info.scoring?.engine;
   const id = hash(JSON.stringify({ scope, binding, job, rules, model, effort, engine, ...(typeof mergeMode==='object'?{mergeMode}:{}) }));
+  const rubricId = identity({ scope, binding, job, rules, model, effort, ...(typeof mergeMode==='object'?{mergeMode}:{}) });
   return {
     file,
     text,
@@ -87,23 +116,47 @@ function draft(dir, info) {
     question,
     source,
     rules: info.auditOptions
-      ? '批阅给分规则　'+scoring.describe(mergeMode,step)+' 抽查 '+Math.round(auditRate*100)+'%。抽查给分规则　'+scoring.describe(info.auditOptions.mergeMode,step)
+      ? '批阅给分规则　'+scoring.describe(mergeMode,step,scale)+' 抽查 '+Math.round(auditRate*100)+'%。抽查给分规则　'+scoring.describe(info.auditOptions.mergeMode,step,scale)
+        + (th.highScale ? auditDesc : '')
       : rules,
     ...(info.auditOptions?{formalRate,auditOptions:info.auditOptions}:{}),
     mergeMode, sentinelMode, auditRate,
-    id,
-    receipt: path.join(dir, scope + '-approval.json'),
+    id, rubricId,
+    receipt,
+    ...(scoring.highScale(maxScore) ? { adaptive: scale !== null } : {}),
     scope,
     binding,
     engine,
+    // Route is checked on approval and trial reuse, independent of the academic rules.
+    ...(engine==='codebuddy'||info.scoring?.serviceRoute?{serviceRoute:info.scoring.serviceRoute||'internal'}:{}),
     model,
     effort,
   };
 }
 
+function sameRubric(dir, oldPolicyId, current) {
+  if (oldPolicyId === current.id) return true;
+  if (typeof oldPolicyId !== 'string' || !/^[a-f0-9]{64}$/.test(oldPolicyId)) return false;
+  try {
+    const old = JSON.parse(fs.readFileSync(path.join(dir, oldPolicyId + '-confirmed.json'), 'utf8'));
+    if (old.id !== oldPolicyId || old.engine === current.engine ||
+        ![old.engine, current.engine].every(e => ['doubao', 'codebuddy'].includes(e))) return false;
+    // Legacy receipts omit job and can display different audit rules. Prove the
+    // current job reproduces the old engine-bound ID before comparing rubrics.
+    const file = path.resolve(dir, '../job.json');
+    const rebuilt = buildPolicy(dir, { ...old, scoring: old }, file, load(file));
+    return rebuilt.id === oldPolicyId && rebuilt.rubricId === current.rubricId &&
+      old.rules === rebuilt.rules && old.text === rebuilt.text &&
+      (old.rubricId === undefined || old.rubricId === rebuilt.rubricId);
+  } catch {
+    return false;
+  }
+}
+
 function approved(dir, info) {
   const a = draft(dir, info);
-  if (!fs.existsSync(a.receipt) || JSON.parse(fs.readFileSync(a.receipt, 'utf8')).id !== a.id) {
+  const receipt=fs.existsSync(a.receipt)&&JSON.parse(fs.readFileSync(a.receipt,'utf8'));
+  if (receipt.id !== a.id || (receipt.serviceRoute||'internal')!==(a.serviceRoute||'internal')) {
     throw Error('尚未确认当前任务和细则。输入 S 查看和确认。');
   }
   return a;
@@ -111,7 +164,9 @@ function approved(dir, info) {
 
 async function confirm(dir, info, input) {
   const a = draft(dir, info);
-  console.log('\n' + a.text + '\n' + a.rules + '\n' + a.file + '\n来源 ' + a.source + '　任务 ' + a.binding.slice(0, 10) + '　' + (a.model || '待阅卷人指定模型') + ' / ' + (a.effort || '待阅卷人指定思考程度'));
+  // Timing is informational. Keep the original rules string for receipt IDs.
+  const summary = a.rules.replace('超时卷单卷放宽重评', '抽查与回评每路独立计时');
+  console.log('\n' + a.text + '\n' + summary + '\n' + a.file + '\n来源 ' + a.source + '　任务 ' + a.binding.slice(0, 10) + '　' + (a.model || '待阅卷人指定模型') + ' / ' + (a.effort || '待阅卷人指定思考程度'));
   console.log('请先核对最终版本。回车取消。确认不会自动评分或提交。');
   const phrase = '确认 ' + a.id.slice(0, 8);
   if ((await input.question('教师确认请输入「' + phrase + '」 > ')).trim() !== phrase) return false;
@@ -124,4 +179,4 @@ async function confirm(dir, info, input) {
   return true;
 }
 
-module.exports = { hash, identity, load, approved, confirm, draft };
+module.exports = { hash, identity, load, approved, confirm, draft, sameRubric, resolveRuleScale };

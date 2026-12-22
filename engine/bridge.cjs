@@ -57,6 +57,11 @@ async function request(channel, dir, signal, body) {
   const tmp = path.join(dir, 'request.tmp');
   signal.throwIfAborted();
   const probe = body.operation === 'probe';
+  if (body.operation === 'score') {
+    const phase = body.phase ?? (body.trial ? 'trial' : 'formal');
+    if (!['formal', 'trial', 'audit', 'revision'].includes(phase)) throw Error('评分阶段无效');
+    body = { ...body, phase, trial: phase === 'trial' };
+  }
   const reply = {
     file: 'result.json',
     instructions:
@@ -92,11 +97,15 @@ async function request(channel, dir, signal, body) {
   } catch {
     throw Object.assign(Error('评分回执不是有效 JSON'), { empty: true });
   }
+  if (r?.ticket !== ticket) throw Error('评分任务编号不匹配');
   if (r?.ok === false) {
-    throw Object.assign(Error(r.error || '独立评分任务执行失败'), { empty: Boolean(r.retryable), retryable: Boolean(r.retryable), rateLimited: Boolean(r.rateLimited), timedOut: r.timedOut === true });
+    throw Object.assign(Error(r.error || '独立评分任务执行失败'), { reason: r.reason, resetAt:r.resetAt, quota:r.quota, empty: Boolean(r.retryable), retryable: Boolean(r.retryable), rateLimited: Boolean(r.rateLimited), timedOut: r.timedOut === true });
   }
-  if (r?.session === reply.example.session || r?.engine === reply.example.engine || r?.ticket !== ticket || r.isolated !== true || !label(r.session) || !label(r.engine)) {
+  if (r?.session === reply.example.session || r?.engine === reply.example.engine || r.isolated !== true || !label(r.session) || !label(r.engine)) {
     throw Error('评分任务编号、独立性声明、会话代号或评分来源不完整');
+  }
+  if (!probe && channel.reportedEngine && r.engine !== channel.reportedEngine) {
+    throw Error('实际评分来源与通道验证时不符');
   }
   if (!body.model || !body.effort || body.model !== r.model || body.effort !== r.effort) {
     throw Error('实际声明的模型或思考强度与指定条件不符');
@@ -130,15 +139,15 @@ function record(file, r, fields) {
   known.add(session);
 }
 
-async function connect(channel, base, signal) {
+async function connect(channel, base, signal, lanes = 2) {
   const root = path.join(base, 'exchange');
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const controller = new AbortController();
-  const until = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(90000)]);
-  const tasks = [1, 2].map(async () => {
+  const until = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(lanes === 1 ? 105000 : 90000)]);
+  const probe = async () => {
     const dir = fs.mkdtempSync(path.join(root, 'packet-'));
     try {
-      const r = await request(channel, dir, until, {
+      const r = await request(channel, dir, AbortSignal.any([until, AbortSignal.timeout(50000)]), {
         operation: 'probe',
         model: channel.model,
         effort: channel.effort,
@@ -146,14 +155,19 @@ async function connect(channel, base, signal) {
         prompt: '确认能使用指定模型和思考程度独立看图。如实返回实际配置的 model 和 effort，不可自行替换。仅测试通信。',
       });
       if (r.vision !== true) throw Error('没有图像判读能力声明');
-      return r.session;
+      return { session: r.session, engine: r.engine };
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
+  };
+  const tasks = [probe()];
   try {
+    if (lanes === 1) await tasks[0];
+    tasks.push(probe());
     const [a, b] = await Promise.all(tasks);
-    if (a === b) throw Error('两个通道复用同一评分会话');
+    if (a.session === b.session) throw Error('两个通道复用同一评分会话');
+    if (a.engine !== b.engine) throw Error('两个通道的评分来源不同');
+    channel.reportedEngine = a.engine;
     console.log('双通道通信通过。识图能力和隔离情况由接手方声明。');
   } finally {
     controller.abort();

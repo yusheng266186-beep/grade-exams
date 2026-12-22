@@ -2,13 +2,35 @@
 // Ledger persistence, batch sizing, status inspection, and unconfirmed batch voiding.
 const fs = require('node:fs');
 const path = require('node:path');
-const { hash, load, identity } = require('./policy.cjs');
+const { hash, load, identity, sameRubric } = require('./policy.cjs');
 
 const json = f => JSON.parse(fs.readFileSync(f, 'utf8'));
 const pending = b => ['已发起待核', '进度更新待核'].includes(b.state);
 const done = b => b.state === '已核对';
 const keyOf = marks => hash(JSON.stringify(marks.map(({ id, score }) => ({ id, score })).sort((x, y) => x.id.localeCompare(y.id))));
 
+// Never overwrite the model's plan or result. Old audit decisions remain readable in place.
+function effectiveTeacher(plan, auditRow) {
+  return plan?.teacher ?? auditRow?.teacher ?? null;
+}
+function effectiveScore(plan, auditRow) {
+  const t = effectiveTeacher(plan, auditRow);
+  return t?.pending === true ? t.old ?? plan.score : t?.score ?? plan.score;
+}
+function mergedAudit(audit, records) {
+  if (!audit) return null;
+  const index = new Map(records.filter(done).flatMap(b => b.plan.map(p => [p.id, p])));
+  return { ...audit, rows: audit.rows.map(r => {
+    const teacher = effectiveTeacher(index.get(r.id), r);
+    if (!teacher) return r;
+    // Older T clients replaced the audit conclusion with a receipt. Derive its
+    // display from the ledger so a later change cannot leave a stale score.
+    const status = /^教师(?:已)?核定/.test(r.status)
+      ? teacher.pending ? '教师已核定，待查回' : '教师核定 ' + teacher.score + ' 分，已查回'
+      : r.status;
+    return { ...r, status, teacher };
+  }) };
+}
 function save(file, data) {
   const tmp = file + '.new';
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flush: true });
@@ -30,9 +52,9 @@ function ledger(dir, scope) {
 
 function legacy(dir, info, records, policy) {
   const file = path.join(dir, info.scope + '-remark.json');
-  const old = records.filter(b => done(b) && b.policy === policy.id && b.jobHash !== info.jobHash);
+  const old = records.filter(b => done(b) && b.jobHash !== info.jobHash && sameRubric(dir, b.policy, policy));
   const receipt = fs.existsSync(file) ? json(file) : null;
-  const items = receipt?.policy === policy.id ? receipt.items : [];
+  const items = receipt && sameRubric(dir, receipt.policy, policy) ? receipt.items : [];
   const byId = new Map(items.map(x => [x.id, x]));
   if (old.length) {
     const plans = old.flatMap(b => b.plan);
@@ -73,11 +95,13 @@ function status(dir, log = console.log) {
     const wait = batches.filter(pending);
     const voided = batches.filter(b => b.state === '已作废');
     const approval = path.join(dir, scope + '-approval.json');
-    const current = fs.existsSync(approval) ? json(approval).id : null;
-    const oldPolicy = current ? checked.filter(b => b.policy !== current).reduce((n, b) => n + b.plan.length, 0) : 0;
+    const current = fs.existsSync(approval) ? json(approval) : null;
+    const oldPolicy = current ? checked.filter(b => !sameRubric(dir, b.policy, current)).reduce((n, b) => n + b.plan.length, 0) : 0;
     const rev = fs.existsSync(path.join(dir, scope + '-revision.json'));
     const auditFile = path.join(dir, scope + '-audit.json');
-    const aud = fs.existsSync(auditFile) ? json(auditFile) : null;
+    const aud = fs.existsSync(auditFile) ? mergedAudit(json(auditFile), batches) : null;
+    const reviews = new Map(aud?.rows.map(x => [x.id,x]));
+    if (plans.some(p => effectiveTeacher(p, reviews.get(p.id))?.pending)) log('教师改分待查回，输入 T 仅核对，不会重交。');
     log('任务 ' + scope.slice(0, 10) + '　已核对 ' + plans.length + ' 份（' + checked.length + ' 批）　待核 ' + wait.length + ' 批　作废 ' + voided.length + ' 批');
     if (oldPolicy) log('有 ' + oldPolicy + ' 份使用旧细则，需用 M 复评。');
     if (rev) log('存在未完成的细则变更回评，输入 M 继续。');
@@ -140,4 +164,18 @@ async function voidBatch({ page, dir, input, log = console.log }) {
   log('已记录作废原因，未向平台提交或删除成绩。');
 }
 
-module.exports = { ledger, pending, done, keyOf, save, legacy, status, nextSize, target, voidBatch };
+// A legacy prefix may belong to another OS. Only the leaf is portable.
+function imagePath(folder, value) {
+  const name = path.posix.basename(value.replaceAll('\\', '/'));
+  if (!/^[^<>:"|?*\x00-\x1f/]+\.(png|jpe?g)$/i.test(name)) throw Error('原图路径无效。');
+  return folder + '/' + name.normalize('NFC');
+}
+function normalizeImages(rows, calibration = false) {
+  const folder = calibration ? 'calibration' : 'records/audit-review';
+  const key = calibration ? 'file' : 'savedImage';
+  for (const row of rows) {
+    if (row[key]) row[key] = imagePath(folder, row[key]);
+    if (row[key+'s']) row[key+'s'] = row[key+'s'].map(f => imagePath(folder, f));
+  }
+}
+module.exports = { imagePath, normalizeImages, effectiveScore, effectiveTeacher, mergedAudit, ledger, pending, done, keyOf, save, legacy, status, nextSize, target, voidBatch };

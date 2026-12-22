@@ -1,10 +1,11 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),crypto=require('node:crypto');
 const {acquireLock,runCalibrate}=require('../grade.cjs');
-const {load,identity,draft,confirm,approved}=require('../engine/policy.cjs');
+const {load,identity,draft,confirm,approved,sameRubric}=require('../engine/policy.cjs');
 const {detect,connect}=require('../engine/bridge.cjs');
+const scoring=require('../engine/scoring.js');
 const {modelAgent}=require('../engine/grading.cjs');
-const {run}=require('../engine/runner.cjs');
+const {run,MAX_CONSECUTIVE_TIMEOUTS}=require('../engine/runner.cjs');
 const {revise,teacher}=require('../engine/post-actions.cjs');
 const {voidBatch}=require('../engine/records.cjs');
 const localSource=require('../engine/local-source.cjs');
@@ -14,16 +15,22 @@ const {resolveModelCliId}=require('../orchestrator/config.cjs');
 const {cmdCheckEnv,cmdProbeConcurrency}=require('../orchestrator/diagnostics.cjs');
 const ws=require('./workspace.cjs'),demo=require('./demo.cjs');
 
+const context=require('../orchestrator/cli-context.cjs');
 const operations=['trial','once','full','audit','verify','revision','teacher','void','recalculate','calibrate','check','probe'];
 const rating=['trial','once','full','audit','revision','recalculate'];
-async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
+async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,score:directScore,phrase},rpc,stop,notify=()=>{}) {
   ws.ensure(operations.includes(mode),'操作无效。');
   const dir=path.join(home,'records');
+  ws.checkTask(home,mode);
   const data=ws.metaFor(home);
   const {settings:original,kind}=data;
-  const cfg=mode==='recalculate'&&proposal?{...original,...require('../engine/scoring.js').normalize(proposal)}:original;
+  const cfg=mode==='recalculate'&&proposal?{...original,...scoring.normalize(proposal)}:original;
   const {engine,model,effort,sentinel:sentinelMode,batch:n,chunk:chunkSize,lanes}=cfg;
-  const mergeMode=require('../engine/scoring.js').mode(cfg);
+  const attribution=context.publicInfo();
+  const serviceRoute=engine==='codebuddy'?attribution.serviceRoute||'internal':undefined;
+  const lookup=mode==='verify'||mode==='teacher'&&ws.snapshot(home).teacherPending;
+  const recovery=lookup||mode==='void';
+  const mergeMode=recovery?undefined:scoring.mode(cfg);
   const sample=kind==='demo', online=kind==='istudyway', diagnostic=['check','probe'].includes(mode);
   ws.ensure(!sample||!['probe','check','revision','recalculate','calibrate'].includes(mode),'体验作业不支持这项操作。');
   if(rating.includes(mode)||diagnostic) {
@@ -48,12 +55,13 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
     return runCalibrate({page:request},{calibrateCount:6},home);
   }
   const file=path.join(home,'job.json'), job=load(file), jobHash=identity(job);
-  ws.ensure(data.validated && jobHash===identity(ws.checkJob(home,data.job)),'作业已更改，请重新核对细则。');
+  // A lookup uses the last confirmed job.json, even with an unfinished editor draft.
+  if(!lookup)ws.ensure(data.validated && jobHash===identity(ws.checkJob(home,data.job)),'作业已更改，请重新核对细则。');
   ws.ensure(online=== (job.source==='istudyway') && (!online || data.binding),'请关联正确的在线题目。');
   const source=online?{page:request}:localSource(dir,job);
   const {question,block,maxScore,step}=job;
   const target={question,block,maxScore,step},owner=crypto.randomUUID();
-  const auditOptions=require('../engine/scoring.js').auditOptions(cfg);
+  const auditOptions=recovery?{}:scoring.auditOptions(cfg);
   const {auditRate}=auditOptions;
   // Existing policy IDs include the original sampling rate. Preserve that
   // input for the ID only. Every audit uses the newly confirmed settings.
@@ -71,10 +79,17 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
     const value=await source.page(op,{...arg,target,owner});
     if((op==='info'||op==='history')&&value.scope){
       ws.ensure(value.scope===ws.currentScope(home,data) && (!online || value.binding===data.binding),'题目或教师已变。');
-      const progress={count:value.count,total:value.total};
+      const {scope,binding,count,total,checksum}=value;
+      const checkpoint={scope,binding,count,total,checksum};
+      if(expectedProgress){
+        ws.ensure(identity(checkpoint)===identity(expectedProgress),'进度已变，请重新核对。');
+        expectedProgress=null;
+      }
+      notify('checkpoint',checkpoint);
+      const progress={count,total};
       ws.update(home,{progress});notify('progress',progress);
     }
-    return {...value,demo:sample,jobHash,step,maxScore,scoring:{engine,model,effort},mergeMode,sentinelMode,auditRate,formalRate,auditOptions};
+    return {...value,demo:sample,jobHash,step,maxScore,scoring:{engine,model,effort,serviceRoute},mergeMode,sentinelMode,auditRate,formalRate,auditOptions};
   };
   const meta=await call('info');
   const page=(op,arg)=>call(op,{...arg,scope:meta.scope,binding:meta.binding});
@@ -85,17 +100,32 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
     return String(answer||'');
   }};
   const activity=require('./task-progress.cjs').taskProgress(mode,notify);
-  const common={dir,page,input,stop,keepTrialImages:online&&mode==='trial',n,chunkSize,mergeMode,sentinelMode,auditRate,auditOptions,activity};
-  if(mode==='verify') return run({...common,limit:-1});
+  const common={dir,page,input,stop,keepTrialImages:online&&mode==='trial',n,lanes,chunkSize,mergeMode,sentinelMode,auditRate,auditOptions,activity,provider:{engine,cliId,serviceRoute}};
+  if(mode==='verify'){
+    await run({...common,limit:-1});
+    if(data.needsVerification)ws.update(home,{needsVerification:false});
+    return;
+  }
   if(mode==='void') return voidBatch(common);
-  if(mode==='teacher') return teacher(common);
+  if(mode==='teacher'){
+    if(paperId!==undefined)proposal={paperId,score:directScore,phrase};
+    if(proposal)ws.ensure(typeof proposal.paperId==='string','请先选择答卷。');
+    return teacher({...common,verifyOnly:lookup,paperId:proposal?.paperId,score:proposal?.score,phrase:proposal?.phrase});
+  }
   const pol=draft(dir,meta);
   const base=path.join(dir,meta.scope);
-  const audit=ws.json(base+'-audit.json');
-  if(audit && mode!=='recalculate' && audit.policy!==pol.id) throw Error('已进入抽查，请恢复开评时的模型、细则和批阅给分规则。');
   const checked=ws.json(base+'.json',[]).filter(x=>x.state==='已核对');
-  if(!['revision','recalculate'].includes(mode)) ws.ensure(!checked.some(b=>b.policy!==pol.id),'评分设置或细则已变，请恢复原设置，或先进行变更回评。');
-  if(mode==='revision')ws.ensure(!audit,'已开始抽查，不能变更细则回评。');
+  const audit=require('../engine/records.cjs').mergedAudit(ws.json(base+'-audit.json'),checked);
+  const decisions=checked.flatMap(b=>b.plan).filter(p=>p.teacher);
+  ws.ensure(!decisions.some(p=>p.teacher.pending)&&!audit?.rows.some(r=>r.teacher?.pending),'老师改分待查回，请先核对提交。');
+  if(['revision','recalculate'].includes(mode))ws.ensure(!decisions.length&&!audit?.rows.some(r=>r.teacher),'已有老师定分，不能重算或回评。');
+  const legacy=checked.some(scoring.singleBatch);
+  if(mode!=='revision')ws.ensure(!legacy,'历史单评成绩须先按新标准重评（revision）。');
+  if(audit && mode!=='recalculate' && !legacy && !sameRubric(dir,audit.policy,pol)) throw Error('已进入抽查，请恢复开评时的模型、细则和批阅给分规则。');
+  if(audit && ['trial','once','full'].includes(mode) && meta.count<meta.total)
+    ws.ensure(audit.totalPool>0 && audit.totalPool<=meta.count && !audit.rows.some(r=>r.teacher&&(!decisions.some(p=>p.id===r.id)||r.teacher.pending)),'抽查记录与当前进度不符，请先核对。');
+  if(!['revision','recalculate'].includes(mode)) ws.ensure(checked.every(b=>sameRubric(dir,b.policy,pol)),'评分设置或细则已变，请恢复原设置，或先进行变更回评。');
+  if(mode==='revision')ws.ensure(!audit||legacy,'已开始抽查，不能变更细则回评。');
   const previous=ws.json(base+'-revision.json');
   if(previous)ws.ensure(mode===(previous.recalculate?'recalculate':'revision')&&pol.id===previous.policy,
     previous.recalculate?'请恢复原设置并点「继续重算」。':'请恢复原设置并点「按新标准重评」。');
@@ -112,12 +142,22 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
   }else{
     const channel=detect({model,effort});
     const logs=path.join(dir,'commander_logs'); ws.mkdir(logs);
+    if(attribution.profileId)channel.attribution=attribution;
     channel.dispatch=(req,signal)=>handleExchangePacket(req,job,engine,model,cliId,effort,logs,60,signal);
     let ready;
-    prepare=()=>ready??=connect(channel,dir,stop);
+    prepare=()=>ready??=connect(channel,dir,stop,lanes);
+    // All packets in this worker use the same account. Stop queued and
+    // running siblings as soon as an authenticated reply rejects it.
+    const account=new AbortController();
     score=async(role,rows,signal,policy,opts)=>{
-      await prepare();signal.throwIfAborted();
-      return modelAgent(channel,signal,policy,base+'-models.jsonl')(role,rows,opts);
+      await prepare();
+      const until=AbortSignal.any([signal,account.signal]);
+      until.throwIfAborted();
+      try{return await modelAgent(channel,until,policy,base+'-models.jsonl')(role,rows,opts);}
+      catch(error){
+        if(error.reason==='authFailed')account.abort(error);
+        throw error;
+      }
     };
   }
   if(mode==='revision') return revise({...common,score,prepare});
@@ -125,15 +165,18 @@ async function execute({dir:home,mode,ack,proposal},rpc,stop,notify=()=>{}) {
   // Do not claim a second wave of papers while the platform clock is running.
   const cap=online&&['trial','once','full'].includes(mode)?require('./ui/advice.js').batchSize(cfg):n;
   if(cap<n)console.log('为避免排队超时，本次每批最多领 '+cap+' 份。');
-  const pilot=sample?null:require('../engine/pilot.cjs').config({...cfg,cliId});
+  const pilot=sample?null:require('../engine/pilot.cjs').config({...cfg,cliId,serviceRoute});
   const sessionState={n:cap,consecutiveTimeouts:0,trialImages:new Set()};
-  for(let attempt=0;;attempt++){
+  for(;;){
     try{
       await run({...common,score,prepare,pilot,...limits,auditAtLimit:mode==='full'&&cfg.limit!=='all'&&cfg.auditAtLimit===true,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
       return;
     } catch(e){
-      if(mode!=='full'||e.code!=='RATING_TIMEOUT'||stop.aborted||attempt>=1)throw e;
-      console.log('本批评分超时，未提交。3 秒后核对进度并重试（'+(attempt+1)+'/1）。');
+      const streak=e.consecutiveTimeouts;
+      if(mode!=='full'||e.code!=='RATING_TIMEOUT'||stop.aborted||!Number.isInteger(streak)||streak<1)throw e;
+      if(streak>=MAX_CONSECUTIVE_TIMEOUTS)
+        throw Error('同一进度连续 '+streak+' 次评分超时，已停止。本批未提交，请核对进度后再继续。',{cause:e});
+      console.log('本批评分超时，未提交。3 秒后核对进度并重试（'+streak+'/'+(MAX_CONSECUTIVE_TIMEOUTS-1)+'）。');
       await require('node:timers/promises').setTimeout(3000,null,{signal:stop});
     }
   }
@@ -160,13 +203,30 @@ if(require.main===module){
       clearTimeout(p.timer);queue.delete(msg.id);
       return msg.error?p.reject(Error(msg.error)):p.resolve(msg.value);
     }
+    if(msg.type==='testProfile'){
+      context.configure(msg.cli||{authMode:'qr',profileId:'qr'});
+      const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'grading-check-'));
+      let result={ok:false};
+      try{
+        const {runCliLane}=require('../orchestrator/cli-runner.cjs');
+        const r=await runCliLane('codebuddy',tmp,'只回复 OK。',[],resolveModelCliId('codebuddy','DeepSeek V4.1 Flash'),'high',
+          45,'test',null,controller.signal,{textOnly:true,maxRlRetries:0});
+        result={ok:!r.rc&&!!r.sessionId&&!!r.text,reason:r.reason,resetAt:r.resetAt};
+      }catch{}finally{fs.rmSync(tmp,{recursive:true,force:true});}
+      return process.send({type:'result',data:result},()=>process.exit(result.ok?0:1));
+    }
     if(msg.type!=='start')return;
+    context.configure(msg.cli||{authMode:'qr',profileId:'qr'});
     let result;
     try{
       const report=await execute(msg.data,rpc,controller.signal,send);
       result=msg.data.mode==='probe'?{ok:true,probe:report}:{ok:true,cancelled:report?.cancelled===true};
     }
-    catch(e){result={ok:false,error:e.message};}
+    catch(e){
+      const reason=['authFailed','rateLimited','quotaExhausted'].includes(e.reason)?e.reason:undefined;
+      result={ok:false,error:e.message,reason,resetAt:e.resetAt};
+    }
+    await require('../orchestrator/cli-runner.cjs').drainUsage();
     if(controller.signal.aborted)result={ok:false,stopped:true,error:'已停止。已发出的提交请查回核对。'};
     if(process.connected)process.send({type:'result',data:result},()=>process.exit(result.ok?0:1));
     else process.exit(1);
