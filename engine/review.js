@@ -11,6 +11,20 @@ const reviewRules = (() => {
   const queued = a => ['未开始','已送评'].includes(a?.status);
   const unresolved = r => r.teacher?.pending || (!r.teacher && r.review?.status?.includes('核实'));
   const phrase = (old, score) => '核定 ' + old + ' → ' + score;
+  function quickScores({score,result}, {maxScore,step}) {
+    const values = new Map();
+    for (const [label,n] of [['零分',0],['满分',maxScore],['终分',score],
+      ['一评',result?.a?.total],['二评',result?.b?.total],['三评',result?.c?.total]]) {
+      if (Number.isFinite(n) && n>=0 && n<=maxScore && Number.isInteger(n/step) && !values.has(n))
+        values.set(n,label);
+    }
+    return values;
+  }
+  function adjustScore(value,direction,{maxScore,step}) {
+    const ticks = (Number.isFinite(value)?value:0)/step;
+    const next = direction>0 ? Math.floor(ticks)+1 : Math.ceil(ticks)-1;
+    return Math.max(0,Math.min(Math.floor(maxScore/step),next))*step;
+  }
   function difference(r) {
     const first=r.result?.a?.total, second=r.result?.b?.total;
     if(r.state==='试评'&&r.result?.sentinelFlag)return '分项差 '+r.result.maxItemDiff+' 分';
@@ -86,6 +100,6 @@ const reviewRules = (() => {
     });
     return {groups,pool,rows,counts,bins};
   }
-  return {levels,bands,band,queued,unresolved,phrase,difference,warning,auditCounts,select};
+  return {levels,bands,band,queued,unresolved,phrase,quickScores,adjustScore,difference,warning,auditCounts,select};
 })();
 if(typeof module!=='undefined')module.exports=reviewRules;

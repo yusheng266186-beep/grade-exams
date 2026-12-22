@@ -64,7 +64,7 @@ function createCloud(home,storage,bridge){
       s.generation++;
       fs.rmSync(s.flag,{force:true});
       publish(s,{connected:false,expired:s.state.connected||s.state.expired,paper:null,tasks:null,loading:false});
-    }else if(tab&&!tab.loading&&homeUrl(tab.url)&&s===current()){
+    }else if(tab&&!tab.loading&&!tab.error&&homeUrl(tab.url)&&s===current()){
       publish(s,{connected:true,expired:false});
       setTimeout(()=>{if(s===current()&&homeUrl(selected(s)?.url||''))open('tasks');},650).unref();
     }

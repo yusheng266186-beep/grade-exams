@@ -40,7 +40,7 @@ const integratedCloud=(()=>{
     const label=data.login?'登录':data.active==='paper'?'题块评阅':'阅卷任务';
     const tabs=data.tabs.length<2?'':`<div class="portal-tabs">${data.tabs.map((t,i)=>`<div class="row">${btn('portal:select:'+t.id,t.title,'',t.active?'small chosen':'small quiet')}
       ${i?btn('portal:dismiss:'+t.id,'','x','small icon quiet',false,'关闭'+t.title):''}</div>`).join('')}</div>`;
-    const slot=`<div id="remote-slot">${data.error?blank('circle-alert','连接中断','检查网络后可重新加载。',btn('portal:reload','重试','refresh-cw')):data.loading?'<span class="status busy">正在连接智慧教育云</span>':''}</div>`;
+    const slot=`<div id="remote-slot">${data.error?blank('circle-alert','连接中断','检查网络后可重新加载。',btn('portal:reload',env.platform==='android'?'重新加载':'重试','refresh-cw')):data.loading?'<span class="status busy">正在连接智慧教育云</span>':''}</div>`;
     const control=teacherUI.button()+windowTools()+btn('portal:work','返回'+deskNav.label(state.page),'arrow-left','quiet');
     panel.innerHTML=`<header class="platform-bar">
       <div class="brand"><img src="assets/mark.svg" alt="">自动阅卷</div>

@@ -82,3 +82,35 @@
   .assist-privacy{font-size:11px}
   #brainControls{grid-template-columns:1fr 1.5fr .8fr}
 }
+
+#brainFold{display:none}
+@media(max-width:820px){
+  #modal.assistant{top:var(--chat-top,0px);bottom:auto;height:var(--chat-height,100dvh);max-height:100dvh}
+  #modal.assistant .dialog-head{padding:4px 8px;gap:4px}
+  #modal.assistant .dialog-head button{padding-inline:7px}
+  #modal.assistant h2{font-size:16px;letter-spacing:0}
+  #brainFold{display:inline-flex}
+  .assistant .dialog-main{padding:0 10px 10px;scrollbar-gutter:auto;scroll-padding-top:10px}
+  .assist-topic{position:static;margin:0 0 10px;padding:7px 0}
+  .assist-topic .spread{flex-wrap:nowrap}
+  #brainTopic{min-width:0;font-size:13px}
+  #brainControls{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,.85fr);margin-bottom:4px}
+  #modal #brainControls select[data-brain]{appearance:auto;display:block;background-image:none;padding:5px;font-size:13px;min-height:40px}
+  #brainAuto{width:20px;height:20px}
+  .brain-compact .assist-topic{display:none}
+  .brain-compact #assistLog{padding-top:10px}
+  #assistLog{gap:9px}
+  .assist-msg{padding:10px 12px}
+  .brain-steps summary{width:fit-content;max-width:100%;padding:10px 15px;background:#deeffa;border-radius:22px;white-space:nowrap}
+  #modal.assistant .dialog-foot{max-height:none;gap:4px;padding:4px 8px calc(6px + env(safe-area-inset-bottom));background:#edf5fa}
+  #assistFiles{max-height:52px}
+  .assist-entry{padding:6px}
+  #assistText,#assistText:focus{height:52px;padding-inline:5px;line-height:1.55}
+  .assist-actions,.assist-actions .actions{flex-wrap:nowrap;gap:4px}
+  #modal.assistant .assist-actions button{padding:3px 7px;font-size:12px}
+  .assist-actions .actions:first-child button{flex-direction:column;gap:1px}
+  .assist-actions .actions:first-child svg{width:18px;height:18px}
+  .assist-privacy{font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+  #modal.assistant.short-chat .assist-quick{display:none}
+  .short-chat #assistText,.short-chat #assistText:focus{height:38px}
+}

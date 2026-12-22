@@ -80,6 +80,7 @@ function androidHost(paths,bridge,publish){
   const controller=createController(host);
   cloud.register(controller.send,controller.businessBusy,controller.matchLegacy);
   async function desk(op,body){
+    if(op==='androidDim')return bridge('dim',{on:true});
     if(op==='drop')throw Error('请使用文件选择器。');
     const save={};
     try{

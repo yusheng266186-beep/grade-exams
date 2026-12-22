@@ -51,7 +51,7 @@ const viewMotion=(()=>{
     // One short cue per burst. Do not repeatedly fade a list while typing.
     if(!active.has(el))arrive(el,dir);
   }
-  const nested=['.criteria-list','#live','.desk-grid .joblist','.table-wrap.compact','.tabs','.distribute'];
+  const nested=['.criteria-list','#live','.desk-grid .joblist','.table-wrap.compact','.tabs','.distribute','#recordsChart .choices','#recordTable .choices','.blind-start .actions','#recordActions .actions'];
   function savePosition(){
     const panes=new Map();
     for(const selector of nested){
@@ -157,7 +157,7 @@ const viewMotion=(()=>{
   const dialog=document.getElementById('modal');
   const imageAt=e=>e.target.closest?.('.paper-view:not(.ref-preview) img');
   dialog.addEventListener('dblclick',e=>{
-    if(e.button!==0||!imageAt(e))return;
+    if(e.sourceCapabilities?.firesTouchEvents||e.button!==0||!imageAt(e))return;
     e.preventDefault();magnify(zoom===100?175:100,e);
   });
   // Scope the cancelable listener to the image itself while its dialog is open.
@@ -165,7 +165,22 @@ const viewMotion=(()=>{
     const pane=dialog.querySelector('.paper-view:not(.ref-preview)');
     if(!pane)return;
     const touches=new Map();
-    let origin;
+    let origin,tap,lastTap;
+    const near=(point,e,limit)=>Math.hypot(point.x-e.clientX,point.y-e.clientY)<=limit;
+    function finish(e){
+      if(!touches.delete(e.pointerId))return;
+      begin();
+      const start=tap;
+      tap=null;
+      if(e.type!=='pointerup'||!start||e.timeStamp-start.time>270||!near(start,e,10)){
+        lastTap=null;
+        return;
+      }
+      if(lastTap?.img===start.img&&e.timeStamp-lastTap.time<=320&&near(lastTap,e,30)){
+        lastTap=null;
+        magnify(zoom===100?220:100,e);
+      }else lastTap={...start,time:e.timeStamp};
+    }
     function gesture(){
       const [a,b=a]=touches.values();
       return {type:'pinch',clientX:(a.x+b.x)/2,clientY:(a.y+b.y)/2,distance:Math.hypot(a.x-b.x,a.y-b.y)};
@@ -176,12 +191,16 @@ const viewMotion=(()=>{
     pane.addEventListener('pointerdown',e=>{
       if(e.pointerType!=='touch')return;
       pane.querySelectorAll('img').forEach(cancel);
+      const img=e.target&&imageAt(e);
+      tap=!touches.size&&img?{img,x:e.clientX,y:e.clientY,time:e.timeStamp}:null;
+      if(!tap)lastTap=null;
       touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
       pane.setPointerCapture(e.pointerId);
       begin();
     });
     pane.addEventListener('pointermove',e=>{
       if(!touches.has(e.pointerId))return;
+      if(tap&&!near(tap,e,10))tap=lastTap=null;
       const previous=gesture();
       touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
       const next=gesture();
@@ -189,7 +208,7 @@ const viewMotion=(()=>{
       pane.scrollBy(previous.clientX-next.clientX,previous.clientY-next.clientY);
     });
     for(const type of ['pointerup','pointercancel','lostpointercapture']){
-      pane.addEventListener(type,e=>{if(touches.delete(e.pointerId))begin();});
+      pane.addEventListener(type,finish);
     }
     pane.addEventListener('wheel',e=>{
       if(!e.ctrlKey||!e.cancelable||!e.deltaY)return;

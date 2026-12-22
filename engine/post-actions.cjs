@@ -385,7 +385,7 @@ async function teacher({ dir, page, input, log = console.log, stop, paperId, sco
   check(detail.score === old, '平台原分已变化。');
   log('成绩清单第 '+detail.index+' 项，原图 '+images.join(' , '));
   if (!direct) {
-    const answer = (await input.question('请查看原图并输入核定总分 0 至 '+info.maxScore+'，回车取消 > ')).trim();
+    const answer = (await input.question('请查看原图并输入核定总分 0 至 '+info.maxScore+'，回车取消 > ',{scorePaperId:paperId})).trim();
     if (!answer) return;
     proposed = /^\d+(?:\.5)?$/.test(answer) ? Number(answer) : NaN;
   }

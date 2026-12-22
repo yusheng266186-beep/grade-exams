@@ -6,11 +6,11 @@ const assert=require('node:assert/strict');
 const {rubric}=require('../demo.cjs');
 const {defaults,models,mergePeerStats}=require('../workspace.cjs');
 
-async function reviewUI(page){
+async function reviewFixture(page,width=960,height=675){
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(5000);
-  await page.setViewportSize({width:960,height:675});
+  await page.setViewportSize({width,height});
   const image='data:image/png;base64,'+fs.readFileSync(path.join(__dirname,'../sample/P01.png')).toString('base64');
   const site=require('./fixture.cjs').monitorSite();
   const p=mergePeerStats(null,await site.call('peerStats'),undefined,Date.now());
@@ -41,6 +41,11 @@ async function reviewUI(page){
     localStorage.setItem('calm','1');
   },{rubric,defaults,models,image,p,updated});
   await page.goto(pathToFileURL(path.join(__dirname,'../ui/index.html')).href);
+  return errors;
+}
+
+async function reviewUI(page){
+  const errors=await reviewFixture(page);
   const click=cmd=>page.locator('[data-cmd="'+cmd+'"]:visible').first().click();
   const js=script=>page.evaluate(script);
   const wait=script=>page.waitForFunction(script);
@@ -138,3 +143,4 @@ async function reviewUI(page){
 }
 if(require.main===module)require(process.argv[2])(reviewUI).then(()=>console.log('PASS review reader DOM')).catch(e=>{console.error(e);process.exitCode=1;});
 module.exports=reviewUI;
+module.exports.reviewFixture=reviewFixture;

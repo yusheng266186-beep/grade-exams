@@ -47,11 +47,12 @@ test('Android host serves the shared UI, authenticates desk/SSE and uses native 
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'android-host-'));
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const calls=[],out=path.join(home,'rubric.json');
-  let exported;
+  let exported,dim;
   const bridge=http.createServer(async(req,res)=>{
     if(req.headers['x-bridge-token']!=='mock-secret')return res.writeHead(401).end('{}');
     const {op,body}=JSON.parse(await read(req));
     calls.push(op);
+    if(op==='dim')dim=body;
     let value=true;
     if(op==='vault.encrypt')value=Buffer.from('mock:'+body.text).toString('base64');
     if(op==='vault.decrypt')value=Buffer.from(body.cipher,'base64').toString().slice(5);
@@ -87,6 +88,8 @@ test('Android host serves the shared UI, authenticates desk/SSE and uses native 
   }
   const {value:init}=await call('init');
   assert.equal(init.platform,'android');assert.equal(init.components.doubao,false);
+  assert.equal((await call('androidDim')).value,true);
+  assert.deepEqual(dim,{on:true});
   const {value:job}=await call('create',{kind:'local'});
   assert.ok(job.id);
   assert.equal((await call('export',{id:job.id,kind:'rubric'})).value,true);
@@ -166,7 +169,7 @@ test('Touch reader pans, pinches around the midpoint and resumes one-finger pann
   const pane={addEventListener:(type,fn)=>handlers[type]=fn,setPointerCapture(){},querySelectorAll:()=>[],
     scrollBy:(x,y)=>moves.push([x,y]),getBoundingClientRect:()=>({left:0,top:0}),clientLeft:0,clientTop:0};
   const modal={querySelector:key=>key.startsWith('.paper-view')?pane:null,addEventListener(){}};
-  const context={zoom:100,modal,document:{getElementById:()=>modal,addEventListener(){}},
+  const context={zoom:100,calm:()=>true,modal,document:{getElementById:()=>modal,addEventListener(){}},
     window:{addEventListener(){}},matchMedia:()=>({addEventListener(){}})};
   require('node:vm').runInNewContext(fs.readFileSync(require.resolve('../ui/motion.js'),'utf8')+'\nviewMotion.enableZoom();',context);
   const touch=(type,pointerId,clientX,clientY)=>handlers['pointer'+type]({pointerId,clientX,clientY,pointerType:'touch'});
@@ -178,4 +181,145 @@ test('Touch reader pans, pinches around the midpoint and resumes one-finger pann
   assert.deepEqual(moves.at(-1),[-10,-10]);
   touch('cancel',1);touch('move',1,0,0);
   assert.equal(moves.length,3);
+  context.zoom=100;
+  const img={style:{},getBoundingClientRect:()=>({left:0,top:0,width:context.zoom,height:context.zoom,bottom:context.zoom})};
+  pane.querySelectorAll=()=>[img];
+  const target={closest:()=>img};
+  function tap(timeStamp,clientX=60,type='up'){
+    const point={target,pointerId:7,pointerType:'touch',timeStamp,clientX,clientY:40};
+    handlers.pointerdown(point);
+    handlers['pointer'+type]({...point,type:'pointer'+type,timeStamp:timeStamp+50});
+    handlers.lostpointercapture(point);
+  }
+  tap(10);tap(100,5);tap(190,5,'cancel');tap(300,5);tap(1000);
+  assert.equal(context.zoom,100);
+  tap(1180);
+  assert.equal(context.zoom,220);
+  assert.deepEqual(moves.at(-1),[72,48]);
+  tap(1360);tap(1530);
+  assert.equal(context.zoom,100);
+  assert.equal(img.style.width,'100%');
+});
+
+
+test('WO-19 score shortcuts deduplicate actual ratings and keep increments on the scoring grid',()=>{
+  const {quickScores,adjustScore}=require('../../engine/review.js');
+  const job={step:.5,maxScore:10},row={score:6,result:{a:{total:5},b:{total:6},c:{total:7.5}}};
+  assert.deepEqual([...quickScores(row,job).keys()],[0,10,6,5,7.5]);
+  assert.deepEqual([...quickScores({score:0,result:{a:{total:10}}},job).keys()],[0,10]);
+  for(const [v,d,n] of [[0,-1,0],[10,1,10],[9.5,1,10],[6,-1,5.5],[5.2,1,5.5],[5.2,-1,5]])
+    assert.equal(adjustScore(v,d,job),n);
+  assert.equal(adjustScore(6,1,{...job,step:1}),7);
+});
+
+if(process.env.GRADE_TEST_WITH_PAGE)test('WO-19 desktop and Android layouts, grading controls, score drawer and chat',async()=>{
+  await require(process.env.GRADE_TEST_WITH_PAGE)(async page=>{
+    const errors=await require('./review-ui.cjs').reviewFixture(page,1360,910);
+    const js=code=>page.evaluate(code);
+    const click=cmd=>page.locator('[data-cmd="'+cmd+'"]:visible').first().click();
+    const fit=async selectors=>{
+      const overflow=await page.evaluate(s=>[...document.querySelectorAll(s)]
+        .filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth+1)
+        .map(e=>[e.id||e.className,e.scrollWidth,e.clientWidth]),selectors);
+      assert.deepEqual(overflow,[],selectors);
+    };
+    const layout='html,body,#bar,#stage,#dock,#modal,.dialog-main,.dialog-foot,.sheet-grid,#sheetNotes,#recordTable,.roll tr,.assist-entry';
+    await fit(layout);
+    for(const platform of ['darwin','win32']){
+      await page.evaluate(platform=>{env.platform=platform;render();},platform);
+      assert.equal(await page.locator('.android-monitor').count(),0);
+    }
+    await click('go:records');
+    assert.equal(await js('getComputedStyle($("#recordTable tr")).display'),'table-row');
+    await fit(layout);
+    await click('detail:0');
+    assert.ok(await page.locator('#sheetNotes').isVisible());
+    assert.ok(await page.locator('#sheetSummary').isHidden());
+    await fit(layout);
+    await click('close');
+    await page.setViewportSize({width:390,height:844});
+    await js(`env.platform='android';env.components.doubao=false;document.body.classList.remove('mac');
+      const originalCall=desk.call;window.ops=[];
+      desk.call=async(op,args)=>{
+        ops.push(op);
+        if(op==='brainConfig')return {value:args};
+        return originalCall(op,args);
+      };
+      state.page='run';render(true)`);
+    await fit(layout);
+    await click('androidDim');await click('pauseAfterBatch');
+    assert.deepEqual(await js('ops.slice(-2)'),['androidDim','pauseAfterBatch']);
+    await js(`dismissToast();state.active=null;state.page='records';
+      Object.assign(d().rows[0],{warning:'critical',result:{a:{total:4},b:{total:5},c:{total:4.5}}});
+      render(true)`);
+    await fit(layout);
+    assert.equal(await js('getComputedStyle($("#recordTable tbody tr")).display'),'grid');
+    await click('detail:0');
+    await page.waitForSelector('#sheetImage img');
+    assert.ok(await js('$("#sheetImage").clientHeight>innerHeight*.8'));
+    await fit(layout);
+    const client=await page.context().newCDPSession(page);
+    const doubleTap=async()=>{
+      const {x,y,width,height}=await page.locator('#sheetImage').boundingBox();
+      for(let i=0;i<2;i++){
+        await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+width*.6,y:y+height*.5}]});
+        await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      }
+    };
+    await doubleTap();assert.equal(await js('zoom'),220);
+    await doubleTap();assert.equal(await js('zoom'),100);
+    await client.detach();
+    await click('foldNotes');
+    await fit(layout);
+    await click('quick:10');await click('scoreStep:1');
+    assert.equal(await page.inputValue('#newScore'),'10');
+    await click('scoreStep:-1');
+    assert.equal(await page.inputValue('#newScore'),'9.5');
+    assert.ok(await js('document.activeElement!==$("#newScore")'));
+    await click('foldNotes');await click('sheet:next');
+    assert.equal(await page.innerText('#sheetCount'),'2 / 40');
+    await click('close');await click('blind');
+    assert.doesNotMatch(await page.innerText('#sheetSummary'),/分|核实/);
+    await click('foldNotes');await click('sheet:next');
+    assert.ok(await page.locator('#sheetNotes').isHidden());
+    await click('close');
+    await js("questionDialog({prompt:'核定总分',scorePaperId:'id0'})");
+    await click('quick:5');await click('scoreStep:-1');
+    assert.equal(await page.inputValue('#response'),'4.5');
+    await click('close');await click('assistant');
+    await fit(layout);
+    await page.click('#brainFold');
+    assert.ok(await page.locator('#brainControls').isHidden());
+    assert.equal(await page.getAttribute('#brainCamera','capture'),'environment');
+    for(const [op,id] of [['camera','brainCamera'],['upload','brainFile']]){
+      const picker=page.waitForEvent('filechooser');
+      await click('assistant:'+op);
+      const chooser=await picker;
+      assert.equal(await chooser.element().getAttribute('id'),id);
+      await chooser.setFiles([]);
+    }
+    await page.fill('#assistText','查看进度');await click('assistant:ask');
+    await js(`for(let i=0;i<5;i++)assistantUI.event({type:'tool',toolId:i,status:'completed',name:'list_jobs'})`);
+    await page.waitForSelector('.brain-steps');
+    assert.equal(await js('$(".brain-steps").open'),false);
+    await page.click('.brain-steps summary');
+    assert.equal(await page.locator('.brain-steps>div:visible').count(),5);
+    await page.focus('#assistText');await page.setViewportSize({width:390,height:460});
+    await page.waitForFunction(()=>document.querySelector('.short-chat'));
+    assert.ok(await page.locator('.assist-quick').isHidden());
+    await fit(layout);
+    await page.waitForFunction(()=>{
+      const box=s=>document.querySelector(s).getBoundingClientRect();
+      return box('.dialog-foot').bottom<=innerHeight+1&&box('.brain-live').top>=box('.dialog-main').top&&
+        box('#assistText').bottom<=innerHeight&&box('#assistLog').bottom<=box('.dialog-foot').top+1;
+    });
+    await click('close');
+    await page.setViewportSize({width:390,height:844});
+    await js(`window.portalRoute=async key=>window.lastRoute=key;
+      integratedCloud.update({visible:true,tabs:[],login:true,error:true})`);
+    await fit('#embedded,.login-layout,#remote-slot');
+    await page.click('#remote-slot [data-cmd="portal:reload"]');
+    assert.equal(await js('window.lastRoute'),'reload');
+    assert.deepEqual(errors,[]);
+  });
 });

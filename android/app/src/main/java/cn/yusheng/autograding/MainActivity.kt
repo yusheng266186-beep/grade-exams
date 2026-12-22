@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -74,9 +76,20 @@ class MainActivity : ComponentActivity() {
         reply.complete(result)
     }
 
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+
     private fun button(text: String, action: () -> Unit) = Button(this).apply {
         this.text = text
         textSize = 14f
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = dp(46)
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(15).toFloat()
+            setColor(Color.rgb(39, 64, 87))
+        }
         setOnClickListener { action() }
     }
 
@@ -89,10 +102,21 @@ class MainActivity : ComponentActivity() {
             insets
         }
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setBackgroundColor(Color.rgb(16, 32, 49))
+        }
         back = button("返回工作台") { hideCloud() }
         dim = button("暗屏省电") { shade(true) }
-        status = TextView(this).apply { gravity = Gravity.CENTER }
+        status = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.rgb(224, 239, 251))
+            setPadding(dp(6), 0, dp(6), 0)
+        }
         bar.addView(back)
         bar.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         bar.addView(dim)
@@ -179,18 +203,35 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun makeShade(): View {
-        progress = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 21f }
+        progress = TextView(this).apply {
+            setTextColor(Color.rgb(205, 222, 237))
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+        }
         val unlock = Runnable { shade(false) }
         shade = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             visibility = View.GONE
             setBackgroundColor(Color.BLACK)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            addView(TextView(context).apply {
+                text = "暗屏省电 · 已锁定触控"
+                textSize = 14f
+                setTextColor(Color.rgb(137, 165, 189))
+                setPadding(0, 0, 0, dp(14))
+            })
             addView(progress)
-            addView(TextView(context).apply { text = "长按屏幕 1 秒解锁"; setTextColor(Color.GRAY); setPadding(0, 40, 0, 60) })
-            addView(button("本批结束后暂停") { node.post("pauseAfterBatch"); progress.text = "本批结束后暂停" }.apply {
+            addView(TextView(context).apply {
+                text = "长按空白处 1 秒解锁"
+                textSize = 16f
                 setTextColor(Color.LTGRAY)
-                setBackgroundColor(Color.rgb(28, 28, 28))
+                setPadding(0, dp(14), 0, dp(36))
+            })
+            addView(button("本批后暂停") {
+                node.post("pauseAfterBatch")
+                progress.text = "本批结束后暂停"
             })
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
@@ -350,7 +391,7 @@ class MainActivity : ComponentActivity() {
                     "cloud" -> return@runOnUiThread cloud.command(body, reply)
                     "evalAsync" -> return@runOnUiThread cloud.evalAsync(body, reply)
                     "keep" -> if (body.getBoolean("on")) window.addFlags(FLAG_KEEP_SCREEN_ON) else window.clearFlags(FLAG_KEEP_SCREEN_ON)
-                    "dim" -> shade(body.getBoolean("on"))
+                    "dim" -> shade(running && body.getBoolean("on"))
                     "grading" -> grading(body)
                     "external" -> external(Uri.parse(body.getString("url")))
                     "auth" -> authorize(body.getString("url"))

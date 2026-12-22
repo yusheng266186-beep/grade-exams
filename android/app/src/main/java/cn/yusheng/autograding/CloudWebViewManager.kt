@@ -7,6 +7,7 @@ import android.os.Message
 import android.view.View
 import android.webkit.*
 import android.widget.FrameLayout
+import android.widget.ProgressBar
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -31,6 +32,12 @@ class CloudWebViewManager(
     private var nextId = 0
     private var visitId = 0
     private var shown = false
+    private val loadingBar = ProgressBar(frame.context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        visibility = View.GONE
+        isIndeterminate = true
+        contentDescription = "正在加载智慧教育云"
+        frame.addView(this, -1, (5 * resources.displayMetrics.density).roundToInt())
+    }
     private val theme by lazy { css("cloud-theme") }
     private val login by lazy { css("cloud-login") }
     private fun css(name: String) = frame.context.assets.open("app/desktop/ui/$name.css").bufferedReader().use { it.readText() }
@@ -68,6 +75,7 @@ class CloudWebViewManager(
             for (tab in tabs) tab.web.visibility =
                 if (shown && tab === active[profile] && !tab.error) View.VISIBLE else View.INVISIBLE
             frame.visibility = if (shown && active[profile]?.error == false) View.VISIBLE else View.GONE
+            loadingBar.visibility = if (active[profile]?.loading == true) View.VISIBLE else View.GONE
             visibility(shown)
         }
         val list = JSONArray()
@@ -94,6 +102,7 @@ class CloudWebViewManager(
             allowContentAccess = false
             useWideViewPort = true
             loadWithOverviewMode = true
+            setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
             setSupportMultipleWindows(true)
@@ -126,15 +135,50 @@ class CloudWebViewManager(
                 if (tab !in tabs || view.url != url) return
                 if (url != tab.url) navigate(url)
                 tab.loading = false
-                if (trusted(url)) {
-                    val style = theme + if (url.contains("/zhihuiyun/login/")) login else ""
-                    view.evaluateJavascript("(()=>{const s=document.createElement('style');s.textContent=${JSONObject.quote(style)};document.head.append(s)})()", null)
+                if (trusted(url) && !tab.error) {
+                    val signIn = url.contains("/zhihuiyun/login/")
+                    val tasks = url.contains("/dajingOnlineReading/index.html#/markingTask")
+                    val viewport = when {
+                        signIn -> "width=device-width,initial-scale=1,user-scalable=yes"
+                        tasks -> "width=720,user-scalable=yes"
+                        else -> ""
+                    }
+                    val style = theme + if (signIn) login + """
+                        #login .loginbox{max-width:96vw!important;box-sizing:border-box!important}
+                        #login .login_box{align-items:safe center!important}
+                    """ else ""
+                    view.evaluateJavascript("""
+                        (()=>{
+                          const content = ${JSONObject.quote(viewport)};
+                          if (content && matchMedia('(max-device-width: 820px)').matches) {
+                            const meta = document.querySelector('meta[name=viewport]') || document.createElement('meta');
+                            meta.name = 'viewport';
+                            meta.content = content;
+                            if (!meta.isConnected) document.head.append(meta);
+                          }
+                          const style = document.createElement('style');
+                          style.textContent = ${JSONObject.quote(style)};
+                          document.head.append(style);
+                        })()
+                    """.trimIndent(), null)
                 }
                 sync(tab.profile)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) { tab.error = true; tab.loading = false; sync(tab.profile) }
+                failed(request)
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                failed(request)
+            }
+
+            // Hide the native surface so the workbench can show its reload button.
+            private fun failed(request: WebResourceRequest) {
+                if (!request.isForMainFrame || tab !in tabs) return
+                tab.error = true
+                tab.loading = false
+                sync(tab.profile)
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -150,7 +194,7 @@ class CloudWebViewManager(
 
             override fun onCloseWindow(window: WebView) { remove(tab); sync(tab.profile) }
         }
-        frame.addView(web)
+        frame.addView(web, 0)
         return tab
     }
 

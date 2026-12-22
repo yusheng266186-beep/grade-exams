@@ -1,5 +1,6 @@
 'use strict';
 const assistantUI=(()=>{
+  const narrow=()=>matchMedia('(max-width: 820px)').matches;
   const core=assistantCore,lib=assistantLibrary;
   const routes={...lib.routes,tasks:'syncTasks',login:'cloud:login',guide:'guide:0',settings:'settings',run:'go:run',rubric:'go:rubric',source:'go:source',
     material:'ref:open',capture:'capture',rules:'rules',auditRules:'auditRules',history:'history',stop:'stop',
@@ -27,7 +28,7 @@ const assistantUI=(()=>{
     const select=(key,title,list,label=k=>k)=>'<select aria-label="'+title+'" data-brain="'+key+'" '+(reply||!cfg?'disabled':'')+'>'+
       list.map(k=>'<option value="'+enc(k)+'" '+(cfg?.[key]===k?'selected':'')+'>'+enc(label(k))+'</option>').join('')+'</select>';
     const el=$('#brainControls');
-    el.innerHTML=cfg?select('engine','服务',services().filter(k=>env.models[k]?.length),k=>names[k])+
+    el.innerHTML=cfg?select('engine','服务',services().filter(k=>env.models[k]?.length),k=>narrow()?names[k].replace(' CLI',''):names[k])+
       select('model','模型',env.models[cfg.engine])+select('effort','思考档位',advice.efforts(cfg.engine,cfg.model,env.modelCatalog)):'<small>离线模式 · 仍可使用本机指令</small>';
     el.onchange=async e=>{
       const next=advice.selection(cfg,e.target.dataset.brain,e.target.value,env.models,env.modelCatalog);
@@ -36,6 +37,7 @@ const assistantUI=(()=>{
       syncModels();
     };
     $('#brainAuto').checked=!!config.autoApprove;
+    $('#brainFold').textContent=modal.classList.contains('brain-compact')?(config.autoApprove?'全自动 · 设置':'设置'):'收起设置';
     $('.assist-privacy').textContent=cfg?'消息、附件和按需读取的作业资料将发送给 '+accountsUI.recipient(cfg.engine)+'。'+(config.autoApprove?'云端提交和改分将自动执行。':'云端提交和改分前会请你确认。'):'可查进度、查看答卷或打开作业夹。';
     $('#brainSubmit').innerHTML=reply?btn('assistant:cancel','停止','','small'):cfg?btn('assistant:ask','发送','','small primary',session.processing):'';
   }
@@ -49,24 +51,63 @@ const assistantUI=(()=>{
       (currentTask()?(modes[state.active]||'运行中')+' · '+(a?.stage||'准备中')+' '+(a?.percent||0)+'%':'已阅 '+(x.count||0)+' / '+(x.total??'—')+' 份')+
       '　·　已试评 '+x.trials.length+' 份'+(x.pendingCount?'　·　待核对 '+x.pendingCount+' 份':'');
   }
+  function fitChat(box){
+    const viewport=window.visualViewport,log=modal.querySelector('.dialog-main');
+    function follow(){log.scrollTop=log.scrollHeight;}
+    function resize(){
+      if(!narrow()||!viewport)return;
+      modal.style.setProperty('--chat-height',viewport.height+'px');
+      modal.style.setProperty('--chat-top',viewport.offsetTop+'px');
+      modal.classList.toggle('short-chat',viewport.height<530);
+    }
+    function fold(compact){
+      modal.classList.toggle('brain-compact',compact);
+      $('#brainFold').setAttribute('aria-expanded',String(!compact));
+      syncModels();
+    }
+    $('#brainFold').onclick=()=>{
+      const compact=!modal.classList.contains('brain-compact');
+      fold(compact);
+      if(!compact)log.scrollTop=0;
+    };
+    box.onfocus=()=>{
+      if(!narrow())return;
+      fold(true);follow();
+    };
+    const observer=new ResizeObserver(()=>{if(narrow()&&document.activeElement===box)follow();});
+    observer.observe(log);
+    viewport?.addEventListener('resize',resize);
+    viewport?.addEventListener('scroll',resize);
+    resize();
+    return ()=>{
+      observer.disconnect();
+      viewport?.removeEventListener('resize',resize);
+      viewport?.removeEventListener('scroll',resize);
+      modal.style.removeProperty('--chat-height');
+      modal.style.removeProperty('--chat-top');
+    };
+  }
   async function open(){
     config=await call('brainState')||{};
+    const mobile=env.platform==='android';
     const foot=`<div class="assist-quick">${(d()?common:welcome).map(k=>btn('assistant:quick:'+k,choice(k),'','small')).join('')}</div>
       <div id="assistFiles" hidden></div><div class="assist-entry">
       <textarea id="assistText" spellcheck="false" aria-label="消息" placeholder="拖入试题、答案或手写解析，告诉我怎么批…"></textarea>
       <input type="file" hidden multiple id="brainFile" accept="image/png,image/jpeg,image/webp,.pdf,.docx">
       <input type="file" hidden id="brainCamera" accept="image/*" capture="environment">
-      <div class="assist-actions"><div class="actions">${btn('assistant:upload','附件','paperclip','small')+
-        (env.platform==='android'?btn('assistant:camera','拍照','','small'):'')}</div>
+      <div class="assist-actions"><div class="actions">${btn('assistant:upload',mobile?'选文件/相册':'附件',mobile?'folder-open':'paperclip','small')+
+        (mobile?btn('assistant:camera','拍照发题/答案','camera','small'):'')}</div>
       <div class="actions">${btn('assistant:send','本机处理','','small')}<span id="brainSubmit"></span></div></div>
       </div><small class="assist-privacy"></small>`;
-    dialog('AI 阅卷大脑',`<div class="assist-topic"><div id="brainControls"></div>
+    let cleanup;
+    dialog('AI 阅卷大脑',`<div class="assist-topic" id="brainSettings"><div id="brainControls"></div>
       <div class="spread"><span class="ellipsis" id="brainTopic"></span><label class="row"><input type="checkbox" id="brainAuto">全自动执行</label></div>
       <small id="assistMeter" role="status"></small></div><div id="assistLog" role="log" aria-label="对话"></div>`,foot,'drawer assistant',()=>{
-      assistantReader.close();session=null;modal.ondrop=modal.ondragover=null;
+      cleanup?.();assistantReader.close();session=null;modal.ondrop=modal.ondragover=null;
     });
     const s=session={room,sources:room.sources};
     const box=$('#assistText');box.value=room.draft;
+    if(mobile)box.placeholder='输入问题，或拍照添加试题和答案…';
     box.oninput=()=>{room.draft=box.value};
     box.onkeydown=e=>{
       if(e.key!=='Enter'||e.shiftKey||e.isComposing||e.keyCode===229)return;
@@ -90,15 +131,18 @@ const assistantUI=(()=>{
     $('#brainCamera').onchange=$('#brainFile').onchange=e=>{attachFiles(e.target.files);e.target.value='';};
     modal.ondragover=e=>e.preventDefault();
     modal.ondrop=e=>{e.preventDefault();e.stopPropagation();attachFiles(e.dataTransfer.files);};
-    modal.querySelector('.dialog-head').lastElementChild.insertAdjacentHTML('beforebegin',btn('assistant:clear','新建对话','','quiet small'));
+    modal.querySelector('.dialog-head').lastElementChild.insertAdjacentHTML('beforebegin',
+      '<button id="brainFold" class="small" aria-controls="brainSettings" aria-expanded="true">收起设置</button>'+btn('assistant:clear','新建对话','','quiet small'));
+    cleanup=fitChat(box);
     if(config.busy&&!reply){
       reply=add('',[],{tools:{},turnId:config.turnId,cards:config.confirmations});
     }
     if(!room.items.length)intro();else draw();
-    box.focus({preventScroll:true});
+    if(!narrow())box.focus({preventScroll:true});
   }
   function intro(){
-    add('上传试题和答案，我可以整理多种解法、编写评分细则，也能查看原卷、试评或调整批阅设置。回车发送，Shift + 回车换行。',d()?['trial','results','jobs']:['open','tasks']);
+    const hint=env.platform==='android'?'可以直接拍照或从相册选图。':'回车发送，Shift + 回车换行。';
+    add('上传试题和答案，我可以整理多种解法、编写评分细则，也能查看原卷、试评或调整批阅设置。'+hint,d()?['trial','results','jobs']:['open','tasks']);
   }
   const labels={get_app_state:'查看服务与任务',list_jobs:'查看作业夹',get_job_detail:'读取作业详情',list_cloud_tasks:'同步云任务',
     pick_cloud_task:'定位云任务',capture_cloud_paper:'关联题目',list_accounts:'查询额度',switch_codebuddy_account:'切换账号',
@@ -108,7 +152,10 @@ const assistantUI=(()=>{
   function steps(q){
     const list=Object.values(q.tools||{});
     if(!list.length&&!q.thought)return '';
-    return '<details class="brain-steps" '+(q.expanded?'open':'')+'><summary>工作步骤 · '+list.length+'</summary>'+
+    const done=list.filter(t=>t.status==='completed').length,failed=list.filter(t=>t.status==='failed').length;
+    const status=failed?'失败 '+failed+' 项':done<list.length?'执行中':list.length?'已完成':'思考过程';
+    const summary=narrow()?(list.length?'工具 · '+done+'/'+list.length+' '+status:status):'工作步骤 · '+list.length;
+    return '<details class="brain-steps" '+(q.expanded?'open':'')+'><summary>'+summary+'</summary>'+
       (q.thought?'<p>'+enc(q.thought)+'</p>':'')+list.map(v=>{
         const key=v.name?.split(/__|[.:/]/).at(-1);
         let title=labels[key]||v.name||'调用工具';
@@ -157,7 +204,7 @@ const assistantUI=(()=>{
     q.turnId=e.turnId;
     if(e.type==='chunk')q.text+=e.text;
     if(e.type==='thought')q.thought=(q.thought||'')+e.text;
-    if(e.type==='tool'){q.tools[e.toolId]=e;if(q.expanded===undefined)q.expanded=true;}
+    if(e.type==='tool'){q.tools[e.toolId]=e;if(q.expanded===undefined)q.expanded=!narrow();}
     if(e.type==='confirm'){q.cards.push(e);if(!visible(session))toast('阅卷大脑正在等待你的确认。');}
     if(['done','error'].includes(e.type)){
       for(const card of q.cards)card.answer||='已取消';
