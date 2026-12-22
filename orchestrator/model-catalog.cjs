@@ -106,7 +106,7 @@ async function fetchLiveModels(engine,{timeoutMs=15000,signal}={}){
         }else finish(parseCodebuddyModels(msg));
       });
       child.once('close',()=>finish());
-      if(acp)send(1,'initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'grade-exams',version:'3.5.1'}});
+      if(acp)send(1,'initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'grade-exams',version:'3.5.2'}});
       else child.stdin.end();
     });
   }finally{fs.rmSync(cwd,{recursive:true,force:true,maxRetries:3});}

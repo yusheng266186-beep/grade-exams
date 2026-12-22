@@ -98,10 +98,15 @@ const scoring=(()=>{
     return !isSingle(a.mergeMode)&&!isSingle(b.mergeMode)&&a.auditRate===b.auditRate&&a.sentinelMode===b.sentinelMode&&
       JSON.stringify(mode(a.mergeMode))===JSON.stringify(mode(b.mergeMode));
   }
+  function sameAuditSource(previous,current){
+    // Legacy receipts may omit the CLI ID. Compare every field they did record.
+    return (previous.serviceRoute||'internal')===(current.serviceRoute||'internal')&&
+      ['jobHash','engine','model','effort','cliId'].every(k=>previous[k]===undefined||previous[k]===current[k]);
+  }
   // Keep reports from older versions understandable without altering saved records.
   function status(s){
     return String(s||'').replace('实锤分差超过2分','相差超过 2 分').replace('零分复核非零','原来是 0 分，抽查有分').replace('正批分项哨兵标黄','同一步给分差距较大').replace('分项偏差≥2','同一步相差至少 2 分').replace('差异在2分内','相差不超过 2 分').replaceAll('HOLD','未能判分').replace('已查回','已核对').replace('请人工核实','请老师核实');
   }
-  return {thresholds,questionThresholds,itemText,compareItems,balancedLabel,isSingle,highScale,historical,singleBatch,describeHistory,auditOptions,sameAudit,status,methods,rounds,defaults,normalize,mode,describe,compute,fromRecord};
+  return {thresholds,questionThresholds,itemText,compareItems,balancedLabel,isSingle,highScale,historical,singleBatch,describeHistory,auditOptions,sameAudit,sameAuditSource,status,methods,rounds,defaults,normalize,mode,describe,compute,fromRecord};
 })();
 if(typeof module!=='undefined')module.exports=scoring;

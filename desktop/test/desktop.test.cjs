@@ -599,7 +599,7 @@ test('Change a completed grading rule after audit, cancel, resume a lost correct
   assert.ok(ws.snapshot(s.dir).audit.rows.every(r=>r.review.total===9&&r.gap===0));
   assert.ok(fs.readdirSync(path.join(s.dir,'records')).some(f=>f.endsWith('previous-audit.json')));
 });
-test('Only confirmed scores can be recalculated, not changed models, unverified batches, teacher decisions or external edits',async t=>{
+test('Recalculation accepts a new effort, checks all marks and preserves legacy audit decisions',async t=>{
   const s=await session(t);
   disagree(s);
   const job=ws.metaFor(s.dir).job;
@@ -609,16 +609,20 @@ test('Only confirmed scores can be recalculated, not changed models, unverified 
   const revise=()=>s.run('recalculate',undefined,{merge:'low'},approveChange);
   const info=ws.snapshot(s.dir);
   ws.saveJob(s.dir,job,{...cfg,effort:'max'},true);
-  await assert.rejects(revise(),/只能调整给分规则/);
-  ws.saveJob(s.dir,job,cfg,true);
   s.marks[0].score=8;
   await assert.rejects(revise(),/平台分数/);
   s.marks[0].score=10;
   const f=path.join(s.dir,'records',info.scope+'-audit.json');
   const audit=ws.json(f);
   audit.rows[0].teacher={score:10};fs.writeFileSync(f,JSON.stringify(audit));
-  await assert.rejects(revise(),/老师定分/);
-  assert.ok(!s.events.includes('saveRepeatResult'));
+  const output=await revise();
+  assert.match(output,/跳过 1 份/);
+  const after=ws.snapshot(s.dir);
+  assert.equal(after.audit,null);
+  assert.deepEqual(after.rows.find(r=>r.id===audit.rows[0].id).teacher,{score:10});
+  assert.equal(after.rows.find(r=>!r.teacher).score,9);
+  assert.ok(after.rows.every(r=>r.effort===cfg.effort));
+  assert.equal(s.events.filter(x=>x==='saveRepeatResult').length,1);
 });
 test('Do not hold a second wave of online papers while slots are full',async t=>{
   const s=await session(t);
@@ -673,7 +677,7 @@ test('Changing audit coverage and scoring keeps confirmed marks and can continue
   assert.equal(s.activity[0].detail,'已抽查 3 / 3 份');
   ws.saveJob(s.dir,job,{...different,rate:1},true);
   await s.run('audit');
-  assert.equal(read().rows.length,1);assert.equal(read().reused,1);
+  assert.equal(read().rows.length,3);assert.equal(read().reused,3);
   assert.equal(fs.readFileSync(base+'.json','utf8'),scores);
   assert.ok(!s.events.slice(start).some(e=>['singleGet','singleSend','getManyContent','uploadManyResult','saveRepeatResult'].includes(e)));
   assert.ok(fs.readdirSync(path.join(s.dir,'records')).filter(n=>/-audit-.+\.json$/.test(n)).length>=3);
@@ -726,10 +730,12 @@ test('A legacy Doubao partial audit can hand off the remaining papers to CodeBud
   assert.equal(next.effort,'max');
   for(const change of [{model:'GLM 5.4'},{effort:'high'},{merge:'low'},{sentinel:'flag'}]){
     ws.saveJob(s.dir,job,{...next,...change},true);
-    await assert.rejects(s.run('trial'),/已进入抽查/);
+    await s.run('trial');
+    assert.ok(ws.snapshot(s.dir).pilot.passed);
+    assert.equal(s.marks.length,2);
   }
   ws.saveJob(s.dir,{...job,answer:'新答案'},next,true);
-  await assert.rejects(s.run('trial'),/已进入抽查/);
+  await s.run('trial');
   ws.saveJob(s.dir,job,next,true);
   await assert.rejects(s.run('full'),/完成试评/);
   assert.equal(s.marks.length,2);
@@ -784,9 +790,13 @@ test('Teacher confirms an audit resumed under the other engine and checks all pl
   fs.writeFileSync(file,JSON.stringify(before));
   ws.saveJob(s.dir,job,{...settings,engine:'doubao'},true);
   await s.run('audit');
-  assert.notEqual(ws.snapshot(s.dir).approval.id,approval.id);
-  assert.equal(ws.json(file).policy,approval.id);
-  assert.equal(ws.json(file).rows[0].status,'一致');
+  assert.deepEqual(ws.snapshot(s.dir).approval,approval);
+  const cross=ws.json(file);
+  assert.notEqual(cross.policy,approval.id);
+  assert.equal(cross.engine,'doubao');
+  assert.ok(cross.rows.every(r=>r.status==='一致'));
+  cross.rows[1].status='相差超过 2 分，请老师核实';
+  fs.writeFileSync(file,JSON.stringify(cross));
   const answer=({prompt})=>prompt.startsWith('选择')?'1':prompt.startsWith('请查看')?'8':prompt.match(/「(核定 [^」]+)」/)?.[1];
   const result=await s.run('teacher',undefined,undefined,answer);
   assert.match(result,/查回 5 份/);
@@ -882,8 +892,9 @@ test('WO-07 direct change outside the sample, reconnect, full verification and r
   assert.equal(s.events.length,events);
   await s.run('audit');
   assert.equal(ws.snapshot(s.dir).audit.rows.length,audit.rows.length);
-  await assert.rejects(s.run('recalculate',undefined,{merge:'low'},approveChange),/老师定分/);
-  await assert.rejects(s.run('revision'),/老师定分/);
+  await s.run('recalculate',undefined,{merge:'low'},approveChange);
+  await s.run('revision');
+  assert.equal(raw().teacher.score,8);
   assert.equal(writes(),2);
 });
 
@@ -967,6 +978,14 @@ test('WO-07 legacy pending audit recovery is read-only on the platform and direc
   const recovered=ws.snapshot(s.dir);
   assert.equal(recovered.rows[0].score,7);
   assert.equal(recovered.teacherPending,false);
+  // Simulate interruption after the ledger was settled but before audit.json was saved.
+  fs.writeFileSync(file,JSON.stringify(before));
+  assert.equal(ws.snapshot(s.dir).teacherPending,true);
+  await assert.rejects(s.run('audit'),/待核对/);
+  await s.run('verify');
+  assert.equal(ws.snapshot(s.dir).teacherPending,false);
+  assert.deepEqual(ws.snapshot(s.dir).rows[0].teacher,recovered.rows[0].teacher);
+  assert.ok(!s.events.includes('saveRepeatResult'));
   const receipt=fs.readFileSync(file,'utf8');
   await s.run('teacher',undefined,{paperId:row.id,score:6,phrase:'核定 7 → 6'});
   const edited=ws.snapshot(s.dir),merged=edited.audit.rows.find(r=>r.id===row.id);
@@ -1002,7 +1021,8 @@ test('WO-07 interrupted audit resumes after a decision and never overwrites or a
   const after=ws.snapshot(s.dir);
   assert.equal(after.rows[0].score,9);
   assert.equal(after.rows[0].review.score,10);
-  assert.equal(after.rows[0].review.review.total,10);
+  assert.equal(after.rows[0].review.review,undefined);
+  assert.match(after.rows[0].review.status,/教师核定/);
   assert.equal(after.rows[0].review.teacher.score,9);
   assert.deepEqual(after.audit.rows.map(r=>r.id),state.rows.map(r=>r.id));
   assert.equal(s.events.filter(e=>e==='saveRepeatResult').length,1);
@@ -1413,11 +1433,9 @@ test('WO-14 verified direct correction survives 25% to 100% without regrading, s
   const formal=fs.readFileSync(base+'.json','utf8');
   const change=patch=>ws.saveJob(s.dir,job,{...settings,...patch},true);
   s.events.length=0;
-  for(const patch of [{rate:10},{rate:100,auditRule:{merge:'high',sentinel:'third'}}]){
-    change(patch);
-    await assert.rejects(s.run('audit'),/仅允许保持原抽查给分规则/);
-    assert.deepEqual(ws.json(base+'-audit.json'),before);
-  }
+  change({rate:10});
+  await s.run('audit');
+  assert.equal(ws.json(base+'-audit.json').reused,2);
   change({rate:100});
   await s.run('audit');
   const after=ws.json(base+'-audit.json'),row=after.rows.find(x=>x.id===old.id);
@@ -1483,4 +1501,105 @@ test('WO-14 catalog worker isolates API credentials, makes no prompt and emits n
   const [code]=await require('node:events').once(proc,'close');
   assert.equal(code,0);
   assert.deepEqual(messages,[{type:'result',data:{ok:true,models:[{name:'Hy4 (免费)',cliId:'hy4free',efforts:['high'],credits:0}]}}]);
+});
+
+test('WO-15 independent audit, fresh pilot, mixed batches and a portable teacher ruling',async t=>{
+  const s=await scriptedRatings(t,[],{quantity:2,auditAtLimit:true,rate:100});
+  await s.run('full');
+  const {rows,approval,scope,settings,job}=ws.snapshot(s.dir);
+  const dir=path.join(s.dir,'records'),base=path.join(dir,scope);
+  const old=ws.json(base+'.json').find(b=>b.state==='已核对');
+  const next={...settings,engine:'doubao',model:'DeepSeek V4 Pro',effort:'max',limit:'all'};
+  const updated={...job,answer:job.answer+' 允许另一种解法。'};
+  ws.saveJob(s.dir,updated,next,false);
+  const decision={paperId:rows[0].id,score:4,phrase:'核定 10 → 4'};
+  await s.run('teacher',undefined,decision);
+  ws.saveJob(s.dir,updated,next,true);
+  const writes=s.events.filter(e=>e==='saveRepeatResult').length;
+  await s.run('audit');
+  const cross=ws.snapshot(s.dir);
+  assert.deepEqual(cross.approval,approval);
+  assert.equal(cross.lastService.engine,old.engine);
+  const raw=ws.json(base+'-audit.json');
+  assert.equal(cross.audit.model,next.model);
+  assert.equal(cross.audit.engine,next.engine);
+  assert.equal(raw.batches[0].count,1);
+  assert.equal(cross.rows[0].review.status,'老师已定分');
+  assert.ok(!cross.rows[0].review.graded);
+  assert.equal(cross.rows[1].review.review.total,10);
+  assert.deepEqual(cross.rows[1].review.origPoints,[5,5]);
+  assert.ok(raw.cliId);
+  assert.ok(fs.existsSync(path.join(dir,raw.policy+'-confirmed.json')));
+  assert.equal(s.marks.length,2);
+  await assert.rejects(s.run('full'),/完成试评/);
+  await s.run('trial');
+  await s.run('once');
+  ws.saveJob(s.dir,updated,{...next,batch:1},true);
+  assert.ok(ws.snapshot(s.dir).pilot.canResume);
+  await s.run('full');
+  const mixed=ws.snapshot(s.dir);
+  assert.equal(mixed.count,5);
+  assert.equal(mixed.rows[0].score,4);
+  assert.deepEqual(mixed.rows.map(r=>r.model),[cfg.model,cfg.model,next.model,next.model,next.model]);
+  assert.notEqual(mixed.rows[1].jobHash,mixed.rows[2].jobHash);
+  assert.equal(mixed.rows[1].policy,old.policy);
+  assert.equal(ws.json(base+'-audit-partial-2.json').policy,raw.policy);
+  assert.equal(mixed.rows[0].review.teacher.score,4);
+  assert.equal(s.events.filter(e=>e==='saveRepeatResult').length,writes);
+  const csv=ws.csv(s.dir);
+  for(const value of [cfg.model,next.model,'已核定'])assert.ok(csv.includes(value));
+  const {exportJob,importJob}=require('../archive.cjs');
+  const dest=path.join(temp(t),'mixed.autograde.zip');
+  exportJob(s.dir,dest);
+  const copy=importJob(dest,temp(t)).dir;
+  assert.equal(ws.csv(copy),csv);
+  assert.deepEqual(ws.snapshot(copy).audit,mixed.audit);
+  assert.equal(ws.snapshot(copy).needsVerification,true);
+  assert.throws(()=>ws.checkTask(copy,'full'),/核对提交/);
+  const out=await s.run('revision');
+  assert.match(out,/跳过 1 份/);
+  assert.match(out,/独立回评 1 \/ 1/);
+  const revised=ws.snapshot(s.dir);
+  assert.equal(revised.audit,null);
+  assert.deepEqual(revised.rows[0].teacher,cross.rows[0].teacher);
+  assert.equal(revised.rows[0].model,cfg.model);
+  assert.equal(revised.rows[1].model,next.model);
+  assert.equal(revised.rows[1].revisions[0].model,cfg.model);
+  assert.equal(s.events.filter(e=>e==='saveRepeatResult').length,writes);
+});
+
+test('WO-15 only teacher decisions left, pending records, interrupted changes and read-only copies',async t=>{
+  const s=await scriptedRatings(t,[],{quantity:1,rate:100,auditAtLimit:true});
+  await s.run('full');
+  const {scope,rows,settings,job}=ws.snapshot(s.dir);
+  const base=path.join(s.dir,'records',scope);
+  const change={paperId:rows[0].id,score:6,phrase:'核定 10 → 6'};
+  await s.run('teacher',undefined,change);
+  ws.saveJob(s.dir,{...job,notes:'修改细则说明'},{...settings,effort:'max'},true);
+  const ledger=ws.json(base+'.json');
+  s.events.length=0;
+  assert.match(await s.run('revision'),/无需重评/);
+  assert.match(await s.run('recalculate',undefined,{merge:'low'},assert.fail),/无需重评/);
+  assert.deepEqual(ws.json(base+'.json'),ledger);
+  for(const key of ['question','block','maxScore'])
+    assert.throws(()=>ws.saveJob(s.dir,{...job,[key]:key==='maxScore'?11:'19'},settings,true),/不能改变/);
+  const save=require('../../engine/records.cjs').save;
+  const blocked=async pattern=>{
+    for(const mode of ['trial','once','full','audit','revision','recalculate','teacher'])
+      await assert.rejects(s.run(mode,undefined,mode==='recalculate'?{merge:'low'}:mode==='teacher'?change:undefined),pattern);
+  };
+  save(base+'.json',[...ledger,{state:'已发起待核',start:1,plan:[{id:'pending',score:8}]}]);
+  await blocked(/待核对/);
+  const receipt=structuredClone(ledger);
+  receipt.find(b=>b.state==='已核对').plan[0].teacher.pending=true;
+  save(base+'.json',receipt);
+  for(const mode of ['trial','once','full','audit','revision','recalculate'])
+    await assert.rejects(s.run(mode),/待核对/);
+  save(base+'.json',ledger);
+  save(base+'-revision.json',{items:[],policy:'not-current'});
+  await blocked(/重评/);
+  fs.unlinkSync(base+'-revision.json');
+  ws.update(s.dir,{readOnly:true});
+  await blocked(/只读/);
+  assert.ok(!s.events.some(e=>['singleGet','singleSend','getManyContent','uploadManyResult','saveRepeatResult'].includes(e)));
 });

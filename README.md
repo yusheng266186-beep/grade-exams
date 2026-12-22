@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Desktop v3.5.1" src="https://img.shields.io/badge/Desktop-v3.5.1-326891?style=flat-square"></a>
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Desktop v3.5.2" src="https://img.shields.io/badge/Desktop-v3.5.2-326891?style=flat-square"></a>
   <a href="docs/cli.md"><img alt="Core Engine Pure Node.js · 0 Deps" src="https://img.shields.io/badge/Core_Engine-Pure_Node.js_%C2%B7_0_Deps-31765B?style=flat-square"></a>
   <a href="#下载安装"><img alt="Platform macOS arm64 | Windows x64" src="https://img.shields.io/badge/Platform-macOS_arm64_%7C_Windows_x64-536580?style=flat-square"></a>
   <a href="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml/badge.svg"></a>
@@ -37,7 +37,7 @@
 | macOS 13+ · Apple Silicon | [macOS arm64 · .dmg](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 打开磁盘映像，将「自动阅卷」拖到「应用程序」 |
 | Windows 10 / 11 · x64 | [Windows x64 · Setup.exe](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 运行安装向导，从开始菜单或桌面打开 |
 
-两端均可离线安装。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录一个评分服务。v3.5.1 的构建配置锁定以下组件。
+两端均可离线安装。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录一个评分服务。v3.5.2 的构建配置锁定以下组件。
 
 | Electron | Node.js | Doubao CLI | CodeBuddy CLI |
 | --- | --- | --- | --- |
@@ -46,16 +46,16 @@
 <details>
 <summary>安装前核对 SHA-256</summary>
 
-在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v3.5.1 为例。
+在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v3.5.2 为例。
 
 ```sh
 # macOS
-shasum -a 256 "grade-exams-v3.5.1-macos-arm64.dmg"
+shasum -a 256 "grade-exams-v3.5.2-macos-arm64.dmg"
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.1-windows-x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.2-windows-x64-setup.exe"
 ```
 
 </details>
@@ -148,7 +148,11 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.1-windows-x64-se
 2. **普通卷数 = 已阅卷数 − 必查卷数**。普通卷抽样目标为 `普通卷数 × 抽查比例`，默认 25%，可设 1%–100%。按 5 个分数段分层随机抽取，每个含普通卷的段至少抽 1 份。
 3. **实查数 = 必查卷数 + 各段普通卷实抽数之和**。例如已阅 100 份，必查 20 份，普通卷抽样目标为 80 × 25% = 20 份。分层保底可能提高实抽数。
 
-整题完成后自动抽查，也可在指定停批点勾选抽查。对同一批已阅卷，老师定分查回后可保持抽查给分规则不变，将比例从 25% 调高到 100%。旧报告存档，保留已完成的抽查、原图和老师定分，仅补查剩余答卷。待查回时先核对提交，已有老师定分时不能调低比例或更换抽查给分规则。**抽查只生成复核依据，不自动改分。**
+整题完成后自动抽查，也可在停批点或任意已有成绩的阶段抽查。**抽查不自动改分，也不替换正批确认记录。** 报告记录抽查所用的服务、模型、思考强度、CLI ID 和服务路由。
+
+- 同一批已阅卷、设置不变时，从未完成的卷继续。只调高或调低比例时，旧报告存档，沿用已完成的抽查，仅补查新增卷。调低比例后，保留的份数可能高于新目标。
+- 换服务、模型、强度、细则或抽查给分规则时，旧报告存档，新抽中的答卷重新盲评。老师已定分的卷留在抽查表中，不再送评。
+- 即使已有半程抽查，也可以用新配置试评。试评通过、老师确认范围后续批剩余卷。原批次保留各自的模型、细则版本和评分记录。
 
 ### 晨间复核与改分
 
@@ -156,9 +160,11 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.1-windows-x64-se
 
 | 教师要解决的问题 | 选择的路径 | 依据与限制 |
 | --- | --- | --- |
-| 只改合分或取整方法 | **重算成绩** | 复用原有两次或三次分数，预览差异，不重新领卷或发图。待核、抽查未完或已有教师定分等情况先处理 |
-| 分项标准改变 | **按新标准重评** | 尚未开始抽查时修改细则，重新发送原卷评分，对照差异后确认 |
-| 一份卷存在争议 | **教师单卷核定** | 半程也可操作。任务空闲、无待核提交、具备本机原图和已核对正式记录时，核实原分与新分并输入确认短语，查回后更新 |
+| 只改合分或取整方法 | **重算成绩** | 跨批次复用完整的双评、三评原分，预览差异，不领新卷、不发图 |
+| 分项标准改变 | **按新标准重评** | 已抽查也可重评。按新标准重新发送需要重评的原卷，对照差异后确认 |
+| 一份卷存在争议 | **教师单卷核定** | 半程、换模型或微调细则后也可操作。核对本机正式记录、原图和平台成绩，输入确认短语，查回后更新 |
+
+重评、重算自动跳过老师已定分的答卷，完成查回后归档旧抽查。存在待核提交、待查回改分或中断的重评、重算时，先查回或继续原操作。只读复查副本不能直接提交或改分。
 
 ## 系统架构与模块全景
 
@@ -353,7 +359,7 @@ flowchart TB
 
 ## 命令行、受控本机控台与 AI Agent
 
-根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与桌面 v3.5.1 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
+根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与桌面 v3.5.2 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
 
 以下命令用于在线模式。先打开专窗并登录原题，再生成作业模板。按[示例](examples/job.example.json)编辑后执行第三行校验，三步均不提交成绩。
 
@@ -370,7 +376,7 @@ node grade.cjs "../jobs/q18" --validate
 > [!WARNING]
 > 只允许可信的本机程序连接控台。它能读取原卷、修改作业并发起正式提交。业务调用仍受试评和确认校验约束。登录与凭据管理留在桌面端。
 
-## 从 v3.0.0 到 v3.5.1
+## 从 v3.0.0 到 v3.5.2
 
 <details>
 <summary>展开版本编年史 · 从命令行盲查到多教师跨机接续</summary>
@@ -390,7 +396,8 @@ node grade.cjs "../jobs/q18" --validate
 | [v3.2.8](https://github.com/yusheng266186-beep/grade-exams/commit/cc6866a6550648f4dca8fe2749d6f60e551ace4b) | 加入阅卷助手，首次开评须通过可续跑的实测试评 |
 | [v3.2.9](https://github.com/yusheng266186-beep/grade-exams/commit/2103da77672ad2afcafcc4cd83201b1e3706b7db) | 在对话中选择原卷、核对细则草稿，扩展桌面操作入口 |
 | v3.5.0 | 多教师分区、跨机迁移、高分题自适应双评、单路恢复、晨间复核、用量账本、同组监控与本机控台 |
-| **v3.5.1** | 支持老师定分后调高比例补查，新增双 CLI 模型目录、免扣费刷新与按模型校验思考强度 |
+| v3.5.1 | 支持老师定分后调高比例补查，新增双 CLI 模型目录、免扣费刷新与按模型校验思考强度 |
+| **v3.5.2** | 支持跨服务抽查、新配置试评后续批、异构批次重算和抽查后重评。老师定分自动保留 |
 
 </details>
 
@@ -402,9 +409,9 @@ node grade.cjs "../jobs/q18" --validate
 
 ## 本地开发、测试矩阵与源码复现
 
-| 验证入口 | v3.5.1 覆盖范围 |
+| 验证入口 | v3.5.2 覆盖范围 |
 | --- | --- |
-| `npm test` | 根目录 25 组套件，覆盖阅卷、扩容补查、双 CLI 查询、合分与恢复逻辑 |
+| `npm test` | 根目录 26 组套件，覆盖阅卷、跨服务抽查、混合批次续批和定分保护、双 CLI 查询、合分与恢复逻辑 |
 | `npm test --prefix desktop` | 7 个测试文件，覆盖模型刷新、材料、助手、试评、模拟提交、分区、迁移与控台 |
 | [CI](.github/workflows/ci.yml) | Ubuntu、macOS、Windows × Node.js 20 / 24。两档运行语法检查和根测试，24 另跑桌面套件 |
 

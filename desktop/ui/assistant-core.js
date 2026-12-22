@@ -20,7 +20,7 @@ const assistantCore=(()=>{
     exportScores:'导出成绩',exportReport:'导出抽查报告',guide:'使用说明',settings:'账号与设置',capture:'读取本题',none:'答疑'
   };
   const field=(key,value)=>options[key]?.[value]??value;
-  function proposal(cfg,patch,models,locked=false,modelCatalog){
+  function proposal(cfg,patch,models,_locked=false,modelCatalog){
     if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('请说清要修改的设置。');
     const next={...cfg},allowed=Object.keys(labels),extras=[];
     if(Object.hasOwn(patch,'auditAtLimit')){
@@ -50,8 +50,6 @@ const assistantCore=(()=>{
     if(['engine','model','effort'].some(k=>Object.hasOwn(patch,k))&&(!Object.hasOwn(models,next.engine)||!models[next.engine].includes(next.model)||!guide.efforts(next.engine,next.model,modelCatalog).includes(next.effort)))
       throw Error('所选服务不支持这个模型或思考强度，请在批阅设置里重新选择。');
     const changed=allowed.filter(k=>cfg[k]!==next[k]);
-    if(locked&&changed.some(k=>!['lanes','chunk','batch','limit','quantity','trialCount','rate'].includes(k)))
-      throw Error('本题已有成绩。调整模型或给分规则请先查看「按新标准重评」。');
     const changeset=Object.fromEntries(changed.map(k=>[k,next[k]]));
     if(Object.hasOwn(patch,'auditAtLimit'))changeset.auditAtLimit=next.auditAtLimit;
     if(Object.hasOwn(patch,'auditRule'))changeset.auditRule=next.auditRule||null;

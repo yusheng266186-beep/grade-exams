@@ -5,7 +5,7 @@ const enc=x=>String(x??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&
 const I=id=>icons[id]||'';
 function blocked(cmd){
   if(!d()||state.page==='home')return false;
-  if(d().readOnly)return /^(run:|auditRules$|history$|checkScore$)/.test(cmd);
+  if(d().readOnly)return /^(run:|rules$|auditRules$|history$|checkScore$)/.test(cmd);
   if(!d().needsVerification&&!d().pendingCount&&!d().teacherPending)return false;
   return /^run:/.test(cmd)&&!['run:verify','run:void'].includes(cmd)&&!(d().revision&&['run:revision','run:recalculate'].includes(cmd));
 }
@@ -252,16 +252,15 @@ function rubric(){
     </div>`;
 }
 function originalService(){
-  const x=d(),a=x?.approval;
+  const x=d(),a=x?.lastService||x?.approval;
   if(sample()||!a||(!x.checked&&!x.audit)||x.revision)return null;
   const {engine,model,effort}=a;
   if(!advice.info(engine,model,env.modelCatalog)||!advice.efforts(engine,model,env.modelCatalog).includes(effort))return null;
-  return model!==C().model||effort!==C().effort?{engine,model,effort}:null;
+  return engine!==C().engine||model!==C().model||effort!==C().effort?{engine,model,effort}:null;
 }
 function serviceHint(){
   const x=d();
-  if(x.audit)return '已经开始抽查，请保留开评时的模型和强度。';
-  if(x.checked)return '换模型或强度后，需要按新标准重评。';
+  if(x.checked||x.audit)return '抽查可直接换服务、模型或强度。用新配置续批前请先试评。';
   return '登录后先点「测试识图」。';
 }
 function serviceConfig(){
@@ -274,8 +273,8 @@ function serviceConfig(){
     ${field('评分服务','settings.engine',[['','选择服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}
     ${field('模型','settings.model',modelList,'',!c.engine)+field('思考强度','settings.effort',effortList,'',!c.model)}
     </div>
-    ${prior?`<div class="model-help"><small>本题原来用 ${enc(names[prior.engine])} · ${enc(prior.model)} · ${enc(prior.effort)}。继续批阅或抽查前，请先恢复。</small>
-      ${btn('restoreService','恢复原设置','history','small',busy(),'仅恢复本题的评分服务、模型与思考强度')}</div>`:guide.modelHelp(c)}
+    ${prior?`<div class="model-help"><small>本题此前使用 ${enc(names[prior.engine])} · ${enc(prior.model)} · ${enc(prior.effort)}。可直接用当前设置，也可一键恢复。</small>
+      ${btn('restoreService','恢复上批设置','history','small',busy(),'仅恢复本题的评分服务、模型与思考强度')}</div>`:guide.modelHelp(c)}
     <p class="hint">${serviceHint()}两项测试都用练习图，会消耗额度。</p>
     ${accountsUI.cards()}
     <div class="card-foot">${actions(btn('settings','登录服务','circle-user-round','small'),btn('run:check','测试识图','scan-eye','small',busy()),btn('run:probe','测试并发','activity','small',busy()))}</div>`;
@@ -413,13 +412,12 @@ function pilotSummary(){
     '共试评 '+trialSize()+' 份，成绩只保存在本机。'+(d().total-d().count<(C().trialCount??10)?'剩余不足，全部用于试评。':'通过后再确认正式阅卷。');
   const settings=r?enc((names[r.engine]||r.engine)+' · '+r.model+' / '+r.effort+' · 并发 '+r.lanes+' · 每批 '+r.batch+' 份 · 每次看 '+r.chunk+' 份'):'';
   const stats=m?'上次试评 '+m.count+' / '+m.requested+' 份 · '+(scoring.isSingle(p.config.mergeMode)?'单评':'三评 '+m.thirds+' 份')+' · 待核 '+m.held+' 份 · 较慢一批 '+m.p95+' 秒':'';
-  const applicable=!d().checked||r&&C().engine===r.engine&&r.model===C().model&&r.effort===C().effort;
   return `<div class="pilot-note">
     <div class="spread">${chip(label,ready?'good':m?'hot':'')}${btn('pilotRules','怎么算的','circle-help','quiet small')}</div>
     <p>${enc(detail)}</p>
     ${m?'<small>'+enc(stats)+'</small>':''}
     ${r?'<div class="pilot-choice"><strong>'+(p.verified?'实测建议':'建议复试')+'</strong><span>'+settings+'</span></div>':''}
-    ${r&&!applied&&applicable?btn('usePilot','填入建议，再试评','sliders-horizontal','small',busy()):''}
+    ${r&&!applied?btn('usePilot','填入建议，再试评','sliders-horizontal','small',busy()):''}
   </div>`;
 }
 function pilotRules(){
@@ -452,7 +450,7 @@ function runView(){
     ${x.legacySingle?sm+tip('历史单评成绩只读','请重新选择双评规则，再点「按新标准重评」。保留原评分，涉及改分时需另行确认。'):''}
     ${x.pendingCount?sm+tip('有 '+x.pendingCount+' 份待核对','请先点「核对提交」，程序不会自动重交。'):''}
     <div class="card-foot">${actions(btn('run:verify',x.teacherPending?'查回上次改分':'核对提交','refresh-cw','small',frozen),btn('run:audit','抽查','scan-eye','small',frozen||!x.count||x.teacherPending),
-        !sample()?btn('run:revision','按新标准重评','list-restart','small',frozen||!x.checked||!!x.audit&&!x.legacySingle||x.hasTeacher||!!x.recalculating):'',x.pendingCount?btn('run:void','处理未提交记录','history','small',frozen):'') }</div>`,'<span id="batchSummary">'+batchSummary()+'</span>','run-progress')}
+        !sample()?btn('run:revision','按新标准重评','list-restart','small',frozen||!x.checked||!!x.recalculating):'',x.pendingCount?btn('run:void','处理未提交记录','history','small',frozen):'') }</div>`,'<span id="batchSummary">'+batchSummary()+'</span>','run-progress')}
     ${panel('评分服务',serviceConfig(),(sample()?'':refreshButton('current'))+'<small id="saved">'+(sample()?'体验模式':'自动保存')+'</small>','run-service')}
     ${panel('本次进展',`${x.lastRun?.error&&!running&&!(x.lastRun.mode==='trial'&&x.pilot?.metrics&&x.pilot.time>x.lastRun.at)?'<p class="warn">'+enc(teacherText.problem(x.lastRun.error))+'</p>'+sm:''}<div id="live" role="log">${teacherText.logView(logs,x,running)}</div>`,
       running?actions('<span class="status busy">'+modes[state.active]+'中</span>',btn('stop','停止','circle-stop','small danger')):x.lastRun?chip(modes[x.lastRun.mode]+(x.lastRun.cancelled?' · 已取消':x.lastRun.ok?' · 已完成':' · 已暂停'),x.lastRun.ok?'good':'hot'):'',sample()?'run-log wide':'run-log')}
@@ -518,7 +516,7 @@ function filteredRecords({groups,rows}){
   const single=rows.every(r=>scoring.historical(r.mergeMode,r.result));
   return header+(k==='trial'&&d().pilot?pilotSummary()+sm:'')+jump+table(['答卷',...(single?['单评']:['第一次','第二次','第三次']),'得分','抽查','状态',''],rows.map((r,i)=>{
     const v=r.result,a=r.review,t=r.teacher;
-    const status=t?t.pending?'改分待查回':'教师已核定':reviewRules.queued(a)?'排队中':reviewRules.unresolved(r)?a.status:
+    const status=t?t.pending?'改分待查回':'老师已定分':reviewRules.queued(a)?'排队中':reviewRules.unresolved(r)?a.status:
       reviewRules.difference(r)||a?.status||r.state;
     const warning=r.warning?chip(reviewRules.levels[r.warning],r.warning):'';
     const label=enc(r.label)+(r.reviewed?'<small class="seen">已看过</small>':'');
@@ -844,7 +842,6 @@ function directWait(r,loaded){
   if(busy())return '任务运行中，只读查看。请等任务结束后再核定分数。';
   if(r.external)return '缺少本机正式记录，请前往平台人工处理。';
   if(d().teacherPending||d().pendingCount)return '还有提交待查回。请先核对提交，切勿重交。';
-  if(d().legacySingle)return '历史单评成绩只读，请先按新标准重评。';
   if(d().revision)return '请先完成上次回评。';
   if(!(d().count>0&&d().count<=d().total))return '请先核对已阅进度。';
   if(r.platformScore!=null&&r.platformScore!==r.score)return '平台成绩与本机不符，请先到平台人工核对。';
@@ -1029,7 +1026,7 @@ function questionDialog(data,job=d()){
   const audit=job.audit?.rows?.filter(x=>x.status.includes('核实')&&!x.teacher)||[];
   const list=data.prompt.includes('选择待核实')?table(['编号','位置','原分','回评'],audit.map((a,i)=>[i+1,enc(a.label),a.score,a.review?.total??'—'])):'';
   let reply=false;
-  const revision=data.recalculate&&data.rows?.length?table(['答卷','原分','新分'],data.rows.map(a=>['第 '+a.n+' 份',a.old,a.now])):data.prompt.includes('应用改分')&&job.revision?table(['序号','原分','建议分'],job.revision.map((a,i)=>[i+1,a.old,a.now])):'';
+  const revision=data.rows?.length?table(['答卷','原分',data.recalculate?'新分':'建议分'],data.rows.map(a=>['第 '+a.n+' 份',a.old,a.now])):data.prompt.includes('应用改分')&&job.revision?table(['序号','原分','建议分'],job.revision.map((a,i)=>[i+1,a.old,a.now])):'';
   dialog(modes[state.active]||'教师确认',list+revision+sm+`<p>${enc(data.prompt.replace(/ > $/,'').replace('，回车退出','，点取消可以退出').replace('回车仅保留建议','取消只保留建议').replace('，回车取消','，点取消可返回'))}</p>${sm}<input id="response" aria-label="教师输入" autocomplete="off">`,
     btn('close','取消')+btn('answer','确认','check','primary'),'',
     ()=>{if(!reply)call('answer',{token:data.id,value:''})});
@@ -1046,18 +1043,19 @@ function questionDialog(data,job=d()){
 }
 const scoreDescription=scoring.describe;
 function auditNotice(c){
-  const last=d().audit;
+  const x=d(),last=x.audit;
+  if(x.teacherPending)throw Error('有老师定分待查回，请先核对提交。');
   const note='只抽查已阅卷，不领新卷，不改正式成绩。';
-  if(!last||last.total!==d().count)return note;
+  if(!last)return note;
+  if(last.total!==x.count)return '将归档半程抽查报告，按当前已阅清单抽查。老师定分保留，不再送评。'+note;
   const next=scoring.auditOptions(c);
-  if(scoring.sameAudit(last,next))return '沿用已完成的抽查，只继续未完成的部分。'+note;
-  const same=scoring.sameAudit({...last,auditRate:next.auditRate},next);
-  if(d().hasTeacher){
-    if(d().teacherPending)throw Error('有老师定分待查回，请先核对提交。');
-    if(same&&next.auditRate>(last.auditRate??0.25))return '只调高抽查比例，已抽查和老师已定分的答卷会原样保留，仅补查新增答卷。旧报告会存档。'+note;
-    throw Error('已有老师定分。可以保持抽查给分规则不变并调高比例补查剩余答卷，但不能修改给分规则或调低比例。');
-  }
-  return (same?'只调整比例，已抽查过的卷会沿用原结果。':'给分规则有变化，按新规则重新抽查。')+'旧报告会存档。'+note;
+  const route=c.engine==='codebuddy'?env.account?.serviceRoute||'internal':'internal';
+  const cliId=advice.info(c.engine,c.model,env.modelCatalog)?.cliId??x.cliId??null;
+  const same=scoring.sameAuditSource(last,{...c,jobHash:x.jobHash,serviceRoute:route,cliId})&&
+    scoring.sameAudit({...last,auditRate:next.auditRate},next);
+  if(!same)return '已更换抽查模型/规则，将归档旧报告并按新设置重新抽查（老师已定分的答卷会保留定分记录）。'+note;
+  return (last.auditRate===next.auditRate?'沿用已完成的抽查，只继续未完成的部分。':
+    '已抽查过的卷和老师定分将原样保留，仅补查新增答卷。旧报告会存档。')+note;
 }
 function ruleDetails(c,mode,proposal,withAudit){
   const {itemText}=ruleEditor.thresholds();
@@ -1078,18 +1076,12 @@ async function ask(mode){
   }
   if(scoring&&state.page==='rubric'&&!controls.validateRubric())return;
   if(d()?.revision&&!['verify',d().recalculating?'recalculate':'revision'].includes(mode))throw Error(d().recalculating?'请先点「继续重算」。':'请先点「按新标准重评」完成上次操作。');
-  if(['trial','once','full','audit','recalculate'].includes(mode)&&originalService()){
-    close();await go('run');
-    $('[data-cmd="restoreService"]')?.focus();
-    throw Error('本题已交过成绩，请在「评分服务」点「恢复原设置」，再继续。');
-  }
   if(!sample()&&(diagnostic||scoring)&&(!C().engine||!C().model||!C().effort)){
     await go('run');throw Error('请先选择评分服务、模型和思考强度。');
   }
-  if(['revision','recalculate'].includes(mode)&&d().hasTeacher)throw Error('已有老师定分，无法重算或回评。');
   if(mode==='teacher'&&teacherWait())throw Error(teacherWait());
   if(mode==='probe'&&C().lanes<2)throw Error('当前只能依次评分。要测试同时评分，请把并发数调到 2 或更高。');
-  if(!['verify','void'].includes(mode))await save(!diagnostic&&mode!=='calibrate');
+  if(!['verify','void'].includes(mode))await save(!diagnostic&&!['calibrate','teacher'].includes(mode));
   if(!diagnostic&&online()&&!d().binding)throw Error('请先登录智慧教育云并读取当前题目。');
   if(['once','full'].includes(mode)&&d().total&&C().limit!=='all'){
     const range=advice.scope(C(),d().count,d().total);
@@ -1110,6 +1102,8 @@ async function ask(mode){
   const complete=d().count+(mode==='once'?number:range.remaining)===d().total;
   const willAudit=formal&&(complete||mode==='full'&&c.limit!=='all'&&c.auditAtLimit);
   const more=willAudit?' 达到目标后抽查已阅卷，不自动改分。':'';
+  const skipped=['revision','recalculate'].includes(mode)?d().rows.filter(r=>r.teacher).length:0;
+  const skipNotice=skipped?'已自动跳过 '+skipped+' 份老师已定分的答卷，保留老师原定分。':'';
   const desc={
     check:'用一张练习图检查能不能读图。会用少量额度，不领取学生答卷。',
     probe:(c.lanes>4?'先测试能否同时评 4 次，通过后再试 '+c.lanes+' 次。':'测试能否同时评 '+c.lanes+' 次。')+'使用练习图，会消耗额度，不领取学生答卷。',
@@ -1117,7 +1111,7 @@ async function ask(mode){
     once:'只批这一次，最多 '+number+' 份。分数会'+where+'，随后逐份核对。'+more,
     full:'已阅 '+d().count+' 份，再批 '+range.remaining+' 份后停止。每批最多 '+Math.min(size,range.remaining)+' 份，分数会'+where+'。'+more,
     audit:mode==='audit'?auditNotice(c):'',
-    revision:'按新标准重新看卷并评分。看到差异表后，再决定是否改分。之前已确认改分的，会继续处理剩余答卷。',
+    revision:'按新标准重新看卷并评分。看到差异表后，再决定是否改分。之前已确认改分的，会继续处理剩余答卷。完成后旧抽查报告会存档。',
     verify:'查询之前的成绩是否提交成功。不会领新卷或重复提交。',
     void:'请先核实平台没有收到这些成绩。确认后只清除这批待核对的标记。',
     teacher:'请先对照原图，再选择答卷、填写分数。最后确认才会改分。',
@@ -1128,7 +1122,7 @@ async function ask(mode){
   const proposal=mode==='recalculate'?(d().recalculating?ruleEditor.currentProposal(d().proposedMode):state.ruleProposal):undefined;
   if(mode==='recalculate'&&!proposal)throw Error('先选择给分规则。');
   const review=mode==='verify'?undefined:await use('review',{mode,proposal,job:diagnostic||mode==='calibrate'?null:J(),settings:C()});
-  dialog('确认'+modes[mode],tip(modes[mode],desc)+gap+`<div class="details">${!diagnostic?pair('考试与题目',J().exam+' · '+J().question+' 题 / '+J().maxScore+' 分 · 题块 '+J().block):''}${scoring||diagnostic?pair('评分方式',id):''}
+  dialog('确认'+modes[mode],tip(modes[mode],skipNotice+desc)+gap+`<div class="details">${!diagnostic?pair('考试与题目',J().exam+' · '+J().question+' 题 / '+J().maxScore+' 分 · 题块 '+J().block):''}${scoring||diagnostic?pair('评分方式',id):''}
     ${!sample()&&['trial','once','full'].includes(mode)?pair('怎么批',advice.plan(c,online()).summary):''}
     ${scoring||proposal?ruleDetails(c,mode,proposal,willAudit):''}
     ${scoring?pair('题干',J().prompt)+pair('参考答案',J().answer)+pair('评分细则',J().criteria.map(x=>x.key+'　'+x.points+' 分　'+x.rule).join('\n'))+pair('补充说明',J().notes||'无'):''}</div>`,

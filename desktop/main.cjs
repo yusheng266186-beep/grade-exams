@@ -295,7 +295,7 @@ function run(dir,mode,ok,review,proposal,paper,tried=new Set(),expectedProgress)
   else ws.writable(data);
   if(rating.includes(mode)||['check','probe'].includes(mode)){
     ws.ensure(ok===true&&review===approval(data,mode,proposal),'当前任务或细则已变，请重新核对后确认。');
-    ws.validateOptions(data.settings,data.kind!=='demo',accounts.view().serviceRoute,catalogFile());
+    ws.validateOptions(data.settings,data.kind!=='demo'&&mode!=='recalculate',accounts.view().serviceRoute,catalogFile());
   }
   const engine=data.settings.engine;
   const cli=data.kind!=='demo'&&['trial','full','once','revision','audit','check','probe'].includes(mode)?accounts.context(engine):undefined;
@@ -577,7 +577,7 @@ async function call(op,b){
         const data=ws.metaFor(dir);
         ws.ensure(data.kind==='istudyway'&&data.binding&&data.binding===b.binding&&b.allowed===true,'请关联本题并确认使用所选材料。');
         const current=snapshot(dir);
-        ws.ensure(!current.rows.length&&!current.pendingCount&&!current.audit&&!current.revision,'已有正式批阅记录，请在原细则中使用变更回评。');
+        ws.ensure(!current.rows.length&&!current.pendingCount&&!current.audit&&!current.revision,'已有批阅记录，请直接在「评分细则」中编辑。改动不会自动修改已交成绩。');
         const stamp=fingerprint(data);
         const result=await prepareMaterials('generate',{dir,stamp,input:b.input});
         ws.ensure(fingerprint(ws.metaFor(dir))===stamp,'作业已更改，请重新生成。');

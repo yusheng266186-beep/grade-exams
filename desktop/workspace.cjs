@@ -54,6 +54,7 @@ function checkTask(dir,mode){
   const s=snapshot(dir);
   if(mode==='teacher'&&s.teacherPending)return;
   ensure(!s.pendingCount&&!s.teacherPending,'还有待核对的提交或改分，请先核对提交。');
+  ensure(!s.revision||mode===(s.recalculating?'recalculate':'revision'),s.recalculating?'请先继续重算。':'请先完成上次重评。');
   ensure(!m.needsVerification||s.revision&&['revision','recalculate'].includes(mode),'请先关联原题并核对提交，再继续批阅。');
 }
 function update(dir, patch) {
@@ -204,26 +205,31 @@ function snapshot(dir,serviceRoute=publicInfo().serviceRoute||'internal',cacheFi
   ensure(hex(scope),'无法识别题目。');
   const base=path.join(dir,'records',scope);
   const batches=json(base+'.json',[]);
-  const audit=mergedAudit(json(base+'-audit.json',null),batches);
+  const rawAudit=json(base+'-audit.json',null);
+  const audit=mergedAudit(rawAudit,batches);
   const revision=json(base+'-revision.json',null);
   const approval=json(base+'-approval.json',null);
   const files=papers(dir);
   const driver=require('../engine/pilot.cjs');
   const report=driver.read(path.join(dir,'records'),scope);
   const settings={...scoring.defaults,trialCount:10,...m.settings};
+  const file=path.join(dir,'job.json');
+  const jobHash=fs.existsSync(file)&&identity(json(file))===identity(m.job)?identity(load(file)):null;
+  const model=modelInfo(settings.engine,settings.model,cacheFile,serviceRoute);
+  const cliId=model?.efforts.includes(settings.effort)&&model.cliId;
+  const batch=batches.findLast(done);
+  const last=batch?.revisions?.find(v=>v.engine)??batch;
+  const lastService=last?.engine ? {engine:last.engine,model:last.model,effort:last.effort} : null;
   let pilot=null;
   if(report){
-    const file=path.join(dir,'job.json');
-    const unchanged=fs.existsSync(file)&&identity(json(file))===identity(m.job)&&identity(load(file))===report.job;
+    const unchanged=jobHash===report.job;
     const count=m.progress?.count||0,total=m.kind==='istudyway'?m.progress?.total:files.length;
-    const model=modelInfo(settings.engine,settings.model,cacheFile,serviceRoute);
-    const cliId=model?.efforts.includes(settings.effort)&&model.cliId;
     const canResume=!m.readOnly&&!scoring.isSingle(settings)&&unchanged&&!!cliId&&!revision&&!batches.some(pending)&&driver.canResume(report,{
       info:{scope,binding:m.binding??approval?.binding,jobHash:report.job,count,total},
       policy:approval,config:driver.config({...settings,cliId,serviceRoute}),records:batches
     });
     const current=canResume||(unchanged&&report.config?.engine===settings.engine&&(settings.engine!=='codebuddy'||(report.config.serviceRoute||'internal')===serviceRoute)&&driver.fresh(report)&&
-      !report.used&&report.count===count&&report.total===total);
+      report.config.cliId===cliId&&!report.used&&report.count===count&&report.total===total);
     const {config,metrics,history,id,time,used}=report;
     const recommendation=driver.fresh(report)&&!scoring.isSingle(report.recommendation?.mergeMode)?report.recommendation:null;
     const reason=driver.explain(report,m.lastRun);
@@ -243,14 +249,16 @@ function snapshot(dir,serviceRoute=publicInfo().serviceRoute||'internal',cacheFi
     b.plan.forEach((p,index)=>{
       const review=done(b)?reviews.get(p.id):null;
       const file=files[b.start+index];
+      const rating=b.revisions?.find(v=>v.plan[index]?.id===p.id&&v.plan[index].skipped)??b;
       if(done(b))present.add(p.id);
       group.push({batch:batch+1,index:index+1,number:b.start+index+1,id:p.id,file,label:m.labels?.[file]||file||'第 '+(b.start+index+1)+' 份',
         score:effectiveScore(p,review),originalScore:p.score,hasFingerprint:hex(p.sha),teacher:effectiveTeacher(p,review),
         revisions:(b.revisions||[]).map(v=>{
           const i=v.plan.findIndex(old=>old.id===p.id);
-          return i<0?null:{at:v.at,model:v.model,effort:v.effort,mergeMode:v.mergeMode,score:v.plan[i].score,result:v.result?.[i]};
+          return i<0||v.plan[i].skipped?null:{at:v.at,engine:v.engine,model:v.model,effort:v.effort,mergeMode:v.mergeMode,score:v.plan[i].score,result:v.result?.[i]};
         }).filter(Boolean),
-        state:b.state,mergeMode:b.mergeMode||'balanced', result:b.result?.[index],review,time:b.time,engine:b.engine,model:b.model,effort:b.effort});
+        state:b.state,mergeMode:rating.mergeMode||'balanced', result:b.result?.[index],review,time:b.time,
+        engine:rating.engine,model:rating.model,effort:rating.effort,policy:rating.policy,jobHash:rating.jobHash,cliId:rating.cliId,serviceRoute:rating.serviceRoute});
     });
   });
   const external=[...reviews.values()].filter(x=>!present.has(x.id)).map(r=>({id:r.id,review:r,label:r.label,score:effectiveScore(r,r),teacher:effectiveTeacher(null,r),external:true}));
@@ -262,12 +270,17 @@ function snapshot(dir,serviceRoute=publicInfo().serviceRoute||'internal',cacheFi
   }
   const all=[...rows,...external];
   const cal=json(path.join(dir,'calibration','calibration-summary.json'),null);
-  return {...m,legacySingle:batches.some(b=>done(b)&&scoring.singleBatch(b)),legacyScale:maxScore===null,settings,pilot,...summary(dir),scope,rows,waiting,trials,external,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows,auditRate:audit.auditRate,mergeMode:audit.mergeMode,sentinelMode:audit.sentinelMode},
+  const receipt=audit&&!audit.jobHash&&hex(audit.policy)?json(path.join(path.dirname(base),audit.policy+'-confirmed.json')):null;
+  const source=receipt||audit;
+  return {...m,legacySingle:rows.some(r=>!r.teacher&&scoring.historical(r.mergeMode,r.result)),legacyScale:maxScore===null,settings,pilot,...summary(dir),scope,rows,waiting,trials,external,
+    jobHash,lastService,cliId,audit:audit&&{counts:audit.counts,total:audit.totalPool,rows:audit.rows,auditRate:audit.auditRate,mergeMode:audit.mergeMode,sentinelMode:audit.sentinelMode,
+      policy:audit.policy,jobHash:source.jobHash??batches.find(b=>b.policy===audit.policy)?.jobHash,
+      engine:source.engine,model:source.model,effort:source.effort,serviceRoute:source.serviceRoute,cliId:source.cliId},
     checked:rows.length,approval,files:files.map(file=>({file,label:m.labels?.[file]||file})),
     calibration:cal&&{avg:cal.avg,count:cal.samples.length},
     recalculating:!!revision?.recalculate,proposedMode:revision?.mergeMode,
     revision:revision?.items.map(({old,now,changed,posted})=>({old,now,changed,posted})),
-    pendingCount:waiting.length,teacherPending:all.some(r=>r.teacher?.pending),hasTeacher:all.some(r=>r.teacher),
+    pendingCount:waiting.length,teacherPending:all.some(r=>r.teacher?.pending)||!!rawAudit?.rows.some(r=>r.teacher?.pending),hasTeacher:all.some(r=>r.teacher),
     issueCount:all.filter(reviewRules.unresolved).length};
 }
 function markReviewed(dir,id,value){

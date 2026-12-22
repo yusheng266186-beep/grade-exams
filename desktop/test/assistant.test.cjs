@@ -17,10 +17,14 @@ test('local commands do not infer a submission or partial edits from prose',()=>
   assert.equal(core.local('试评12，别提交'),null);
   assert.equal(core.local('超时怎么办？').action,'recovery');
 });
-test('plans are scoped to supported options and checked work cannot change service',()=>{
+test('checked work may propose new models, effort and rules without applying them',()=>{
   for(const patch of [{trialCount:9},{lanes:25},{model:'unknown'},{split:true},{engine:'codebuddy',effort:'xhigh'},{rate:0},{rate:'2'},{rounding:'none'},JSON.parse('{"__proto__":1}')])
     assert.throws(()=>core.proposal(cfg,patch,ws.models));
-  assert.throws(()=>core.proposal(cfg,{effort:'high'},ws.models,true));
+  const proposed=core.proposal(cfg,{engine:'codebuddy',model:'GLM 5.4',effort:'high',merge:'low'},ws.models,true);
+  assert.equal(proposed.next.effort,'high');
+  assert.equal(proposed.next.merge,'low');
+  assert.equal(cfg.effort,'max');
+  assert.equal(cfg.merge,'balanced');
   assert.equal(core.proposal(cfg,{rate:20},ws.models,true).next.rate,20);
   assert.throws(()=>core.parse({reply:'x',action:'start:full'}));
   assert.throws(()=>core.parse({reply:'x',action:'constructor'}));

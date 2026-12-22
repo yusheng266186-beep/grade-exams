@@ -680,7 +680,8 @@ async function runAll() {
     console.log('PASS [WO-10] adaptive gaps, historical ratings, cache isolation and historical policies');
     await require('./wo11.cjs')(tmp);
     await require('./wo14.cjs')(tmp);
-    console.log('\nALL 25 TEST SUITES PASSED!');
+    await require('./wo15.cjs')(tmp);
+    console.log('\nALL 26 TEST SUITES PASSED!');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

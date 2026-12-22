@@ -3,12 +3,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { screenAndGrade, ratingTimedOut } = require('./grading.cjs');
-const { approved, hash, sameRubric } = require('./policy.cjs');
+const { approved, draft, confirmAudit, hash } = require('./policy.cjs');
 const { ledger, legacy, effectiveScore, effectiveTeacher, mergedAudit, pending: isPending, done: isDone, nextSize, target } = require('./records.cjs');
 const { openEvalCache, imageKey } = require('./eval-cache.cjs');
-const { sameAudit, mode, singleBatch } = require('./scoring.js');
+const { mode, historical } = require('./scoring.js');
 const { timing, downloadSeconds } = require('./timing.cjs');
-const { audit, representativeRater } = require('./audit.cjs');
+const { audit, representativeRater, sameAuditConfig } = require('./audit.cjs');
 
 // Only an in-process retry of the same unsubmitted batch can reuse the check.
 const retries=new WeakMap();
@@ -38,7 +38,7 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   const call = (op, arg = {}) => page(op, { ...arg, scope, binding: info.binding });
   let policy;
   const check = () => {
-    const current = approved(dir, info);
+    const current = limit === -2 ? draft(dir, info) : approved(dir, info);
     requireOk(!policy || policy.id === current.id, '评分标准已改变');
     policy = current;
     return policy;
@@ -51,7 +51,9 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   const auditBatch = Math.min(30, Math.max(1, Math.floor(lanes / 2)) * chunkSize);
 
   const auditFile = path.join(dir, scope + '-audit.json');
-  const previous = mergedAudit(fs.existsSync(auditFile) ? JSON.parse(fs.readFileSync(auditFile,'utf8')) : null, records);
+  const rawAudit = fs.existsSync(auditFile) ? JSON.parse(fs.readFileSync(auditFile,'utf8')) : null;
+  const previous = mergedAudit(rawAudit, records);
+  requireOk(!previous?.binding || previous.binding===info.binding, '抽查记录与教师身份不符。');
   const reviews = new Map(previous?.rows.map(x=>[x.id,x]));
   const confirmed = records.filter(isDone);
   const plans = confirmed.flatMap(b=>b.plan);
@@ -59,10 +61,10 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   const effective = p => effectiveScore(p,reviews.get(p.id));
   const verifyConfirmed = his => {
     const marks = new Map(his.marks.map(m=>[m.id,m.score]));
-    requireOk(marks.size===his.count && confirmed.every(b=>b.binding===his.binding && b.plan.every(p=>marks.get(p.id)===effective(p))) &&
+    requireOk(his.scope===scope && his.binding===info.binding && marks.size===his.count && confirmed.every(b=>b.binding===his.binding && b.plan.every(p=>marks.get(p.id)===effective(p))) &&
       [...reviews.values()].every(r=>!r.teacher || marks.get(r.id)===effectiveScore(r,r)), '教师或已有成绩变动，请核对再继续');
   };
-  if (plans.some(p=>decision(p)?.pending) || previous?.rows.some(r=>r.teacher?.pending)) {
+  if (plans.some(p=>decision(p)?.pending) || rawAudit?.rows.some(r=>r.teacher?.pending)) {
     requireOk(limit===-1,'老师改分待查回，请先核对提交，不会重交。');
     return require('./post-actions.cjs').teacher({dir,page:call,log,verifyOnly:true});
   }
@@ -71,9 +73,10 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
     check();
     requireOk(his.count > 0 && his.marks.length === his.count, '平台上尚无已阅记录可供抽查');
     verifyConfirmed(his);
+    if (limit === -2) confirmAudit(dir, policy);
     const index = new Map();
     for (const [j, b] of records.filter(isDone).entries()) {
-      if (b.binding !== his.binding || !sameRubric(dir, b.policy, policy)) continue;
+      if (b.binding !== his.binding) continue;
       for (const [k, p] of b.plan.entries()) {
         const resItem = b.result?.[k];
         const origPoints = representativeRater(resItem)?.points ?? null;
@@ -177,7 +180,7 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   }
   mode(mergeMode);
   mode(auditOptions.mergeMode);
-  requireOk(!confirmed.some(singleBatch), '历史单评成绩须先按新标准重评（revision）。');
+  if (limit > 0) requireOk(!confirmed.some(b=>b.plan.some((p,i)=>!decision(p) && historical(b.mergeMode,b.result?.[i]))), '历史单评成绩须先按新标准重评（revision）。');
   check();
   legacy(dir, info, records, policy);
   if (fs.existsSync(path.join(dir, scope + '-revision.json'))) throw Error('细则变更尚未处理完，输入 M 继续');
@@ -189,7 +192,6 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   const runtime = sessionState || { n, consecutiveTimeouts: 0, trialImages: new Set() };
   const curBatch = runtime.n ?? n;
   requireOk(Number.isInteger(curBatch) && curBatch >= 1 && curBatch <= 30, '批量须为 1 至 30 份');
-  requireOk(confirmed.every(b => sameRubric(dir, b.policy, policy)), '细则已调整，请先用 M 复评旧批次');
   const markMap = new Map(info.marks.map(m => [m.id, m.score]));
   verifyConfirmed(info);
   const used = new Set(markMap.keys());
@@ -198,7 +200,7 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   let prior = info.checksum;
   const formal = limit > 0;
   if (info.total <= count) {
-    if (formal && (!previous || (limit === Infinity && (previous.totalPool < count || previous.rows.some(pendingAuditRow)||!sameAudit(previous,auditOptions))))) {
+    if (formal && (!previous || (limit === Infinity && (previous.totalPool < count || previous.rows.some(pendingAuditRow)||!sameAuditConfig(dir,previous,policy,provider,auditOptions))))) {
       log('全部答卷已批完但尚未完成结卷抽查，自动进入抽查。');
       return post(info,prepare);
     }
@@ -208,7 +210,9 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   if (pilot) {
     const driver = require('./pilot.cjs');
     driver.validate(pilot);
-    requireOk((!policy.engine||pilot.engine===policy.engine)&&(pilot.serviceRoute||'internal')===(policy.serviceRoute||'internal')&&pilot.chunk===chunkSize&&pilot.split===split&&pilot.model===policy.model&&pilot.effort===policy.effort&&
+    requireOk((!policy.engine||pilot.engine===policy.engine)&&(!policy.cliId||pilot.cliId===policy.cliId)&&
+      (!provider?.cliId||pilot.cliId===provider.cliId)&&(pilot.serviceRoute||'internal')===(policy.serviceRoute||'internal')&&
+      pilot.chunk===chunkSize&&pilot.split===split&&pilot.model===policy.model&&pilot.effort===policy.effort&&
       pilot.sentinel===sentinelMode&&JSON.stringify(pilot.mergeMode)===JSON.stringify(mergeMode)&&curBatch<=pilot.batch,
       '设置与当前批阅任务不一致，请重新试评。');
     if (!formal) return driver.trial({dir,info,policy,config:pilot,n:curBatch,call,judge,check,prepare,
@@ -346,7 +350,8 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
       if (stop.aborted) break;
       if (Date.now() >= deadline) throw ratingTimeout();
       check();
-      const record = { jobHash: info.jobHash, binding: info.binding, policy: policy.id, engine: policy.engine, model: policy.model, effort: policy.effort, mergeMode, sentinelMode, before: prior, time: new Date().toISOString(), state: formal ? '已发起待核' : '试评', start: count, plan, result, seconds };
+      const record = { jobHash: info.jobHash, binding: info.binding, policy: policy.id, engine: policy.engine ?? provider?.engine, model: policy.model, effort: policy.effort,
+        cliId: provider?.cliId ?? policy.cliId, serviceRoute: provider?.serviceRoute ?? policy.serviceRoute, mergeMode, sentinelMode, before: prior, time: new Date().toISOString(), state: formal ? '已发起待核' : '试评', start: count, plan, result, seconds };
       records.push(record);
       save();
       if (!formal) {

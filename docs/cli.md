@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [桌面端操作说明](../desktop/README.md)
 
-根包版本保留 3.0.0，本文命令以当前源码为准。命令行与桌面端共用持续更新的引擎。桌面版 v3.5.1 支持多教师独立登录分区及 macOS、Windows 间的 [.autograde.zip 迁移](../desktop/README.md#跨电脑备份与接续)。导入后切回原教师、关联原题并核对提交。半程可在桌面端逐卷核定本机正式成绩，外部手批卷在平台处理。
+根包版本保留 3.0.0，本文命令以当前源码为准。命令行与桌面端共用持续更新的引擎。桌面版 v3.5.2 支持多教师独立登录分区及 macOS、Windows 间的 [.autograde.zip 迁移](../desktop/README.md#跨电脑备份与接续)。导入后切回原教师、关联原题并核对提交。半程可在桌面端逐卷核定本机正式成绩，外部手批卷在平台处理。
 
 校准摘要和抽查记录中的图片路径以作业目录为基准，统一使用 `/`。CLI 目录请完整保留 `job.json`、`records/`、`calibration/` 和本地答卷目录 `papers/`。
 
@@ -11,7 +11,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](../package.json)
 [![CI](https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml/badge.svg)](https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml)
 
-> **零第三方依赖 · 纯 Node.js（无需 Python）· 严格单主引擎 · 真隔离双评 + 分项偏差哨兵 + 同口径分层盲查**
+> **零第三方依赖 · 纯 Node.js（无需 Python）· 严格单主引擎 · 真隔离双评 + 分项偏差哨兵 + 跨模型分层盲查**
 
 `grade-exams` 是一套面向真实中高考主观大题批量阅卷场景的端到端自动化工作流与质控引擎。它既可以直接由教师/开发者通过命令行运行，也可以将整个目录（含 [`SKILL.md`](../SKILL.md)）直接交给 AI 编程/通用 Agent 接手执行，覆盖从 **静默浏览器登录 → 样卷尺度校准 → 一题多解细则定稿 → 并发压测试评 → 全速批量正批 → 必查卷全查与普通卷分层盲查 → 人工终审改分** 的完整闭环。
 
@@ -80,7 +80,7 @@ grade-exams/
 │   ├── review.js                     # 复核预警与分数段
 │   ├── timing.cjs                    # 单份与批量的限时预算
 │   ├── eval-cache.cjs                # 单路评分持久化与重领核验
-│   ├── audit.cjs                     # 必查卷与普通卷分层抽样、断点续评、同口径回评与报告生成
+│   ├── audit.cjs                     # 必查卷与普通卷分层抽样、断点续评、跨模型回评与报告生成
 │   ├── pilot.cjs                     # 试评、比较配置、正式开评前核对
 │   ├── runner.cjs                    # 正式阅卷、限时、已完成评分缓存与提交核对
 │   └── post-actions.cjs              # 细则变更回评（M）与教师人工裁定改分（T）
@@ -98,7 +98,7 @@ grade-exams/
 │   ├── diagnostics.cjs               # check-env 高清看图预检与 probe-concurrency 温和并发探测
 │   └── session.cjs                   # exchange 分发、deadlineMs 动态裁剪、空闲槽对冲与进程托管
 └── test/
-    └── run-tests.cjs                 # 零依赖 25 组全模块自动化单元测试套件
+    └── run-tests.cjs                 # 零依赖 26 组全模块自动化单元测试套件
 ```
 
 ---
@@ -122,7 +122,7 @@ grade-exams/
 git clone https://github.com/yusheng266186-beep/grade-exams.git
 cd grade-exams
 
-# 运行全量 25 组单元测试（零第三方依赖，无需 npm install）
+# 运行全量 26 组单元测试（零第三方依赖，无需 npm install）
 npm test
 ```
 
@@ -212,7 +212,7 @@ node commander.cjs --mode recommend --job-dir "../jobs/q18"
 
 ### 5. 正式阅卷
 
-通过后核对给分和范围，选择 `once`（提交一批）或 `full`（连续批阅）。报告有效期为 24 小时。首次开评使用试评时的设置和进度。本轮正式提交已核对，且进度超过试评起点时，可用原配置续批，也可只调小 `--batch-size`。超过试评时的批量，或更换服务、模型、思考强度等评分设置，都需要复试。已存在正式成绩时保留已确认的评分标准，变更走回评流程。
+通过后核对给分和范围，选择 `once`（提交一批）或 `full`（连续批阅）。报告有效期为 24 小时。首次开评使用试评时的设置和进度。本轮正式提交已核对，且进度超过试评起点时，可用原配置续批，也可只调小 `--batch-size`。超过试评时的批量，或更换服务、模型、思考强度等评分设置，都需要复试。即使已有正式成绩或半程抽查，也可调整细则并用新配置运行 `trial`。通过后确认续批范围，旧批次保留各自的策略和评分记录。
 
 ```bash
 node commander.cjs --mode full --job-dir "../jobs/q18" --engine doubao \
@@ -233,7 +233,11 @@ node commander.cjs --mode audit-all --job-dir "../jobs/q18" --engine auto \
 node commander.cjs --mode verify --job-dir "../jobs/q18"
 ```
 
-同一批已阅卷已有老师定分时，先用 `verify` 查回待核记录。保留原评分服务、模型、档位和给分规则，仅将上述 `--audit-rate 0.25` 改为 `--audit-rate 1` 即可补查至 100%。旧 JSON 和 Markdown 报告会归档，已完成的抽查和已核对定分原样保留，不领新卷、不改正式成绩。已有定分时不能调低比例或更换抽查给分规则。
+同一教师、同一题目即可使用另一套服务、模型、思考强度或细则运行 `audit-all`。用 `--confirm-policy` 确认本次抽查，不覆盖 `<scope>-approval.json`。抽查状态和 Markdown 报告记录 `engine`、`model`、`effort`、`cliId` 与 `serviceRoute`。
+
+- 相同已阅清单、相同设置下只继续未完成的卷。单独调高或调低 `--audit-rate` 会归档旧报告、复用已完成行并补查新增卷。调低比例后实际份数可能高于目标。
+- 更换服务、模型、强度、细则、合分或加评规则后，程序先归档旧 JSON 和 Markdown，再独立盲评新样本。已定分卷留在抽查表，不再调用模型。抽查不领新卷、不自动改分。
+- 有待核提交或老师改分时先用 `verify` 查回。用 `grade.cjs` 菜单 `M` 可在抽查后重评，桌面端还可按原双评或三评记录重算。两者都跳过老师已定分卷，完成后归档旧抽查。中断后须继续原操作。桌面端单卷核定不受模型和细则变动影响。
 
 ---
 
@@ -291,7 +295,7 @@ node grade.cjs "../jobs/q18" --model "DeepSeek V4.1 Flash" --effort "max" --tria
 ## 开发测试与排障
 
 ```bash
-# 静态语法检查 + 根目录 25 组测试
+# 静态语法检查 + 根目录 26 组测试
 npm run check && npm test
 ```
 

@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),crypto=require('node:crypto');
 const {acquireLock,runCalibrate}=require('../grade.cjs');
-const {load,identity,draft,confirm,approved,sameRubric,formalAuditRate}=require('../engine/policy.cjs');
+const {load,identity,draft,confirm,approved,formalAuditRate}=require('../engine/policy.cjs');
 const {detect,connect}=require('../engine/bridge.cjs');
 const scoring=require('../engine/scoring.js');
 const {modelAgent}=require('../engine/grading.cjs');
@@ -29,13 +29,13 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
   const attribution=context.publicInfo();
   const serviceRoute=engine==='codebuddy'?attribution.serviceRoute||'internal':undefined;
   const lookup=mode==='verify'||mode==='teacher'&&ws.snapshot(home).teacherPending;
-  const recovery=lookup||mode==='void';
+  const recovery=lookup||mode==='void'||mode==='teacher';
   const mergeMode=recovery?undefined:scoring.mode(cfg);
   const sample=kind==='demo', online=kind==='istudyway', diagnostic=['check','probe'].includes(mode);
   ws.ensure(!sample||!['probe','check','revision','recalculate','calibrate'].includes(mode),'体验作业不支持这项操作。');
   let cliId=null;
   if(rating.includes(mode)||diagnostic) {
-    const selected=ws.validateOptions(cfg,!sample,serviceRoute);
+    const selected=ws.validateOptions(cfg,!sample&&mode!=='recalculate',serviceRoute);
     if(!sample&&mode!=='recalculate')cliId=selected;
     ws.ensure(ack===identity({job:data.job,cfg:original,mode,proposal}),'请核对本次细则与操作范围。');
   }
@@ -56,8 +56,10 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
     return runCalibrate({page:request},{calibrateCount:6},home);
   }
   const file=path.join(home,'job.json'), job=load(file), jobHash=identity(job);
-  // A lookup uses the last confirmed job.json, even with an unfinished editor draft.
-  if(!lookup)ws.ensure(data.validated && jobHash===identity(ws.checkJob(home,data.job)),'作业已更改，请重新核对细则。');
+  // Lookups and manual decisions use the saved question, even when a settings
+  // change has autosaved an unconfirmed rubric draft.
+  if(mode==='teacher')ws.ensure(['question','block','maxScore'].every(k=>data.job[k]===job[k]),'题号、题块或满分不匹配。');
+  else if(!lookup)ws.ensure(data.validated && jobHash===identity(ws.checkJob(home,data.job)),'作业已更改，请重新核对细则。');
   ws.ensure(online=== (job.source==='istudyway') && (!online || data.binding),'请关联正确的在线题目。');
   const source=online?{page:request}:localSource(dir,job);
   const {question,block,maxScore,step}=job;
@@ -83,7 +85,7 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
       const progress={count,total};
       ws.update(home,{progress});notify('progress',progress);
     }
-    return {...value,demo:sample,jobHash,step,maxScore,scoring:{engine,model,effort,serviceRoute},mergeMode,sentinelMode,auditRate,formalRate,auditOptions};
+    return {...value,demo:sample,jobHash,step,maxScore,scoring:{engine,model,effort,serviceRoute,cliId},mergeMode,sentinelMode,auditRate,formalRate,auditOptions};
   };
   const meta=await call('info');
   const page=(op,arg)=>call(op,{...arg,scope:meta.scope,binding:meta.binding});
@@ -109,17 +111,7 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
   const pol=draft(dir,meta);
   const base=path.join(dir,meta.scope);
   const checked=ws.json(base+'.json',[]).filter(x=>x.state==='已核对');
-  const audit=require('../engine/records.cjs').mergedAudit(ws.json(base+'-audit.json'),checked);
-  const decisions=checked.flatMap(b=>b.plan).filter(p=>p.teacher);
-  ws.ensure(!decisions.some(p=>p.teacher.pending)&&!audit?.rows.some(r=>r.teacher?.pending),'老师改分待查回，请先核对提交。');
-  if(['revision','recalculate'].includes(mode))ws.ensure(!decisions.length&&!audit?.rows.some(r=>r.teacher),'已有老师定分，不能重算或回评。');
-  const legacy=checked.some(scoring.singleBatch);
-  if(mode!=='revision')ws.ensure(!legacy,'历史单评成绩须先按新标准重评（revision）。');
-  if(audit && mode!=='recalculate' && !legacy && !sameRubric(dir,audit.policy,pol)) throw Error('已进入抽查，请恢复开评时的模型、细则和批阅给分规则。');
-  if(audit && ['trial','once','full'].includes(mode) && meta.count<meta.total)
-    ws.ensure(audit.totalPool>0 && audit.totalPool<=meta.count && !audit.rows.some(r=>r.teacher&&(!decisions.some(p=>p.id===r.id)||r.teacher.pending)),'抽查记录与当前进度不符，请先核对。');
-  if(!['revision','recalculate'].includes(mode)) ws.ensure(checked.every(b=>sameRubric(dir,b.policy,pol)),'评分设置或细则已变，请恢复原设置，或先进行变更回评。');
-  if(mode==='revision')ws.ensure(!audit||legacy,'已开始抽查，不能变更细则回评。');
+  ws.ensure(checked.every(b=>b.binding===meta.binding),'教师身份或任务已切换。');
   const previous=ws.json(base+'-revision.json');
   if(previous)ws.ensure(mode===(previous.recalculate?'recalculate':'revision')&&pol.id===previous.policy,
     previous.recalculate?'请恢复原设置并点「继续重算」。':'请恢复原设置并点「按新标准重评」。');
@@ -127,8 +119,10 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
   // The application supplied a job-, settings- and operation-bound acknowledgement above.
   const receipt={question:async()=> '确认 '+pol.id.slice(0,8)};
   if(mode==='recalculate')return revise({...common,recalculate:true,approveRules:async()=>{await confirm(dir,meta,receipt);ws.update(home,{settings:cfg});}});
-  await confirm(dir,meta,receipt);
-  approved(dir,meta);
+  if(mode!=='audit'){
+    await confirm(dir,meta,receipt);
+    approved(dir,meta);
+  }
   let prepare,score;
   if(sample){
     console.log('体验模式 · 仅重放固定样卷评分，未连接云服务。');

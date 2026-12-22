@@ -8,7 +8,7 @@ const ruleEditor=(()=>{
     return {thirdGap:th.thirdGap,itemText:scoring.itemText(th,limits),auditText:scoring.itemText(th,limits,'单项分差达到 ')};
   }
   function current(){
-    const rule=d().rows[0]?.mergeMode||C();
+    const rule=d().rows.findLast(r=>!r.teacher)?.mergeMode||C();
     return {...scoring.defaults,...scoring.normalize(scoring.isSingle(rule)?undefined:rule)};
   }
   function same(a,b){return JSON.stringify(scoring.mode(a))===JSON.stringify(scoring.mode(b));}
@@ -36,6 +36,9 @@ const ruleEditor=(()=>{
     if(audit&&scoring.isSingle(C()))return toast('请先重新选择批阅给分规则。');
     const data=d(),previous=current(),legacy=data.legacySingle;
     const existing=!audit&&!!data.checked&&!legacy,step=J().step;
+    const eligible=data.rows.filter(r=>!r.teacher);
+    const skipped=data.rows.length-eligible.length;
+    const changesRule=mode=>eligible.some(r=>!same(r.mergeMode,mode));
     const maxScore=scale(),{thirdGap,itemText,auditText}=thresholds();
     const methods=scoring.methods.map(([v,t])=>[v,v==='balanced'?scoring.balancedLabel(maxScore):t]);
     const c={...scoring.defaults,...C(),...(audit&&C().auditRule||{})};
@@ -56,12 +59,13 @@ const ruleEditor=(()=>{
         <p id="exampleText" role="status"></p></div>
       <div class="grid">${select('sentinel',itemText,[['third','再独立评一次'],['flag',audit?'提醒老师核实':'标记为必查']])}
         ${select('thirdPair','第三次评分后，最接近的两次',[['average','取平均分'],['same','沿用上面的取分方法']])}</div>
-      <small>总分相差超过 ${thirdGap} 分，一定会再评一次。三个不同分数间隔相同时暂停，请老师核对。${existing?'已有成绩，加评条件保持不变。':''}</small>
+      <small>总分相差超过 ${thirdGap} 分，一定会再评一次。三个不同分数间隔相同时暂停，请老师核对。${existing?'更改加评条件只用于后续批阅。':''}</small>
       </div><div id="ruleImpact" aria-live="polite"></div></div>`;
-    dialog(audit?'抽查给分规则':'批阅给分规则',body,btn('resetRule',audit?'恢复默认':existing?'恢复原规则':'恢复默认','','quiet')+'<span class="grow"></span>'+btn('close','取消')+btn('saveRule',audit?'保存抽查设置':existing?'核对重算结果':'保存规则','check','primary'),'rule-editor');
+    dialog(audit?'抽查给分规则':'批阅给分规则',body,btn('resetRule',audit?'恢复默认':existing?'恢复原规则':'恢复默认','','quiet')+'<span class="grow"></span>'+btn('close','取消')+(existing?btn('futureRule','仅用于后续批阅'):'')+btn('saveRule',audit?'保存抽查设置':existing?'核对重算结果':'保存规则','check','primary'),'rule-editor');
     const el=k=>modal.querySelector('[data-rule="'+k+'"]'),saveButton=$('[data-cmd="saveRule"]');
-    el('sentinel').disabled=existing;
+    const future=$('[data-cmd="futureRule"]');
     function refresh(){
+      if(future)future.disabled=true;
       const impact=$('#ruleImpact');
       saveButton.disabled=true;impact.innerHTML='';
       if(audit){
@@ -94,14 +98,21 @@ const ruleEditor=(()=>{
           output.textContent=explain(result,step,mode);
         }
         if(existing){
-          const changed=!same(previous,mode);
-          saveButton.textContent=changed?'核对重算结果':'保留原规则';
-          const rows=changed?data.rows.map(r=>[enc(r.label),r.score,scoring.fromRecord(r.result,step,mode,maxScore).score]).filter(r=>r[1]!==r[2]):[];
-          const blocked=data.pendingCount||data.hasTeacher||data.revision||data.audit?.rows.some(r=>r.teacher||['未开始','已送评'].includes(r.status)||r.status.includes('核实'));
+          const changed=changesRule(mode);
+          future.disabled=!!(data.pendingCount||data.teacherPending||data.revision||data.needsVerification);
+          saveButton.textContent=changed?'核对重算结果':'保存规则';
+          const rows=changed?eligible.filter(r=>!same(r.mergeMode,mode)).map(r=>[enc(r.label),r.score,scoring.fromRecord(r.result,step,mode,maxScore).score]).filter(r=>r[1]!==r[2]):[];
+          const blocked=future.disabled;
           impact.innerHTML=`<h3>已阅 ${data.checked} 份，${rows.length} 份分数会变化</h3>
-            <small>${blocked?'有未完成的操作或老师定分，目前只可试算。':'只用本机已有评分试算。下一步会核对成绩，再次确认才会生效。'}</small>
+            ${skipped?'<small>已自动跳过 '+skipped+' 份老师已定分的答卷，保留老师原定分。</small>':''}
+            <small>${blocked?'请先核对提交或完成上次操作，目前只可试算。':'只用本机已有评分试算。下一步会核对成绩，再次确认才会生效。'}</small>
             ${rows.length?table(['答卷','原分','按新规则'],rows,'compact rule-diffs'):''}`;
-          if(changed&&blocked)return;
+          if(blocked)return;
+          if(c.sentinel!==C().sentinel){
+            impact.textContent='加评条件已变。请点「仅用于后续批阅」，通过试评后续批。要更新旧卷，可另选「按新标准重评」。';
+            return;
+          }
+          if(!eligible.length)impact.textContent='全部答卷均由老师定分，无需重算。新设置只用于后续批阅。';
         }else if(!audit)impact.innerHTML='<small>试评和正式评分按此规则计算。'+(C().auditRule?'抽查使用单独设置的规则。':'抽查跟随此规则，也可以单独设置。')+'</small>';
         saveButton.disabled=false;
       }catch(error){output.textContent=error.message;}
@@ -122,18 +133,18 @@ const ruleEditor=(()=>{
       if(audit){$('#followFormal').checked=true;el('rate').value=25;}
       const base=existing?previous:audit?C():scoring.defaults;
       for(const k of Object.keys(scoring.defaults))el(k).value=base[k];
-      if(!existing)el('sentinel').value=audit?C().sentinel:'third';
+      el('sentinel').value=existing||audit?C().sentinel:'third';
       controls.refresh(modal);refresh();
     };
-    saveButton.onclick=async e=>{
-      e.stopPropagation();if(saveButton.disabled||busy())return;
+    const apply=async e=>{
+      e.stopPropagation();if(e.currentTarget.disabled||busy())return;
       if(audit){
         C().rate=el('rate').valueAsNumber;
         C().auditRule=$('#followFormal').checked?null:{...scoring.normalize(c),sentinel:c.sentinel};
         dirty();close();render();toast('下次抽查按新设置执行。正式成绩不变。');return;
       }
       const rules={...scoring.defaults,...scoring.normalize(c),sentinel:c.sentinel};
-      const changed=existing&&!same(previous,rules);
+      const changed=existing&&e.currentTarget===saveButton&&changesRule(rules);
       if(changed){
         state.ruleProposal=rules;
         return ask('recalculate').catch(err=>{state.ruleProposal=null;toast(err.message);});
@@ -141,6 +152,8 @@ const ruleEditor=(()=>{
       if(scoring.isSingle(C().auditRule))C().auditRule=null;
       Object.assign(C(),rules);dirty();close();render();toast('已保存本题的给分规则。');
     };
+    saveButton.onclick=apply;
+    if(future)future.onclick=apply;
     controls.refresh(modal);refresh();
   }
   return {open,summary,explain,scale,thresholds,currentProposal:scoring.normalize};

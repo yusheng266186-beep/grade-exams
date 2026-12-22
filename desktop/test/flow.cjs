@@ -330,7 +330,8 @@ async function run(win,c){
     assert.match(await js('$("#auditSummary").innerText'),/^100%/);
     await set('[data-bind="settings.effort"]','max');
     await click('run:audit');
-    assert.ok(await js('!modal.open&&$("#toast").innerText.includes("恢复原设置")'));
+    assert.match(await js('modal.innerText'),/按新设置重新抽查/);
+    await click('close');
     await click('restoreService');
     assert.deepEqual(await js('[C().effort,C().rate]'),['high',100]);
     await click('go:records');await click('auditRules');

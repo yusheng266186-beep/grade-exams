@@ -198,6 +198,9 @@ async function start() {
     return;
   }
 
+  const desktopFile = path.join(jobDir,'desktop.json');
+  const desktop = fs.existsSync(desktopFile) && JSON.parse(fs.readFileSync(desktopFile,'utf8'));
+  if (desktop?.readOnly) throw Error('这是只读复查副本，不能直接批阅或改分。');
   acquireLock();
   let edge, input, preview;
   try {
@@ -256,7 +259,9 @@ async function start() {
       if (!['history', 'discard', 'fetchImage'].includes(op) && identity(load(file)) !== jobHash) throw Error('配置已变，请重新启动并确认');
       const data = await edge.page(op, { ...arg, target, owner });
       if(op==='info')formalRate??=formalAuditRate(dir,data.scope,opts.auditRate);
-      return { ...data, jobHash, maxScore, step, scoring: { model, effort, serviceRoute:provider.serviceRoute },
+      if (desktop?.binding && (data.scope && data.scope!==desktop.scope || data.binding && data.binding!==desktop.binding))
+        throw Error('请切回本题所属的教师和题目。');
+      return { ...data, jobHash, maxScore, step, scoring: { model, effort, engine:process.env.JW_PILOT_ENGINE||undefined, cliId:provider.cliId, serviceRoute:provider.serviceRoute },
         ...auditOptions,...(formalRate!==opts.auditRate?{formalRate,auditOptions}:{}) };
     };
 
@@ -306,7 +311,7 @@ async function start() {
     if (auditAll) {
       try { approved(dir, meta); } catch {
         console.log('全量回评启动前需先确认当前 v3.0 细则与质控规则：');
-        if (!(await confirm(dir, meta, input))) { console.log('未确认细则，已退出。'); return; }
+        if (!(await confirm(dir, meta, input, true))) { console.log('未确认细则，已退出。'); return; }
       }
       controller = new AbortController();
       const { prepareCh, scoreFn } = makeScorer(controller.signal);

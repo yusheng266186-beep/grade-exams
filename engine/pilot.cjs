@@ -270,12 +270,6 @@ async function trial({dir,info,policy,config:c,n,call,judge,check,prepare,activi
   }
   const metrics=measure(batches,count,budget,policy.adaptive===false?null:policy.maxScore,policy.limits);
   const result=decision(metrics,c,problem);
-  if(journal.records.some(done)){
-    // A throughput recommendation must preserve the selected channel and rubric.
-    const {engine,model,effort,cliId}=c;
-    Object.assign(result.candidate,{engine,model,effort,cliId});
-    if(!result.ready)result.reason+='已有正式成绩，保留原来的模型和思考强度。';
-  }
   const history=[...trials,{time:entry.time,version,timingVersion,config:c,metrics,ready:result.ready}];
   const recommendation=best(history)?.config||result.candidate;
   const report={...entry,n,download,...result,problem,metrics,pool,history,recommendation,digest:identity(batches)};

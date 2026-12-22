@@ -53,6 +53,13 @@ function draft(dir, info) {
   const file = path.resolve(dir, '../job.json');
   const job = load(file);
   if (info.jobHash !== identity(job)) throw Error('任务文件已修改，请重新启动并确认版本');
+  const receipt = path.join(dir, info.scope + '-approval.json');
+  if (fs.existsSync(receipt)) {
+    const old = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+    if ((old.binding && old.binding !== info.binding) || (old.scope && old.scope !== info.scope) ||
+        ['question','block','maxScore'].some(k => old[k] != null && old[k] !== job[k]))
+      throw Error('教师身份、题号、题块或满分与原记录不符。');
+  }
   return buildPolicy(dir, info, file, job);
 }
 
@@ -125,6 +132,9 @@ function buildPolicy(dir, info, file, job) {
     step,
     maxScore,
     question,
+    block,
+    jobHash: info.jobHash,
+    cliId: info.scoring?.cliId ?? null,
     source,
     rules: info.auditOptions
       ? '批阅给分规则　'+scoring.describe(mergeMode,step,scale)+' 抽查 '+Math.round(auditRate*100)+'%。抽查给分规则　'+scoring.describe(info.auditOptions.mergeMode,step,scale)
@@ -173,7 +183,17 @@ function approved(dir, info) {
   return a;
 }
 
-async function confirm(dir, info, input) {
+// Audit consent belongs to this run only. Never replace a formal receipt,
+// even if the two runs happen to share the same policy ID.
+function confirmAudit(dir, a) {
+  const file = path.join(dir, a.id + '-confirmed.json');
+  if (!fs.existsSync(file)) {
+    const receipt = { ...a, file: undefined, receipt: undefined, confirmedAt: new Date().toISOString() };
+    require('./records.cjs').save(file, receipt);
+  }
+}
+
+async function confirm(dir, info, input, auditOnly = false) {
   const a = draft(dir, info);
   // Timing is informational. Keep the original rules string for receipt IDs.
   const summary = a.rules.replace('超时卷单卷放宽重评', '抽查与回评每路独立计时');
@@ -183,6 +203,10 @@ async function confirm(dir, info, input) {
   if ((await input.question('教师确认请输入「' + phrase + '」 > ')).trim() !== phrase) return false;
   if (draft(dir, info).id !== a.id) throw Error('确认期间细则已变，请重新查看');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (auditOnly) {
+    confirmAudit(dir, a);
+    return true;
+  }
   const tmp = a.receipt + '.new';
   fs.writeFileSync(tmp, JSON.stringify({ ...a, file: undefined, receipt: undefined, confirmedAt: new Date().toISOString() }, null, 2), { mode: 0o600, flush: true });
   fs.copyFileSync(tmp, path.join(dir, a.id + '-confirmed.json'));
@@ -190,4 +214,4 @@ async function confirm(dir, info, input) {
   return true;
 }
 
-module.exports = { hash, identity, load, approved, confirm, draft, sameRubric, resolveRuleScale, formalAuditRate };
+module.exports = { hash, identity, load, approved, confirm, confirmAudit, draft, sameRubric, resolveRuleScale, formalAuditRate };

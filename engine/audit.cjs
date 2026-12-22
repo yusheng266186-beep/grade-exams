@@ -5,8 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const scoring = require('./scoring.js');
-const { hash, sameRubric } = require('./policy.cjs');
-const { save: writeJson, mergedAudit, normalizeImages } = require('./records.cjs');
+const { hash } = require('./policy.cjs');
+const { save: writeJson, mergedAudit, normalizeImages, pending: unverified, done } = require('./records.cjs');
 const { openEvalCache, imageKey } = require('./eval-cache.cjs');
 const { screenAndGrade, reviewAgent } = require('./grading.cjs');
 
@@ -97,6 +97,26 @@ function compareGraded(original, graded, origPoints = null, origSentinel = false
   return { graded, review, gap, itemGap, status, reasons };
 }
 
+function auditSource(policy, provider) {
+  return {
+    engine: provider?.engine ?? policy.engine ?? null,
+    model: policy.model ?? null, effort: policy.effort ?? null,
+    cliId: provider?.cliId ?? policy.cliId ?? null,
+    serviceRoute: provider?.serviceRoute ?? policy.serviceRoute ?? 'internal',
+  };
+}
+
+function sameAuditConfig(dir, prev, policy, provider, options) {
+  if (!scoring.sameAudit(prev, options)) return false;
+  // Older reports keep the service only in the policy receipt. The original
+  // policy hash also included the formal merge rule, which can now be independent.
+  if (!prev.jobHash && prev.policy !== policy.id) return false;
+  const receipt = path.join(dir, prev.policy + '-confirmed.json');
+  const old = !Object.hasOwn(prev,'engine') && /^[a-f0-9]{64}$/.test(prev.policy) && fs.existsSync(receipt)
+    ? JSON.parse(fs.readFileSync(receipt, 'utf8')) : prev;
+  return scoring.sameAuditSource(old,{...auditSource(policy,provider),jobHash:policy.jobHash});
+}
+
 function report(state, records = []) {
   const rows = mergedAudit(state,records).rows;
   const maxScore = state.adaptive === false ? null : state.max;
@@ -106,8 +126,11 @@ function report(state, records = []) {
   const flagged = r => !r.teacher && r.status.includes('核实');
   const pending = rows.filter(waiting).length;
   const checks = rows.filter(flagged).length;
+  const clean = t => String(t ?? '').replace(/[\r\n|<>]/g, ' ').slice(0, 220);
   const list = [
     '# ' + state.question + ' · 抽查报告（满分 ' + state.max + ' 分）',
+    '',
+    ['engine','model','effort','cliId','serviceRoute'].map(k => k + ' = ' + clean(state[k] ?? '未记录')).join('　'),
     '',
     '已阅 ' + (state.totalPool ?? rows.length) + ' 份，选出 ' + rows.length + ' 份抽查。已完成 ' + (rows.length - pending) + ' 份，' + checks + ' 份需要老师核实。',
     '',
@@ -120,7 +143,6 @@ function report(state, records = []) {
       : '原抽查比例 ' + Math.round(state.auditRate * 100) + '%。零分卷、评过三次和同一步分差较大的卷全部检查。');
   if (state.reused) list.push('', '其中 ' + state.reused + ' 份沿用上次相同规则的抽查结果。');
   list.push('', '分差是原分和抽查分的差值，表中只显示相差多少分。' + (single ? '' : '第三次为空表示没有加评。'));
-  const clean = t => String(t ?? '').replace(/[\r\n|<>]/g, ' ').slice(0, 220);
   const isFinishedRow = x => !['未开始', '已送评'].includes(x.status) && !x.teacher;
   const sections = [
     ['需教师人工审核', flagged],
@@ -144,7 +166,7 @@ function report(state, records = []) {
       const totals = single ? [] : results.map(r => r?.hold ? '未能判分' : r?.total ?? '—');
       const detail = [
         x.sampleType === 'mandatory' ? '必查' : x.sampleType === 'random' ? '普通卷随机抽取' : '',
-        x.teacher && !/^教师(?:已)?核定/.test(x.status) && '抽查结论 '+scoring.status(x.status),
+        x.teacher && !/^(?:教师(?:已)?核定|老师已定分)/.test(x.status) && '抽查结论 '+scoring.status(x.status),
         x.origPoints && '原来各步得分 ' + x.origPoints.join('、'),
         ...results.map((r, i) => r?.points && '第 ' + (i + 1) + ' 次 ' + r.points.join('、')),
         x.review?.note ?? x.reason,
@@ -152,7 +174,7 @@ function report(state, records = []) {
       ].filter(Boolean).join('。');
       const status = !x.teacher ? scoring.status(x.status) : x.teacher.pending
         ? '仍为 '+(x.teacher.old??x.score)+' 分，拟定 '+x.teacher.score+' 分待查回'
-        : '老师定分 '+x.teacher.score+' 分，已核对';
+        : (x.status==='老师已定分'?'老师已定分 ':'老师定分 ')+x.teacher.score+' 分，已核对';
       list.push('| ' + [x.label, x.score, ...totals, x.review?.total ?? '—', x.gap ?? '—', status, detail].map(clean).join(' | ') + ' |');
     }
   }
@@ -173,98 +195,98 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
   const file = path.join(dir, scope + '-audit.json');
   const output = path.join(dir, scope + '-抽查.md');
   const reviewDir = path.join(dir, 'audit-review');
+  if (records.some(unverified) || fs.existsSync(path.join(dir, scope + '-revision.json')))
+    throw Error('请先核对提交或完成上次重评、重算。');
+  const prev = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+  const confirmed = records.filter(done);
+  if (policy.scope && policy.scope !== scope || confirmed.some(b=>b.binding!==policy.binding) ||
+      (prev?.binding && prev.binding!==policy.binding) || (prev?.question && prev.question!==policy.question) ||
+      (prev?.max!=null && prev.max!==max))
+    throw Error('抽查记录与当前教师、题目或满分不符。');
+  if (all.some(r=>r.teacher?.pending) || prev?.rows.some(r=>r.teacher?.pending) || confirmed.some(b=>b.plan.some(p=>p.teacher?.pending)))
+    throw Error('有老师定分待查回，请先核对提交，再补查剩余答卷。');
+  const previous = new Map(prev?.rows.map(r=>[r.id,r]));
+  const decisions = new Map(confirmed.flatMap(b=>b.plan.filter(p=>p.teacher).map(p=>[p.id,p.teacher])));
+  const pool = all.map(r=>{
+    const teacher = decisions.get(r.id) ?? r.teacher ?? previous.get(r.id)?.teacher;
+    if (!teacher) return r;
+    if (teacher.score !== r.score) throw Error('老师定分与已阅成绩不符，请先核对提交。');
+    return {...r,teacher,mustReview:true};
+  });
+  const byId = new Map(pool.map(x => [x.id, x]));
   const poolKey = items => hash(JSON.stringify(items.map(r => [r.id, r.score]).sort()));
-  const digest = poolKey(all);
-  const byId = new Map(all.map(x => [x.id, x]));
-  // A second checksum over original marks lets an interrupted audit recognize
-  // decisions made since sampling, even after several edits or a clock change.
-  const originalDigest = poolKey(all.map(r=>({id:r.id,score:r.originalScore??r.score})));
+  const digest = poolKey(pool);
+  const originals = pool.map(r=>({id:r.id,score:r.teacher ? r.originalScore??previous.get(r.id)?.score??r.score : r.score}));
+  const originalDigest = poolKey(originals);
   const save = () => {
     writeJson(file, state);
     fs.writeFileSync(output, report(state, records), { mode: 0o600 });
   };
   const stepBatch = Math.max(1, Math.min(30, auditBatch || 12));
   const shardSize = split ? 1 : chunkSize || 3;
-  let state, prior, sameRule=false, expanding=false;
+  let state, reuse = false;
   const options={auditRate,mergeMode,sentinelMode};
-  if (fs.existsSync(file)) {
-    const prev = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (prev) {
     normalizeImages(prev.rows);
-    const compatible=sameRubric(dir,prev.policy,policy);
-    const decisions=all.some(r=>r.teacher)||prev.rows.some(r=>r.teacher);
-    const samePool=compatible&&(prev.digest===digest ||
-      decisions && (prev.originalDigest??prev.digest)===originalDigest);
-    if (samePool && scoring.sameAudit(prev,options)) {
-      if(decisions && !prev.rows.some(r=>queued(r)||retryableFailure(r))){
-        const result=mergedAudit(prev,records);
-        fs.writeFileSync(output,report(result),{mode:0o600});
-        activity?.begin('audit',result.rows.length,false,result.rows.length);
-        log('抽查已全部完成（'+result.rows.length+' / '+all.length+' 份）。报告 '+output);
-        return result;
+    const partial = prev.totalPool > 0 && prev.totalPool < pool.length;
+    const matches = (current, original) => prev.digest === current || (prev.originalDigest ?? prev.digest) === original;
+    let valid = matches(digest,originalDigest);
+    if (partial && prev.poolIds) {
+      const known = new Set(prev.poolIds);
+      const inPrevious = r=>known.has(r.id);
+      valid = matches(poolKey(pool.filter(inPrevious)), poolKey(originals.filter(inPrevious)));
+    } else if (partial || !prev.digest && prev.rows.length===pool.length) {
+      // Old partial reports only identify the selected papers.
+      valid = prev.rows.every(r=>byId.get(r.id)?.teacher || byId.get(r.id)?.score===r.score);
+    }
+    if (!valid || previous.size!==prev.rows.length || prev.rows.some(r=>!byId.has(r.id)))
+      throw Error('成绩清单已有变化，请人工对照上次抽查报告，不重复回评');
+    reuse = !partial && sameAuditConfig(dir, {...prev,auditRate}, policy, provider, options);
+    if (reuse && prev.auditRate===auditRate) {
+      state = {...prev, batches:prev.batches??[], auditBatch:stepBatch, chunkSize:shardSize};
+      state.rows = prev.rows.map(r=>{
+        const teacher = byId.get(r.id).teacher;
+        return teacher ? {...r,teacher} : r;
+      });
+      // A direct correction overlays the original report without rewriting its evidence.
+      if (prev.engine !== undefined && !state.rows.some(r=>queued(r)||retryableFailure(r))) {
+        fs.writeFileSync(output,report(state),{mode:0o600});
+        activity?.begin('audit',state.rows.length,false,state.rows.length);
+        log('抽查已全部完成（'+state.rows.length+' / '+all.length+' 份）。报告 '+output);
+        return state;
       }
-      state = prev;
-      state.batches ??= [];
-      state.auditBatch = stepBatch;
-      state.chunkSize = shardSize;
-      state.mergeMode = mergeMode;
-      state.sentinelMode = sentinelMode;
-    } else if (samePool) {
-      if(decisions){
-        const pendingDecision=prev.rows.some(r=>r.teacher?.pending)||all.some(r=>r.teacher?.pending);
-        if(pendingDecision)throw Error('有老师定分待查回，请先核对提交，再补查剩余答卷。');
-      }
-      sameRule=scoring.sameAudit({...prev,auditRate},options);
-      expanding=sameRule&&auditRate>(prev.auditRate??0.25);
-      if(decisions&&!expanding)throw Error('有老师已定分的答卷。为保留老师的决定，仅允许保持原抽查给分规则并调高抽查比例补查剩余答卷。');
-      // A new sample must not silently keep the previous settings or lose
-      // its source report. Write the backup before replacing the live state.
-      const archive=path.join(dir,scope+'-audit-'+crypto.randomUUID());
+    } else {
+      const stem = path.join(dir, scope + '-audit-' + (partial?'partial-'+prev.totalPool:crypto.randomUUID()));
+      const archive = fs.existsSync(stem+'.json') ? stem+'-'+crypto.randomUUID() : stem;
       fs.copyFileSync(file,archive+'.json',fs.constants.COPYFILE_EXCL);
       if(fs.existsSync(output))fs.copyFileSync(output,archive+'.md',fs.constants.COPYFILE_EXCL);
-      prior=prev;
-    } else if (compatible && prev.totalPool && prev.totalPool < all.length) {
-      const settled = new Set(records.filter(b=>b.state==='已核对').flatMap(b=>b.plan.filter(p=>p.teacher&&!p.teacher.pending).map(p=>p.id)));
-      if (prev.rows.some(r=>r.teacher&&(r.teacher.pending||!settled.has(r.id))) || all.some(r=>r.teacher?.pending))
-        throw Error('旧抽查中有未核对的老师定分。');
-      const stem = path.join(dir, scope + '-audit-partial-' + prev.totalPool);
-      const arch = fs.existsSync(stem+'.json') ? stem+'-'+crypto.randomUUID() : stem;
-      fs.copyFileSync(file, arch+'.json', fs.constants.COPYFILE_EXCL);
-      if(fs.existsSync(output))fs.copyFileSync(output,arch+'.md',fs.constants.COPYFILE_EXCL);
-      log('检测到半程旧抽查（' + prev.totalPool + ' 份），已归档至 ' + path.basename(arch) + '，为当前 ' + all.length + ' 份启动全量抽查。');
-    } else {
-      throw Error('成绩清单已有变化，请人工对照上次抽查报告，不重复回评');
+      if(partial)log('已归档半程抽查（'+prev.totalPool+' 份），将抽查当前已阅的 '+pool.length+' 份答卷。');
     }
   }
   if (!state) {
-    const seed = prior?.seed || crypto.randomBytes(16).toString('hex');
-    const previous = new Map(prior?.rows.map(r=>[r.id,r]));
-    // Keep unresolved papers in view even when the new percentage is lower.
-    const pool=prior?all.map(r=>{
-      const old=previous.get(r.id);
-      return old?.status.includes('核实')||old?.teacher||r.teacher?{...r,mustReview:true}:r;
-    }):all;
-    const { counts, sample, mandatory, random, ordinaryTotal } = choose(pool, seed, max, auditRate, expanding?previous:null);
+    const seed = reuse && prev.seed || crypto.randomBytes(16).toString('hex');
+    const candidates = pool.map(r=>previous.get(r.id)?.status?.includes('核实') ? {...r,mustReview:true} : r);
+    // Lowering the percentage never discards completed reviews. Queued papers
+    // only need to keep their seats if the sample is being expanded.
+    const retained = reuse ? new Set(prev.rows.filter(r=>auditRate>prev.auditRate || !queued(r)&&!retryableFailure(r)).map(r=>r.id)) : null;
+    const { counts, sample, mandatory, random, ordinaryTotal } = choose(candidates, seed, max, auditRate, retained);
+    let reused = 0;
+    const rows = sample.map(({ id, label, score, origPoints, sentinelFlag, thirdRated, sampleType, teacher }) => {
+      const old = previous.get(id);
+      if (reuse && old && (teacher || old.score===score && !queued(old) && !retryableFailure(old))) {
+        reused++;
+        return {...old,label,sampleType,...(teacher?{teacher}:{})};
+      }
+      return {id,label,sampleType,score,origPoints:origPoints||null,sentinelFlag:!!sentinelFlag,thirdRated:!!thirdRated,
+        ...(teacher ? {teacher,status:'老师已定分'} : {status:'未开始'})};
+    });
     state = {
-      originalDigest:prior?.originalDigest??originalDigest, max, question: policy.question, policy: policy.id, digest, seed, totalPool: all.length,
-      auditRate, auditBatch: stepBatch, chunkSize: shardSize, mergeMode, sentinelMode, counts, batches: [],
-      sampling: { mandatory, random, ordinaryTotal },
-      rows: sample.map(({ id, label, score: sc, origPoints, sentinelFlag, sampleType }) => ({
-        id, label, sampleType, score: sc, origPoints: origPoints || null, sentinelFlag: !!sentinelFlag, status: '未开始',
-      })),
+      originalDigest, max, question: policy.question, policy: policy.id, digest, seed, totalPool: pool.length,
+      poolIds:pool.map(r=>r.id), ...options, auditBatch: stepBatch, chunkSize: shardSize, counts, batches: [],
+      sampling: { mandatory, random, ordinaryTotal }, rows, ...(reuse?{reused}:{}),
     };
-    if(sameRule){
-      state.reused=0;
-      state.rows=state.rows.map(row=>{
-        const old=previous.get(row.id);
-        const teacher=byId.get(row.id)?.teacher??old?.teacher;
-        if(!teacher&&(!old||old.score!==row.score||!old.review||old.graded?.hold))return row;
-        if(old)state.reused++;
-        const kept={...(old??row),label:row.label,sampleType:row.sampleType};
-        if(teacher)kept.teacher=teacher;
-        return kept;
-      });
-    }
   }
+  Object.assign(state, auditSource(policy,provider), {binding:policy.binding,jobHash:policy.jobHash});
   state.step = policy.step;
   state.adaptive = policy.adaptive;
   // Read-only audit: safely reset interrupted in-flight rows back to pending instead of permanently failing them.
@@ -287,12 +309,16 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
   // Reusing a complete sample requires no model connection or test image.
   save();
   activity?.begin('audit', state.rows.length, false, completed);
-  if (pending.length && prepare) await prepare();
+  if (pending.length && prepare) {
+    await prepare();
+    // A standalone exchange learns its engine during the connection probe.
+    Object.assign(state, auditSource(policy,provider));
+  }
   if (!pending.length) {
     log('抽查已全部完成（' + state.rows.length + ' / ' + all.length + ' 份）。报告 ' + output);
     return mergedAudit(state,records);
   }
-  const ratings = openEvalCache(dir, scope, policy, 'audit', log, { engine: provider?.engine, cliId: provider?.cliId, context: [state.seed, mergeMode, sentinelMode] });
+  const ratings = openEvalCache(dir, scope, policy, 'audit', log, { engine: state.engine, cliId: state.cliId, serviceRoute: state.serviceRoute, context: [state.seed, mergeMode, sentinelMode] });
   const judge = reviewAgent('audit', stop, score);
   let batchNo = state.batches.length;
   for (let i = 0; i < pending.length; i += stepBatch) {
@@ -399,7 +425,7 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
     } finally {
       for (const x of source) if (x.status === '已送评') x.status = '未开始';
       const seconds = Number(((Date.now() - tGrade0) / 1000).toFixed(1));
-      if (finished) state.batches.push({ batchNo, policy: policy.id, engine: policy.engine, count: finished,
+      if (finished) state.batches.push({ batchNo, policy: policy.id, engine: state.engine, count: finished,
         chunkSize: shardSize, seconds, thirdCount, sentinelCount, holdCount, flaggedCount });
       save();
       ratings.forget(group.filter((_, j) => source[j].status !== '未开始'));
@@ -411,4 +437,4 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
   return mergedAudit(state,records);
 }
 
-module.exports = { choose, compareGraded, representativeRater, audit, report, band };
+module.exports = { sameAuditConfig, choose, compareGraded, representativeRater, audit, report, band };

@@ -41,8 +41,6 @@ async function expand(dir){
   get(direct).teacher.pending=true;
   await assert.rejects(run({auditRate:.5}),/先核对提交/);
   get(direct).teacher.pending=false;
-  for(const opts of [{auditRate:.2},{auditRate:.25,mergeMode:'high'},{auditRate:1,sentinelMode:'flag'}])
-    await assert.rejects(run(opts),/仅允许保持原抽查给分规则/);
   assert.equal(fs.readdirSync(dir).filter(s=>/^q-audit-.*\.json$/.test(s)).length,0);
   const md=fs.readFileSync(base+'-抽查.md','utf8');
   // Interrupt immediately after the expanded checkpoint, then continue.
@@ -74,6 +72,20 @@ async function expand(dir){
   const added=all.filter(r=>!old.rows.some(o=>o.id===r.id)).map(r=>r.id);
   assert.deepEqual(loaded.sort(),added.sort());
   assert.deepEqual(sent.sort(),[...added,...added].sort());
+  loaded.length=sent.length=0;
+  const smaller=await run({auditRate:.2,prepare:assert.fail});
+  assert.equal(smaller.reused,24);
+  for(const opts of [{auditRate:1,mergeMode:'high'},{auditRate:1,sentinelMode:'flag'}]){
+    loaded.length=0;
+    const fresh=await run(opts);
+    assert.equal(loaded.length,21);
+    for(const r of [legacy,direct,queued]){
+      const kept=fresh.rows.find(x=>x.id===r.id);
+      assert.deepEqual(kept.teacher,get(r).teacher??r.teacher);
+      assert.equal(kept.status,'老师已定分');
+      assert.ok(!loaded.includes(r.id));
+    }
+  }
 }
 
 // Exercise the standalone CLI against an existing receipt, with no model
@@ -181,7 +193,7 @@ async function catalog(dir){
   assert.deepEqual(await fetchLiveModels('codebuddy'),models);
   const requests=fs.readFileSync(record,'utf8').trim().split('\n').map(line=>JSON.parse(line));
   assert.deepEqual(requests.map(m=>m.method),['initialize','session/new']);
-  assert.deepEqual(requests[0].params,{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'grade-exams',version:'3.5.1'}});
+  assert.deepEqual(requests[0].params,{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'grade-exams',version:'3.5.2'}});
   assert.deepEqual(requests[1].params.mcpServers,[]);
   assert.ok(!fs.existsSync(requests[1].params.cwd));
   if(process.platform!=='win32'){

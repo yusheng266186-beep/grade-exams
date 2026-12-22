@@ -52,9 +52,9 @@ function ledger(dir, scope) {
 
 function legacy(dir, info, records, policy) {
   const file = path.join(dir, info.scope + '-remark.json');
-  const old = records.filter(b => done(b) && b.jobHash !== info.jobHash && sameRubric(dir, b.policy, policy));
+  const old = policy ? records.filter(b => done(b) && b.jobHash && b.jobHash !== info.jobHash && sameRubric(dir, b.policy, policy)) : [];
   const receipt = fs.existsSync(file) ? json(file) : null;
-  const items = receipt && sameRubric(dir, receipt.policy, policy) ? receipt.items : [];
+  const items = policy && receipt && sameRubric(dir, receipt.policy, policy) ? receipt.items : [];
   const byId = new Map(items.map(x => [x.id, x]));
   if (old.length) {
     const plans = old.flatMap(b => b.plan);
@@ -103,14 +103,14 @@ function status(dir, log = console.log) {
     const reviews = new Map(aud?.rows.map(x => [x.id,x]));
     if (plans.some(p => effectiveTeacher(p, reviews.get(p.id))?.pending)) log('教师改分待查回，输入 T 仅核对，不会重交。');
     log('任务 ' + scope.slice(0, 10) + '　已核对 ' + plans.length + ' 份（' + checked.length + ' 批）　待核 ' + wait.length + ' 批　作废 ' + voided.length + ' 批');
-    if (oldPolicy) log('有 ' + oldPolicy + ' 份使用旧细则，需用 M 复评。');
+    if (oldPolicy) log('有 ' + oldPolicy + ' 份采用其他评分设置。新配置通过试评后可续批，旧卷可按需用 M 重评。');
     if (rev) log('存在未完成的细则变更回评，输入 M 继续。');
     if (aud) {
       const need = aud.rows.filter(r => r.status.includes('核实') && !r.teacher).length;
       const teacherDone = aud.rows.filter(r => r.teacher && !r.teacher.pending).length;
       log('抽查 ' + aud.rows.length + ' 份，待教师核实 ' + need + ' 份，已裁定 ' + teacherDone + ' 份。');
     }
-    if (checked.some(b => b.jobHash !== jobHash)) log('当前 job.json 与历史批次不同，请核对或按 M 处理。');
+    if (checked.some(b => b.jobHash !== jobHash)) log('历史批次保留原细则。新细则通过试评后可续批。');
   }
 }
 

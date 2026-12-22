@@ -3,7 +3,7 @@
 const assistantLibrary=(()=>{
   const groups={trial:'试评',formal:'已阅',audit:'抽查',pending:'待核对',local:'本地答卷',history:'平台已阅',question:'考试原题',answer:'参考答案',upload:'上传文件'};
   const actions={paper:'读取试卷',file:'添加材料',details:'查看单卷评分',overview:'分数概览',log:'运行记录',workflow:'查看操作清单',
-    pending:'待核对提交',issues:'待老师确认',blind:'逐份看原图',pilotRules:'试评判断规则',restoreService:'恢复原模型',modelHelp:'可选模型',
+    pending:'待核对提交',issues:'待老师确认',blind:'逐份看原图',pilotRules:'试评判断规则',restoreService:'恢复上批设置',modelHelp:'可选模型',
     rubricFile:'导入细则',exportRubric:'导出细则',validate:'检查细则',calibrate:'导出样卷',void:'处理未提交记录',
     local:'新建本地作业',sample:'体验样卷',select:'导入答卷',directory:'导入答卷文件夹',folder:'打开作业目录',openRecords:'打开记录目录',
     home:'我的阅卷',back:'返回上页',forward:'向前一页',account:'平台账号',cbSwitch:'切换 CodeBuddy 账号',about:'关于程序',draft:'拟定评分细则'};

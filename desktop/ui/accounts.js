@@ -143,7 +143,7 @@ const accountsUI=(()=>{
       <small>自动续批已停止。请选择要使用的账号。继续原任务会按已确认的范围调用模型和核对进度。${online()&&['once','full'].includes(t.nextMode)?'正式批阅仍会提交平台。':''}</small>
       ${!t.pending?list.map(p=>item(p,false,data)).join(''):''}
       ${available?'<div class="usage-card"><h3>'+enc(recipient(other))+'</h3><small>今日 '+(cb?(otherStats?.today?.modelCalls||0)+' 次调用':cost(otherStats?.today))+'</small><small>沿用细则。'+
-        (changed?'另一服务不支持原模型或强度，已有成绩需先变更回评。':'更换服务需要重新确认，正式续批前请重新试评。')+
+        (changed?'请核对新模型和强度。可直接重新抽查，续批前需通过新配置的试评。':'更换服务需要重新确认，正式续批前请重新试评。')+
         '</small>'+btn('acct:other:'+other,action,'','small')+'</div>':''}</div>`,
       btn('close','稍后处理')+btn('settings','账号与设置')+(t.pending?btn('run:verify','核对提交','','primary'):''));
   }
@@ -175,7 +175,6 @@ const accountsUI=(()=>{
       case 'other':{
         const next=advice.selection(C(),'engine',id,env.models,env.modelCatalog);
         Object.assign(C(),next);dirty();await save(true);close();await go('run');render();
-        if(originalService())return toast('此服务不支持原评分条件，请核对模型和强度，再按新标准重评。');
         return ask(paused.interruption.nextMode==='audit'?'audit':'trial');
       }
     }
