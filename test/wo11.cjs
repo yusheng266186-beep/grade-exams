@@ -89,7 +89,8 @@ module.exports=async function wo11(tmp){
   assert.deepEqual(timing(1),{lease:360,scoring:345,submit:350});
   assert.deepEqual(timing(2),{lease:180,scoring:165,submit:170});
   for(const [script,args] of [['commander.cjs',['--mode','trial']],['grade.cjs',['.','--validate']]]){
-    const r=spawnSync(process.execPath,[path.resolve(__dirname,'..',script),...args,'--merge','single'],{encoding:'utf8'});
+    const nodeArgs=script==='grade.cjs'&&!globalThis.WebSocket?['--experimental-websocket']:[];
+    const r=spawnSync(process.execPath,[...nodeArgs,path.resolve(__dirname,'..',script),...args,'--merge','single'],{encoding:'utf8'});
     assert.notEqual(r.status,0);
     assert.match(r.stderr+r.stdout,/--merge/);
   }

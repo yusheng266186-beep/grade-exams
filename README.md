@@ -50,12 +50,12 @@
 
 ```sh
 # macOS
-shasum -a 256 "自动阅卷-3.5.0-macOS-arm64.dmg"
+shasum -a 256 "grade-exams-v3.5.0-macos-arm64.dmg"
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 -LiteralPath ".\自动阅卷-3.5.0-Windows-x64-Setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.0-windows-x64-setup.exe"
 ```
 
 </details>
