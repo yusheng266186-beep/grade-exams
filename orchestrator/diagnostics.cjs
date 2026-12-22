@@ -58,6 +58,7 @@ async function cmdCheckEnv(engine, modelDisplay, modelCliId, effort, gradeCjs) {
       throw Error(`所选引擎/模型 (${engine} / ${modelCliId} / ${effort}) 未通过合成图高清识图验证！`);
     }
     log('✅ 环境、登录态与高清看图预检全部通过！');
+    return {engine,model:modelDisplay,effort,elapsed:r.elapsed};
   } finally {
     fs.rmSync(td, { recursive: true, force: true });
   }

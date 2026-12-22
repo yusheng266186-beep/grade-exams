@@ -13,7 +13,7 @@ function check(ok, message) {
   if (!ok) throw Error(message);
 }
 
-async function revise({ page, dir, activity, recalculate = false, approveRules, score, prepare, pilot, provider = pilot, n = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', split = false, input, stop, log = console.log }) {
+async function revise({ page, dir, activity, approveChanges = false, recalculate = false, approveRules, score, prepare, pilot, provider = pilot, n = 12, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', split = false, input, stop, log = console.log }) {
   scoring.mode(mergeMode);
   const meta = await page('info');
   const { scope, binding, jobHash } = meta;
@@ -143,7 +143,7 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
       const phrase=changed.length?'确认修改 '+changed.length+' 份':'确认更新规则';
       const rows=items.map(x=>({n:numbers.get(x.id),old:x.old,now:x.now})).filter(x=>x.old!==x.now);
       const prompt=changed.length?'共 '+changed.length+' 份要改分。请核对上表，输入「'+phrase+'」才会改分。':'所有分数都相同。输入「'+phrase+'」只更新给分规则。';
-      if((await input.question(notice+prompt,{rows,recalculate:true})).trim()!==phrase)return {cancelled:true};
+      if(!approveChanges && (await input.question(notice+prompt,{rows,recalculate:true})).trim()!==phrase)return {cancelled:true};
       stop.throwIfAborted();
       check(matches(await page('history')),'确认期间成绩已变，未改分。');
       state.authorized=new Date().toISOString();
@@ -202,7 +202,7 @@ async function revise({ page, dir, activity, recalculate = false, approveRules, 
     if (changed.some(x => previous.changed.has(x.id))) log('清单含已改过分的答卷，请先核实平台是否允许再次改分。');
     const phrase = '应用 ' + changed.length + ' ' + hash(JSON.stringify(state.items)).slice(0, 8);
     const rows=state.items.map(x=>({n:numbers.get(x.id),old:x.old,now:x.now}));
-    if ((await input.question(notice+'请教师核对差异表并明确同意，再输入「' + phrase + '」应用改分，回车仅保留建议 > ',{rows})).trim() !== phrase) return;
+    if (!approveChanges && (await input.question(notice+'请教师核对差异表并明确同意，再输入「' + phrase + '」应用改分，回车仅保留建议 > ',{rows})).trim() !== phrase) return;
     state.authorized = new Date().toISOString();
     persist(state);
   }

@@ -56,3 +56,29 @@
 .reader-text{max-height:32vh;overflow:auto;background:#ffffff9f;border-radius:12px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:12px;user-select:text}
 #assistantConfirm ol{padding-left:22px;margin:13px 0}
 #assistantConfirm h3,#assistantConfirm li{overflow-wrap:anywhere}
+
+#brainControls{display:grid;grid-template-columns:1.15fr 2fr .85fr;gap:6px;margin-bottom:9px}
+#brainControls select{width:100%;min-width:0;padding:6px 8px;font-size:13px;text-overflow:ellipsis}
+#brainControls small{grid-column:1/-1}
+.assist-topic label{flex:none;font-size:13px;cursor:pointer}
+.assist-topic input:checked{accent-color:#a44613}
+#assistFiles img{width:36px;height:36px;object-fit:cover;margin:3px 8px 3px 0;border-radius:6px}
+#assistFiles .ellipsis{flex:1;min-width:0}
+.assist-msg{min-width:0;overflow-wrap:anywhere}
+.assist-msg .katex-display{overflow:auto}
+.brain-steps{font-size:13px;color:var(--navy);margin-bottom:7px}
+.brain-steps summary{cursor:pointer;font-weight:600}
+.brain-steps>div{background:#e8f3fa;margin-top:5px;border-radius:10px;padding:6px 10px}
+.brain-steps small{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.brain-confirm{border:1px solid #e4bf83;background:#fff7e9;border-radius:12px;padding:12px;margin-top:9px;color:#774317}
+.brain-live{display:block;color:var(--navy);margin-top:6px}
+@media(max-width:620px){
+  .assistant .dialog-head,.assistant .dialog-main,.assistant .dialog-foot{padding-inline:12px}
+  .assistant .dialog-foot{gap:6px}
+  .assistant .dialog-head h2{font-size:17px}
+  .assist-quick{flex-wrap:nowrap;overflow-x:auto}
+  .assist-quick button{flex:none}
+  .assist-actions button{padding-inline:7px}
+  .assist-privacy{font-size:11px}
+  #brainControls{grid-template-columns:1fr 1.5fr .8fr}
+}

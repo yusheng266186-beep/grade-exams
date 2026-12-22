@@ -18,7 +18,7 @@ const ws=require('./workspace.cjs'),demo=require('./demo.cjs');
 const context=require('../orchestrator/cli-context.cjs');
 const operations=['trial','once','full','audit','verify','revision','teacher','void','recalculate','calibrate','check','probe'];
 const rating=['trial','once','full','audit','revision','recalculate'];
-async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,score:directScore,phrase},rpc,stop,notify=()=>{},pauseAfterBatch) {
+async function execute({dir:home,mode,ack,proposal,approveChanges,expectedProgress,paperId,score:directScore,phrase},rpc,stop,notify=()=>{},pauseAfterBatch) {
   ws.ensure(operations.includes(mode),'操作无效。');
   const dir=path.join(home,'records');
   ws.checkTask(home,mode);
@@ -96,7 +96,7 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
     return String(answer||'');
   }};
   const activity=require('./task-progress.cjs').taskProgress(mode,notify);
-  const common={dir,page,input,stop,keepTrialImages:online&&mode==='trial',n,lanes,chunkSize,mergeMode,sentinelMode,auditRate,auditOptions,activity,provider:{engine,cliId,serviceRoute}};
+  const common={dir,page,input,approveChanges,stop,keepTrialImages:online&&mode==='trial',n,lanes,chunkSize,mergeMode,sentinelMode,auditRate,auditOptions,activity,provider:{engine,cliId,serviceRoute}};
   if(mode==='verify'){
     await run({...common,limit:-1});
     if(data.needsVerification)ws.update(home,{needsVerification:false});
@@ -220,7 +220,7 @@ if(require.main===module){
     let result;
     try{
       const report=await execute(msg.data,rpc,controller.signal,send,()=>pausing);
-      result=msg.data.mode==='probe'?{ok:true,probe:report}:{ok:true,cancelled:report?.cancelled===true};
+      result=msg.data.mode==='probe'?{ok:true,probe:report}:msg.data.mode==='check'?{ok:true,check:report}:{ok:true,cancelled:report?.cancelled===true};
       if(report?.paused)result.paused=true;
     }
     catch(e){

@@ -18,6 +18,7 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
@@ -47,6 +48,13 @@ class MainActivity : ComponentActivity() {
     private var saving: Pair<String, Reply>? = null
     private val exports = mutableMapOf<String, Pair<Uri, String>>()
     private var fileChooser: ValueCallback<Array<Uri>>? = null
+    private val photoDir by lazy { File(cacheDir, "camera") }
+    private var photo: Uri? = null
+    private val camera = registerForActivityResult(TakePicture()) { saved ->
+        fileChooser?.onReceiveValue(if (saved) photo?.let { arrayOf(it) } else null)
+        fileChooser = null
+        photo = null
+    }
     private val materials = registerForActivityResult(OpenMultipleDocuments()) { uris ->
         fileChooser?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
         fileChooser = null
@@ -106,7 +114,17 @@ class MainActivity : ComponentActivity() {
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
                 fileChooser?.onReceiveValue(null)
                 fileChooser = callback
-                materials.launch(arrayOf("*/*"))
+                if (params.isCaptureEnabled) {
+                    photoDir.mkdirs()
+                    val file = File.createTempFile("paper-", ".jpg", photoDir)
+                    val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.camera", file)
+                    photo = uri
+                    try {
+                        camera.launch(uri)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        materials.launch(arrayOf("image/*"))
+                    }
+                } else materials.launch(arrayOf("*/*"))
                 return true
             }
         }
@@ -227,6 +245,7 @@ class MainActivity : ComponentActivity() {
         bridge.close()
         cloud.close()
         work.destroy()
+        photoDir.deleteRecursively()
         stopService(Intent(this, GradingService::class.java))
         super.onDestroy()
     }

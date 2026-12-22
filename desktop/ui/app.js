@@ -132,7 +132,7 @@ function renderBar(){
   bar.innerHTML=`<button class="brand" data-cmd="home" aria-label="自动阅卷首页"><img src="assets/mark.svg" alt=""><span>自动阅卷<small>AUTO GRADING</small></span></button>
     ${deskNav.toolbar()}${current?`<button class="location quiet" data-cmd="jobs:${state.page}" data-tip="${enc(topic)} · 切换作业" aria-label="切换作业，当前为${enc(topic)}" ${busy()?'disabled':''}><span class="ellipsis">${enc(topic)}</span>${I('chevron-down')}</button>`:''}
     <div class="bar-tools">${teacherUI.button()}${windowTools()}
-    <button data-cmd="assistant" class="assist-launch" aria-label="阅卷助手" data-tip="阅卷助手 · ${env.platform==='darwin'?'⌘':'Ctrl'} K"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M18 13v2a3 3 0 0 1-3 3H9l-6 4V7a3 3 0 0 1 3-3h5M8 10h3m-3 4h5M18 1c0 4 1 5 5 5-4 0-5 1-5 5 0-4-1-5-5-5 4 0 5-1 5-5Z"/></svg><span>阅卷助手</span></button>${btn('jobs','作业夹','folder-clock') }${btn('settings','账号与设置','sliders-horizontal')}
+    <button data-cmd="assistant" class="assist-launch" aria-label="AI 阅卷大脑" data-tip="AI 阅卷大脑 · ${env.platform==='darwin'?'⌘':'Ctrl'} K"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M18 13v2a3 3 0 0 1-3 3H9l-6 4V7a3 3 0 0 1 3-3h5M8 10h3m-3 4h5M18 1c0 4 1 5 5 5-4 0-5 1-5 5 0-4-1-5-5-5 4 0 5-1 5-5Z"/></svg><span>AI 阅卷大脑</span></button>${btn('jobs','作业夹','folder-clock') }${btn('settings','账号与设置','sliders-horizontal')}
     </div>`;
   updateShortcut();
 }
@@ -1404,10 +1404,27 @@ new ResizeObserver(()=>{
   document.documentElement.style.setProperty('--dock-space',(dock.offsetHeight+parseFloat(getComputedStyle(dock).marginBottom))+'px');
   if(!dock.hidden)renderDock();
 }).observe(dock);
+let brainRefresh=0;
 async function onDeskEvent({type,data}){
+  if(type==='brain')return assistantUI.event(data);
+  if(type==='jobUpdated'){
+    const request=++brainRefresh;
+    const [list,snapshot]=await Promise.all([call('list'),call('get',{id:data.id})]);
+    if(request!==brainRefresh)return;
+    env.list=list;
+    if(!state.dirty&&(data.select||data.id===d()?.id)){
+      if(data.id!==d()?.id)Object.assign(state,{page:'source',hist:null,tab:'formal',...cleanFilters()});
+      state.d=snapshot;changeId++;
+      sheetReader?.sync();assistantUI.meter();
+    }
+    render();return;
+  }
   if(type==='modelsUpdated')return updateModels(data);
   if(type==='showProgress')return state.activeId?command('activeTask'):go(d()?'run':'home');
-  if(type==='usageChanged')return accountsUI.refresh();
+  if(type==='usageChanged'){
+    await accountsUI.refresh();
+    return assistantUI.syncModels();
+  }
   if(type==='navigateHistory')return deskNav.handleBack(data==='forward');
   if(type==='windowFullscreen'){document.body.classList.toggle('fullscreen',!!data);return;}
   if(type==='cloud'){integratedCloud.update(data);updateShortcut();return;}

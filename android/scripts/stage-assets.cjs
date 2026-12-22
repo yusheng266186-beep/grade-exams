@@ -27,7 +27,7 @@ try{
   const modules=runtimeModules();
   fs.rmSync(dest,{recursive:true,force:true});
   for(const item of ['engine','orchestrator','commander.cjs','grade.cjs','LICENSE','package.json','desktop/package.json','desktop/ui','desktop/sample','android/host'])copy(item);
-  for(const name of ['controller','workspace','archive','assistant','worker','demo','task-progress','rubric-agent','reference',
+  for(const name of ['controller','brain','mcp-server','mcp-stdio-bridge','workspace','archive','assistant','worker','demo','task-progress','rubric-agent','reference',
     'cloud-core','cloud-profiles','cloud-account','cloud-navigation','codebuddy-accounts','codebuddy-login','codebuddy-acp-login'])copy('desktop/'+name+'.cjs');
   for(const dep of Object.keys(dependencies))copy('desktop/node_modules/'+dep);
   for(const asset of ['LICENSE','dist/katex.min.css','dist/katex.min.js','dist/contrib/auto-render.min.js','dist/fonts'])
@@ -46,6 +46,7 @@ try{
     hash.update(rel).update('\0').update(String(data.length)).update('\0').update(data);
     files.push(rel.split(path.sep).join('/'));bytes+=data.length;
   }
+  if(dry)console.log(files.filter(f=>/^desktop\/(brain|mcp-server|mcp-stdio-bridge)\.cjs$/.test(f)).join('\n'));
   fs.writeFileSync(path.join(dest,'bundle-files.txt'),files.join('\n'));
   const id=version+'-'+hash.digest('hex');
   fs.writeFileSync(path.join(dest,'bundle-version.txt'),id+'\n');
