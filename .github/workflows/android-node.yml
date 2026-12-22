@@ -19,7 +19,7 @@ on:
 jobs:
   build-arm64-node:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 300
 
     steps:
       - name: Checkout repository
@@ -28,7 +28,7 @@ jobs:
       - name: Install host toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 ninja-build pkg-config clang lld unzip xz-utils
+          sudo apt-get install -y build-essential python3 ninja-build pkg-config clang lld unzip xz-utils ccache
 
       - name: Cache Android NDK ${{ inputs.ndk_version }}
         id: cache-ndk
@@ -36,6 +36,14 @@ jobs:
         with:
           path: ~/android-ndk-${{ inputs.ndk_version }}
           key: android-ndk-${{ inputs.ndk_version }}-linux-x86_64
+
+      - name: Cache ccache objects
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: node-android-ccache-${{ inputs.node_version }}-${{ inputs.ndk_version }}-${{ github.run_id }}
+          restore-keys: |
+            node-android-ccache-${{ inputs.node_version }}-${{ inputs.ndk_version }}-
 
       - name: Download Android NDK ${{ inputs.ndk_version }}
         if: steps.cache-ndk.outputs.cache-hit != 'true'
@@ -52,28 +60,27 @@ jobs:
           tar -xf /tmp/node.tar.xz -C /tmp
           rm -f /tmp/node.tar.xz
 
-      - name: Configure and build ARM64 Bionic PIE Node (16 KB aligned)
+      - name: Configure and build ARM64 Bionic PIE Node (16 KB aligned, make + ccache + slim)
         env:
           NDK_DIR: /home/runner/android-ndk-${{ inputs.ndk_version }}
           NODE_DIR: /tmp/node-v${{ inputs.node_version }}
           API_LEVEL: ${{ inputs.api_level }}
+          CCACHE_DIR: /home/runner/.cache/ccache
+          CCACHE_MAXSIZE: 4G
         run: |
           set -euo pipefail
           cd "$NODE_DIR"
 
-          # Apply minimal Android Bionic ARM64 cross-compile fixes (zlib auxv, V8 trap-handler, 16 KB ldflags)
           python3 - <<'PY'
           from pathlib import Path
           import re
 
-          # 1. deps/zlib/zlib.gyp: Android API 24+ supports Linux getauxval(AT_HWCAP) natively without NDK libcpufeatures
           z = Path("deps/zlib/zlib.gyp")
           zt = z.read_text(encoding="utf-8")
           assert "ARMV8_OS_ANDROID" in zt, "ARMV8_OS_ANDROID not found in zlib.gyp"
           z.write_text(zt.replace("'ARMV8_OS_ANDROID'", "'ARMV8_OS_LINUX'"), encoding="utf-8")
           print("Patched deps/zlib/zlib.gyp -> ARMV8_OS_LINUX")
 
-          # 2. deps/v8/src/trap-handler/trap-handler.h: force disable trap handler for Android target on x64 host
           th = Path("deps/v8/src/trap-handler/trap-handler.h")
           tht = th.read_text(encoding="utf-8")
           marker = "#if V8_OS_ANDROID && V8_TRAP_HANDLER_SUPPORTED"
@@ -86,7 +93,6 @@ jobs:
               th.write_text(tht, encoding="utf-8")
               print("Patched deps/v8/src/trap-handler/trap-handler.h")
 
-          # 3. common.gypi: ensure -Wl,-z,max-page-size=16384 is passed to all Android targets
           cg = Path("common.gypi")
           cgt = cg.read_text(encoding="utf-8")
           cgt_new = re.sub(
@@ -99,7 +105,6 @@ jobs:
               cg.write_text(cgt_new, encoding="utf-8")
               print("Patched common.gypi -> added -Wl,-z,max-page-size=16384")
 
-          # 4. deps/uv/src/unix/sysinfo-memory.c: avoid duplicate uv_get_free_memory if linux.c defines it on Android
           sm = Path("deps/uv/src/unix/sysinfo-memory.c")
           lc = Path("deps/uv/src/unix/linux.c")
           if sm.exists() and lc.exists():
@@ -120,20 +125,17 @@ jobs:
           TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
           export PATH="$TOOLCHAIN/bin:$PATH"
 
-          # Target (Android ARM64 Bionic) toolchain
-          export CC="$TOOLCHAIN/bin/aarch64-linux-android${API_LEVEL}-clang"
-          export CXX="$TOOLCHAIN/bin/aarch64-linux-android${API_LEVEL}-clang++"
+          export CC="ccache $TOOLCHAIN/bin/aarch64-linux-android${API_LEVEL}-clang"
+          export CXX="ccache $TOOLCHAIN/bin/aarch64-linux-android${API_LEVEL}-clang++"
           export AR="$TOOLCHAIN/bin/llvm-ar"
           export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
-          export LINK="$CXX"
+          export LINK="$TOOLCHAIN/bin/aarch64-linux-android${API_LEVEL}-clang++"
 
-          # Host (Ubuntu x86_64) toolchain for V8 torque/mksnapshot
-          export CC_host="$(which gcc)"
-          export CXX_host="$(which g++)"
+          export CC_host="ccache $(which gcc)"
+          export CXX_host="ccache $(which g++)"
           export AR_host="$(which ar)"
           export LINK_host="$(which g++)"
 
-          # Enforce 16 KB ELF LOAD alignment on target binaries
           export LDFLAGS="-Wl,-z,max-page-size=16384"
           export LDFLAGS_target="-Wl,-z,max-page-size=16384"
           export GYP_DEFINES="target_arch=arm64 v8_target_arch=arm64 android_target_arch=arm64 host_os=linux OS=android android_ndk_path=$NDK_DIR"
@@ -144,9 +146,15 @@ jobs:
             --openssl-no-asm \
             --cross-compiling \
             --without-npm \
-            --without-corepack
+            --without-corepack \
+            --without-inspector \
+            --without-node-snapshot \
+            --without-node-code-cache \
+            --without-amaro \
+            --without-sqlite
 
           make -j"$(nproc)"
+          ccache -s || true
           ls -lh out/Release/node
 
       - name: Verify ELF 16 KB alignment & collect jniLibs bundle
@@ -168,7 +176,6 @@ jobs:
           "$STRIP" --strip-unneeded "$OUT_DIR/libnode_bin.so" || true
           chmod 755 "$OUT_DIR/libnode_bin.so"
 
-          # Bundle libc++_shared.so if dynamically required
           if "$READELF" -d "$OUT_DIR/libnode_bin.so" | grep -q "libc++_shared.so"; then
             LIBCXX="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
             cp "$LIBCXX" "$OUT_DIR/libc++_shared.so"
@@ -178,7 +185,6 @@ jobs:
           echo "=== ELF Header, Program Headers & Dynamic Dependencies ==="
           "$READELF" -h -l -d "$OUT_DIR/libnode_bin.so" | tee "$OUT_DIR/../readelf.txt"
 
-          # Hard gate: every LOAD segment of every bundled .so must be >= 16 KB (0x4000) aligned
           python3 - "$READELF" "$OUT_DIR" <<'PY'
           import os, re, subprocess, sys, hashlib, json
           readelf, out_dir = sys.argv[1], sys.argv[2]

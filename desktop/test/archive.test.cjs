@@ -252,7 +252,7 @@ test('WO-13 stage explicitly includes every runtime desktop module',()=>{
   const stage=source.slice(source.indexOf('function stage()'),source.indexOf('function nsis('));
   for(const file of fs.readdirSync(desktop).filter(f=>f.endsWith('.cjs')))assert.ok(stage.includes("'"+file+"'"),file);
   assert.match(stage,/Object.keys\(pkg.dependencies\)/);
-  assert.equal(require('../package.json').version,'3.5.2');
+  assert.equal(require('../package.json').version,'4.0.0');
 });
 
 test('WO-13 main dispatcher previews before confirmation, blocks busy jobs and protects both sides of promotion',async t=>{

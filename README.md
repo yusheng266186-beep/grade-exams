@@ -10,15 +10,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Desktop v3.5.2" src="https://img.shields.io/badge/Desktop-v3.5.2-326891?style=flat-square"></a>
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Release v4.0.0" src="https://img.shields.io/badge/Release-v4.0.0-326891?style=flat-square"></a>
   <a href="docs/cli.md"><img alt="Core Engine Pure Node.js · 0 Deps" src="https://img.shields.io/badge/Core_Engine-Pure_Node.js_%C2%B7_0_Deps-31765B?style=flat-square"></a>
-  <a href="#下载安装"><img alt="Platform macOS arm64 | Windows x64" src="https://img.shields.io/badge/Platform-macOS_arm64_%7C_Windows_x64-536580?style=flat-square"></a>
+  <a href="#下载安装"><img alt="Platform macOS | Windows | Android" src="https://img.shields.io/badge/Platform-macOS_%7C_Windows_%7C_Android-536580?style=flat-square"></a>
   <a href="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-886137?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><strong>下载 Mac / Windows 版</strong></a> ·
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><strong>下载 Mac / Windows / Android 版</strong></a> ·
   <a href="#一分钟离线体验">离线体验</a> · <a href="#界面全景">界面预览</a> ·
   <a href="#一份答卷如何得到最终成绩">给分规则</a> · <a href="#系统架构与模块全景">架构</a> ·
   <a href="docs/guide.md">图解指南</a> · <a href="docs/cli.md">CLI 手册</a>
@@ -36,8 +36,9 @@
 | --- | --- | --- |
 | macOS 13+ · Apple Silicon | [macOS arm64 · .dmg](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 打开磁盘映像，将「自动阅卷」拖到「应用程序」 |
 | Windows 10 / 11 · x64 | [Windows x64 · Setup.exe](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 运行安装向导，从开始菜单或桌面打开 |
+| Android 9+ · ARM64 | [Android arm64 · .apk](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 下载单 APK 直接安装，完全独立运行（内置 Node.js 24 与 CodeBuddy CLI） |
 
-两端均可离线安装。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录一个评分服务。v3.5.2 的构建配置锁定以下组件。
+三端均为单安装包独立运行，无需预装 Node、Python 或依赖其他设备。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录评分服务（桌面端内置豆包 CLI 与 CodeBuddy CLI，Android 端内置纯 JS 版 CodeBuddy CLI）。v4.0.0 的构建配置锁定以下组件。
 
 | Electron | Node.js | Doubao CLI | CodeBuddy CLI |
 | --- | --- | --- | --- |
@@ -46,16 +47,21 @@
 <details>
 <summary>安装前核对 SHA-256</summary>
 
-在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v3.5.2 为例。
+在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v4.0.0 为例。
 
 ```sh
 # macOS
-shasum -a 256 "grade-exams-v3.5.2-macos-arm64.dmg"
+shasum -a 256 "grade-exams-v4.0.0-macos-arm64.dmg"
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.2-windows-x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v4.0.0-windows-x64-setup.exe"
+```
+
+```sh
+# Android APK
+shasum -a 256 "grade-exams-v4.0.0-android-arm64.apk"
 ```
 
 </details>
@@ -95,13 +101,18 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.2-windows-x64-se
 
 **5 · 换人或换电脑后能接着批吗？** 每位教师有独立的 `persist:` 登录分区。跨系统导入 `.autograde.zip` 后先核对身份和进度。例如已阅 75 份中有 45 份外部手批、30 份本机双评，原试评有效、配置匹配且查回一致时，从第 76 份接续。外部手批卷仍在平台处理。
 
-### 阅卷助手 · ⌘K / Ctrl+K
+### AI 阅卷大脑（原生 CLI · ACP v1 + 18 项内置 MCP 工具）· ⌘K / Ctrl+K
 
-输入「读试评第 3 份第 2 页」，或在原卷窗口点「问助手」。一次最多选 **16 页**，可附历次评语。先预览，再确认服务、模型和页码。程序逐页核验读取记录，读图回答不能触发操作。
+v4.0.0 将原单回合助手升级为直接驱动原生 CodeBuddy CLI / 豆包 CLI 持久多轮会话的 **AI 阅卷大脑**（三端同源）：
 
-用教师提供的 PDF、DOCX、图片或文本拟细则时，先核对题号、满分、分项与步长，再写入草稿。学生答卷只用于读图分析。
+- **直接聊天交题与定标**：拖拽、上传或手机拍照发送 PDF、DOCX、试题与手写答案，大脑直接识图并拓展一题多解，一键写入评分细则并实时刷新主界面；
+- **全功能自主调控**：支持自然语言调整模型、思考档位、并发、每批份数、双评合分与回评规则；可发起并发探测给出当前题目的推荐参数；可直接调取指定答卷原图核查字迹、对比同组均分、发起试评、正式批阅、分层抽查、重评与人工定分；
+- **执行确认可控**：云端提交与改分默认弹出内联一键确认卡，也可按需开启「全自动执行」免打扰调度。
 
-按回车使用本机指令，点「问模型」才交给所选服务分析。助手有 [68 项登记操作](docs/assistant.md)，参数和作业状态由应用校验。助手不能打开任意终端、读取密钥、修改源码或绕过试评与提交确认。
+### Android 手机端深度体验
+
+- 单进程 Kotlin 壳内嵌 ARM64 Bionic Node 24（16 KB 页大小对齐）与纯 JS 版 CodeBuddy CLI，全量打包中文字体、KaTeX、PDFium WASM，装完单 APK 独立运行；
+- 专为竖屏单手操作优化：双击局部放大 2.2x 与双指无级缩放看卷、一键折叠评语抽屉、触控快捷分值胶囊与步长微调器、宽表格转答卷卡片流、暗屏省电防误触遮罩及切后台批后安全暂停（`pauseAfterBatch`）。
 
 ## 界面全景
 
@@ -359,7 +370,7 @@ flowchart TB
 
 ## 命令行、受控本机控台与 AI Agent
 
-根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与桌面 v3.5.2 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
+根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与三端 v4.0.0 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
 
 以下命令用于在线模式。先打开专窗并登录原题，再生成作业模板。按[示例](examples/job.example.json)编辑后执行第三行校验，三步均不提交成绩。
 
@@ -376,7 +387,7 @@ node grade.cjs "../jobs/q18" --validate
 > [!WARNING]
 > 只允许可信的本机程序连接控台。它能读取原卷、修改作业并发起正式提交。业务调用仍受试评和确认校验约束。登录与凭据管理留在桌面端。
 
-## 从 v3.0.0 到 v3.5.2
+## 从 v3.0.0 到 v4.0.0
 
 <details>
 <summary>展开版本编年史 · 从命令行盲查到多教师跨机接续</summary>
@@ -397,7 +408,8 @@ node grade.cjs "../jobs/q18" --validate
 | [v3.2.9](https://github.com/yusheng266186-beep/grade-exams/commit/2103da77672ad2afcafcc4cd83201b1e3706b7db) | 在对话中选择原卷、核对细则草稿，扩展桌面操作入口 |
 | v3.5.0 | 多教师分区、跨机迁移、高分题自适应双评、单路恢复、晨间复核、用量账本、同组监控与本机控台 |
 | v3.5.1 | 支持老师定分后调高比例补查，新增双 CLI 模型目录、免扣费刷新与按模型校验思考强度 |
-| **v3.5.2** | 支持跨服务抽查、新配置试评后续批、异构批次重算和抽查后重评。老师定分自动保留 |
+| v3.5.2 | 支持跨服务抽查、新配置试评后续批、异构批次重算和抽查后重评。老师定分自动保留 |
+| **v4.0.0** | 三端同源架构新增 Android ARM64 独立版（内嵌 Node 24 与纯 JS CodeBuddy CLI + 手机单手看卷/定分/暗屏防误触优化），推出原生 CLI ACP v1 + 18 项 MCP 工具驱动的 AI 阅卷大脑，并补齐 Windows 运行库 |
 
 </details>
 
@@ -409,10 +421,10 @@ node grade.cjs "../jobs/q18" --validate
 
 ## 本地开发、测试矩阵与源码复现
 
-| 验证入口 | v3.5.2 覆盖范围 |
+| 验证入口 | v4.0.0 覆盖范围 |
 | --- | --- |
 | `npm test` | 根目录 26 组套件，覆盖阅卷、跨服务抽查、混合批次续批和定分保护、双 CLI 查询、合分与恢复逻辑 |
-| `npm test --prefix desktop` | 7 个测试文件，覆盖模型刷新、材料、助手、试评、模拟提交、分区、迁移与控台 |
+| `npm test --prefix desktop` | 10 个测试文件（140 项测试），覆盖共享控制器、原生 CLI 大脑与 MCP 工具、Android 宿主桥、移动端触控与快捷定分、模型刷新、材料、试评、模拟提交、分区与归档 |
 | [CI](.github/workflows/ci.yml) | Ubuntu、macOS、Windows × Node.js 20 / 24。两档运行语法检查和根测试，24 另跑桌面套件 |
 
 在仓库根目录用 Node.js 24（与桌面端内置版本一致）执行。安装依赖需要网络，离线测试使用合成答卷和模拟平台，无需真实账号。

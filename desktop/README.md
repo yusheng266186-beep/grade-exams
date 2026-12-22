@@ -1,4 +1,4 @@
-# 自动阅卷 v3.5.2
+# 自动阅卷 v4.0.0
 
 [返回项目首页](../README.md) · [已发布版本](https://github.com/yusheng266186-beep/grade-exams/releases/latest) · [命令行手册](../docs/cli.md)
 
@@ -257,7 +257,7 @@ npm test --prefix desktop
 node --test desktop/test/*.test.cjs
 ```
 
-v3.5.2 的两种运行方式均覆盖下列 7 个测试文件。
+v4.0.0 的运行方式均覆盖下列测试文件。
 
 | `desktop/test/` 下的套件 | 重点验证 |
 | --- | --- |
