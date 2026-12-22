@@ -135,11 +135,13 @@ function mockCli(){
 async function fixture(t,engine='codebuddy'){
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'wo18-'));
   if(pipe)t.diagnostic('TCP listen denied. Using HTTP over child process pipes.');
-  const bin=path.join(home,engine==='codebuddy'?'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy':'doubao/doubao');
+  const winDoubao=engine==='doubao'&&process.platform==='win32';
+  const bin=path.join(home,engine==='codebuddy'?'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy':winDoubao?'doubao/doubao.cjs':'doubao/doubao');
   fs.mkdirSync(path.dirname(bin),{recursive:true});
   const shim=path.join(home,'fetch.cjs');fs.writeFileSync(shim,pipeFetch);
-  fs.writeFileSync(bin,'#!/usr/bin/env node\n'+(pipe?'process.env.PIPE_SHIM='+JSON.stringify(shim)+';require(process.env.PIPE_SHIM);':'')+
+  fs.writeFileSync(bin,(winDoubao?'':'#!/usr/bin/env node\n')+(pipe?'process.env.PIPE_SHIM='+JSON.stringify(shim)+';require(process.env.PIPE_SHIM);':'')+
     '('+mockCli.toString()+')();',{mode:0o700});
+  if(winDoubao)fs.writeFileSync(path.join(home,'doubao/doubao.cmd'),`@"${process.execPath}" "${bin}" %*\r\n`);
   const bus=new EventEmitter(),events=[];
   const site=require('./fixture.cjs').monitorSite();
   const cloud={state:()=>({connected:true,profileId:'demo'}),page:site.call,updateProgress(){},remember(){},hide(){},

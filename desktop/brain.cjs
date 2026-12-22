@@ -117,15 +117,18 @@ function createBrain({paths,platform,catalogPayload,accounts,env,usage,safe,send
     s.server=server;
     const {engine,effort}=config,cb=engine==='codebuddy';
     const args=['--acp','--model',cliId,'--effort',effort];
-    const bin=path.join(runtimeDir,cb?'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy':
-      platform==='win32'?'doubao/doubao.exe':'doubao/doubao');
+    const doubaoExe=path.join(runtimeDir,'doubao',platform==='win32'?'doubao.exe':'doubao');
+    const bin=cb?path.join(runtimeDir,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'):
+      platform==='win32'&&!fs.existsSync(doubaoExe)&&fs.existsSync(path.join(runtimeDir,'doubao/doubao.cmd'))
+        ?path.join(runtimeDir,'doubao/doubao.cmd'):doubaoExe;
     if(cb){
       args.unshift(bin);
       args.push('--tools','ViewImage,Read','--strict-mcp-config','--setting-sources','user');
     }else args.push('--permission-mode','bypass_permissions');
     const childEnv={...env(),...cli.env};
     delete childEnv.ANDROID_BRIDGE_TOKEN;
-    const child=s.child=spawn(cb?nodeBin:bin,args,{cwd,env:childEnv,windowsHide:true,detached:process.platform!=='win32'});
+    const isCmd=!cb&&/\.cmd$/i.test(bin);
+    const child=s.child=spawn(cb?nodeBin:isCmd?(process.env.ComSpec||'cmd.exe'):bin,isCmd?['/d','/s','/c',bin,...args]:args,{cwd,env:childEnv,windowsHide:true,detached:process.platform!=='win32'});
     const failed=()=>disconnect(s,Error('CLI 连接中断，请检查安装和登录状态。'));
     child.once('error',failed);child.once('close',failed);
     child.stderr.resume();child.stdin.on('error',failed);

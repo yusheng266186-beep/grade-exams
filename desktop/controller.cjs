@@ -13,10 +13,12 @@ function createController(host){
   const {paths,storage,dialogs,cloud,power,ui}=host;
   const {userData:home,temp,runtimeDir:rt,nodeBin:node,catalogFile=path.join(home,'model-catalog.json')}=paths;
   const {platform,capabilities={}}=ui;
+  const doubaoBin=platform==='win32'&&!fs.existsSync(path.join(rt,'doubao/doubao.exe'))&&fs.existsSync(path.join(rt,'doubao/doubao.cmd'))
+    ?path.join(rt,'doubao/doubao.cmd'):path.join(rt,'doubao',platform==='win32'?'doubao.exe':'doubao');
   const components={
     node:fs.existsSync(node),
     codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),
-    doubao:fs.existsSync(path.join(rt,'doubao',platform==='win32'?'doubao.exe':'doubao'))
+    doubao:fs.existsSync(doubaoBin)
   };
   const root=path.join(home,'jobs');ws.mkdir(root);
   const accounts=require('./codebuddy-accounts.cjs').accountStore(home,storage);
