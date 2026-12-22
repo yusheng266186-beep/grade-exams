@@ -61,10 +61,61 @@ jobs:
           set -euo pipefail
           cd "$NODE_DIR"
 
-          # Apply Node's bundled Android V8 trap-handler patch
-          if [ -f ./android_configure.py ]; then
-            python3 ./android_configure.py patch || true
-          fi
+          # Apply minimal Android Bionic ARM64 cross-compile fixes (zlib auxv, V8 trap-handler, 16 KB ldflags)
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          # 1. deps/zlib/zlib.gyp: Android API 24+ supports Linux getauxval(AT_HWCAP) natively without NDK libcpufeatures
+          z = Path("deps/zlib/zlib.gyp")
+          zt = z.read_text(encoding="utf-8")
+          assert "ARMV8_OS_ANDROID" in zt, "ARMV8_OS_ANDROID not found in zlib.gyp"
+          z.write_text(zt.replace("'ARMV8_OS_ANDROID'", "'ARMV8_OS_LINUX'"), encoding="utf-8")
+          print("Patched deps/zlib/zlib.gyp -> ARMV8_OS_LINUX")
+
+          # 2. deps/v8/src/trap-handler/trap-handler.h: force disable trap handler for Android target on x64 host
+          th = Path("deps/v8/src/trap-handler/trap-handler.h")
+          tht = th.read_text(encoding="utf-8")
+          marker = "#if V8_OS_ANDROID && V8_TRAP_HANDLER_SUPPORTED"
+          if marker in tht:
+              tht = tht.replace(
+                  marker,
+                  "#if V8_OS_ANDROID\n#undef V8_TRAP_HANDLER_SUPPORTED\n#define V8_TRAP_HANDLER_SUPPORTED false\n#undef V8_TRAP_HANDLER_VIA_SIMULATOR\n#endif\n" + marker,
+                  1,
+              )
+              th.write_text(tht, encoding="utf-8")
+              print("Patched deps/v8/src/trap-handler/trap-handler.h")
+
+          # 3. common.gypi: ensure -Wl,-z,max-page-size=16384 is passed to all Android targets
+          cg = Path("common.gypi")
+          cgt = cg.read_text(encoding="utf-8")
+          cgt_new = re.sub(
+              r"('ldflags':\s*\[\s*'-fPIC')(\s*\])",
+              r"\1, '-Wl,-z,max-page-size=16384'\2",
+              cgt,
+              count=1,
+          )
+          if cgt_new != cgt:
+              cg.write_text(cgt_new, encoding="utf-8")
+              print("Patched common.gypi -> added -Wl,-z,max-page-size=16384")
+
+          # 4. deps/uv/src/unix/sysinfo-memory.c: avoid duplicate uv_get_free_memory if linux.c defines it on Android
+          sm = Path("deps/uv/src/unix/sysinfo-memory.c")
+          lc = Path("deps/uv/src/unix/linux.c")
+          if sm.exists() and lc.exists():
+              smt = sm.read_text(encoding="utf-8")
+              lct = lc.read_text(encoding="utf-8")
+              if "uv_get_free_memory(" in smt and "uv_get_free_memory(" in lct and "#ifndef __ANDROID__" not in smt:
+                  smt = re.sub(
+                      r"(uint64_t uv_get_free_memory\(void\)\s*\{.*?\n\})",
+                      r"#ifndef __ANDROID__\n\1\n#endif",
+                      smt,
+                      count=1,
+                      flags=re.S,
+                  )
+                  sm.write_text(smt, encoding="utf-8")
+                  print("Patched deps/uv/src/unix/sysinfo-memory.c")
+          PY
 
           TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
           export PATH="$TOOLCHAIN/bin:$PATH"
