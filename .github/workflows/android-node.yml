@@ -36,6 +36,7 @@ jobs:
         with:
           path: ~/android-ndk-${{ inputs.ndk_version }}
           key: android-ndk-${{ inputs.ndk_version }}-linux-x86_64
+          save-always: true
 
       - name: Cache ccache objects
         uses: actions/cache@v4
@@ -44,6 +45,7 @@ jobs:
           key: node-android-ccache-${{ inputs.node_version }}-${{ inputs.ndk_version }}-${{ github.run_id }}
           restore-keys: |
             node-android-ccache-${{ inputs.node_version }}-${{ inputs.ndk_version }}-
+          save-always: true
 
       - name: Download Android NDK ${{ inputs.ndk_version }}
         if: steps.cache-ndk.outputs.cache-hit != 'true'
@@ -84,14 +86,14 @@ jobs:
           th = Path("deps/v8/src/trap-handler/trap-handler.h")
           tht = th.read_text(encoding="utf-8")
           marker = "#if V8_OS_ANDROID && V8_TRAP_HANDLER_SUPPORTED"
-          if marker in tht:
-              tht = tht.replace(
-                  marker,
-                  "#if V8_OS_ANDROID\n#undef V8_TRAP_HANDLER_SUPPORTED\n#define V8_TRAP_HANDLER_SUPPORTED false\n#undef V8_TRAP_HANDLER_VIA_SIMULATOR\n#endif\n" + marker,
-                  1,
-              )
-              th.write_text(tht, encoding="utf-8")
-              print("Patched deps/v8/src/trap-handler/trap-handler.h")
+          assert marker in tht, "trap-handler marker not found"
+          tht = tht.replace(
+              marker,
+              "#undef V8_TRAP_HANDLER_SUPPORTED\n#define V8_TRAP_HANDLER_SUPPORTED false\n#undef V8_TRAP_HANDLER_VIA_SIMULATOR\n" + marker,
+              1,
+          )
+          th.write_text(tht, encoding="utf-8")
+          print("Patched deps/v8/src/trap-handler/trap-handler.h (host + target)")
 
           cg = Path("common.gypi")
           cgt = cg.read_text(encoding="utf-8")
