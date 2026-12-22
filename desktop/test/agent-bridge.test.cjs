@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),net=require('node:net'),path=require('node:path'),os=require('node:os');
 const {EventEmitter,once}=require('node:events');
-const {duplexPair}=require('node:stream');
+const {Duplex,PassThrough}=require('node:stream');
 const {randomUUID}=require('node:crypto');
 const {start,serve,endpoint}=require('../agent-bridge.cjs');
 const {pageInfo,readPage}=require('../cloud-navigation.cjs');
@@ -35,8 +35,25 @@ async function exchange(client,data){
   for await(const part of client)output+=part;
   return output.trim().split('\n').map(line=>JSON.parse(line));
 }
+function createPair(){
+  const c2s=new PassThrough(),s2c=new PassThrough();
+  const wrap=(readable,writable)=>{
+    const d=new Duplex({
+      allowHalfOpen:true,
+      read(){readable.resume();},
+      write(chunk,enc,cb){writable.write(chunk,enc,cb);},
+      final(cb){writable.end(cb);},
+      destroy(err,cb){readable.destroy();writable.destroy();cb(err);}
+    });
+    readable.on('data',chunk=>{if(!d.push(chunk))readable.pause();});
+    readable.on('end',()=>d.push(null));
+    readable.on('error',err=>d.destroy(err));
+    return d;
+  };
+  return [wrap(s2c,c2s),wrap(c2s,s2c)];
+}
 async function roundtrip(data,handlers=api){
-  const [client,socket]=duplexPair({allowHalfOpen:true});
+  const [client,socket]=createPair();
   const [out]=await Promise.all([exchange(client,data),serve(socket,handlers)]);
   return out;
 }

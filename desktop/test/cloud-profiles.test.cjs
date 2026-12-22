@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
-const {EventEmitter}=require('node:events'),{duplexPair,PassThrough}=require('node:stream');
+const {EventEmitter}=require('node:events'),{Duplex,PassThrough}=require('node:stream');
 const {profileStore}=require('../cloud-profiles.cjs');
 const ws=require('../workspace.cjs'),{site,monitorSite}=require('./fixture.cjs');
 const {serve}=require('../agent-bridge.cjs');
@@ -242,11 +242,28 @@ test('WO-12 clear and delete affect exactly one partition, including when defaul
   assert.ok(!fs.existsSync(path.join(home,'cloud-account.bin')));
 });
 
+function createPair(){
+  const c2s=new PassThrough(),s2c=new PassThrough();
+  const wrap=(readable,writable)=>{
+    const d=new Duplex({
+      allowHalfOpen:true,
+      read(){readable.resume();},
+      write(chunk,enc,cb){writable.write(chunk,enc,cb);},
+      final(cb){writable.end(cb);},
+      destroy(err,cb){readable.destroy();writable.destroy();cb(err);}
+    });
+    readable.on('data',chunk=>{if(!d.push(chunk))readable.pause();});
+    readable.on('end',()=>d.push(null));
+    readable.on('error',err=>d.destroy(err));
+    return d;
+  };
+  return [wrap(s2c,c2s),wrap(c2s,s2c)];
+}
 test('WO-12 bridge returns only profile labels, rejects extra arguments, unknown IDs and a concurrent switch',async t=>{
   const api=fixture(t);
   const {activeId}=await api.call('createCloudProfile',{name:'数学'});
   async function request(op,args={}){
-    const [client,socket]=duplexPair({allowHalfOpen:true});
+    const [client,socket]=createPair();
     const run=serve(socket,api);
     client.end(JSON.stringify({id:1,op:'call',body:{op,args}})+'\n');
     let text='';for await(const bytes of client)text+=bytes;
