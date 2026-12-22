@@ -32,7 +32,7 @@ function readCachedPages(cache, rec) {
   return out;
 }
 
-async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes = pilot?.lanes ?? 8, split = false, until, leave, prepare, stop, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, auditOptions = {auditRate,mergeMode,sentinelMode}, sessionState = null, activity, keepTrialImages = false, auditAtLimit = false }) {
+async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes = pilot?.lanes ?? 8, split = false, until, leave, prepare, stop, pauseAfterBatch, log = console.log, chunkSize = 3, mergeMode = 'balanced', sentinelMode = 'third', auditRate = 0.25, auditOptions = {auditRate,mergeMode,sentinelMode}, sessionState = null, activity, keepTrialImages = false, auditAtLimit = false }) {
   const info = await page('info');
   const scope = info.scope;
   const call = (op, arg = {}) => page(op, { ...arg, scope, binding: info.binding });
@@ -254,6 +254,10 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
   const max = formal ? limit : 1;
 
   for (let i = 1; i <= max && !stop.aborted; i++) {
+    if (pauseAfterBatch?.()) {
+      if (i === 1) releaseTrial?.();
+      return { paused: true };
+    }
     check();
     const size = nextSize(curBatch, goal - count, policy.source === 'istudyway');
     const batch = activity?.batch(count - info.count, size, i);
@@ -388,6 +392,7 @@ async function run({ page, dir, score, limit, n, pilot, provider = pilot, lanes 
       ratings.forget(rows);
       log('已核对进度 ' + count + ' / ' + info.total + '，剩余 ' + (info.total - count) + ' 份。');
       if (stop.aborted) break;
+      if (pauseAfterBatch?.()) return { paused: true };
       if (count === info.total) {
         await post(verified);
         break;

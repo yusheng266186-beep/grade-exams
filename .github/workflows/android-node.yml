@@ -1,0 +1,173 @@
+name: Build Android ARM64 Node Runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_version:
+        description: 'Node.js version (matches desktop prepare.cjs)'
+        required: false
+        default: '24.22.3'
+      ndk_version:
+        description: 'Android NDK version (>= r28 for 16 KB page alignment)'
+        required: false
+        default: 'r28c'
+      api_level:
+        description: 'Android minimum API level (>= 24)'
+        required: false
+        default: '28'
+
+jobs:
+  build-arm64-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 ninja-build pkg-config clang lld unzip xz-utils
+
+      - name: Cache Android NDK ${{ inputs.ndk_version }}
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: ~/android-ndk-${{ inputs.ndk_version }}
+          key: android-ndk-${{ inputs.ndk_version }}-linux-x86_64
+
+      - name: Download Android NDK ${{ inputs.ndk_version }}
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
+        run: |
+          NDK_ZIP="android-ndk-${{ inputs.ndk_version }}-linux.zip"
+          curl -fSL --retry 3 "https://dl.google.com/android/repository/${NDK_ZIP}" -o "/tmp/${NDK_ZIP}"
+          unzip -q "/tmp/${NDK_ZIP}" -d ~
+          rm -f "/tmp/${NDK_ZIP}"
+
+      - name: Download Node.js v${{ inputs.node_version }} source
+        run: |
+          NODE_VER="${{ inputs.node_version }}"
+          curl -fSL --retry 3 "https://nodejs.org/dist/v${NODE_VER}/node-v${NODE_VER}.tar.xz" -o /tmp/node.tar.xz
+          tar -xf /tmp/node.tar.xz -C /tmp
+          rm -f /tmp/node.tar.xz
+
+      - name: Configure and build ARM64 Bionic PIE Node (16 KB aligned)
+        env:
+          NDK_DIR: /home/runner/android-ndk-${{ inputs.ndk_version }}
+          NODE_DIR: /tmp/node-v${{ inputs.node_version }}
+          API_LEVEL: ${{ inputs.api_level }}
+        run: |
+          set -euo pipefail
+          cd "$NODE_DIR"
+
+          # Apply Node's bundled Android V8 trap-handler patch
+          if [ -f ./android_configure.py ]; then
+            python3 ./android_configure.py patch || true
+          fi
+
+          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+
+          # Target (Android ARM64 Bionic) toolchain
+          export CC="$TOOLCHAIN/bin/aarch64-linux-android${API_LEVEL}-clang"
+          export CXX="$TOOLCHAIN/bin/aarch64-linux-android${API_LEVEL}-clang++"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export LINK="$CXX"
+
+          # Host (Ubuntu x86_64) toolchain for V8 torque/mksnapshot
+          export CC_host="$(which gcc)"
+          export CXX_host="$(which g++)"
+          export AR_host="$(which ar)"
+          export LINK_host="$(which g++)"
+
+          # Enforce 16 KB ELF LOAD alignment on target binaries
+          export LDFLAGS="-Wl,-z,max-page-size=16384"
+          export LDFLAGS_target="-Wl,-z,max-page-size=16384"
+          export GYP_DEFINES="target_arch=arm64 v8_target_arch=arm64 android_target_arch=arm64 host_os=linux OS=android android_ndk_path=$NDK_DIR"
+
+          ./configure \
+            --dest-cpu=arm64 \
+            --dest-os=android \
+            --openssl-no-asm \
+            --cross-compiling \
+            --without-npm \
+            --without-corepack
+
+          make -j"$(nproc)" out/Release/node
+
+      - name: Verify ELF 16 KB alignment & collect jniLibs bundle
+        env:
+          NDK_DIR: /home/runner/android-ndk-${{ inputs.ndk_version }}
+          NODE_DIR: /tmp/node-v${{ inputs.node_version }}
+          NODE_VER: ${{ inputs.node_version }}
+          NDK_VER: ${{ inputs.ndk_version }}
+          API_LEVEL: ${{ inputs.api_level }}
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
+          READELF="$TOOLCHAIN/bin/llvm-readelf"
+          STRIP="$TOOLCHAIN/bin/llvm-strip"
+          OUT_DIR="${{ github.workspace }}/android-node-dist/arm64-v8a"
+          mkdir -p "$OUT_DIR"
+
+          cp "$NODE_DIR/out/Release/node" "$OUT_DIR/libnode_bin.so"
+          "$STRIP" --strip-unneeded "$OUT_DIR/libnode_bin.so" || true
+          chmod 755 "$OUT_DIR/libnode_bin.so"
+
+          # Bundle libc++_shared.so if dynamically required
+          if "$READELF" -d "$OUT_DIR/libnode_bin.so" | grep -q "libc++_shared.so"; then
+            LIBCXX="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+            cp "$LIBCXX" "$OUT_DIR/libc++_shared.so"
+            chmod 644 "$OUT_DIR/libc++_shared.so"
+          fi
+
+          echo "=== ELF Header, Program Headers & Dynamic Dependencies ==="
+          "$READELF" -h -l -d "$OUT_DIR/libnode_bin.so" | tee "$OUT_DIR/../readelf.txt"
+
+          # Hard gate: every LOAD segment of every bundled .so must be >= 16 KB (0x4000) aligned
+          python3 - "$READELF" "$OUT_DIR" <<'PY'
+          import os, re, subprocess, sys, hashlib, json
+          readelf, out_dir = sys.argv[1], sys.argv[2]
+          manifest = {
+              "nodeVersion": os.environ["NODE_VER"],
+              "ndkVersion": os.environ["NDK_VER"],
+              "apiLevel": int(os.environ["API_LEVEL"]),
+              "abi": "arm64-v8a",
+              "files": {}
+          }
+          for name in sorted(os.listdir(out_dir)):
+              if not name.endswith(".so"):
+                  continue
+              fp = os.path.join(out_dir, name)
+              ph = subprocess.check_output([readelf, "-l", fp], text=True)
+              aligns = []
+              for line in ph.splitlines():
+                  s = line.strip()
+                  if s.startswith("LOAD "):
+                      tok = s.split()[-1]
+                      val = int(tok, 16) if tok.startswith("0x") else int(tok)
+                      aligns.append(val)
+              if not aligns or any(a < 16384 for a in aligns):
+                  raise SystemExit(f"FAIL: {name} LOAD alignments {aligns} < 16384")
+              dyn = subprocess.check_output([readelf, "-d", fp], text=True)
+              needed = re.findall(r"Shared library: \[([^\]]+)\]", dyn)
+              sha = hashlib.sha256(open(fp, "rb").read()).hexdigest()
+              manifest["files"][name] = {
+                  "bytes": os.path.getsize(fp),
+                  "sha256": sha,
+                  "loadAlignments": aligns,
+                  "needed": needed,
+              }
+              print(f"OK: {name} size={os.path.getsize(fp)} aligns={aligns} needed={needed}")
+          with open(os.path.join(os.path.dirname(out_dir), "manifest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+          PY
+
+      - name: Upload ARM64 Node runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-node-v${{ inputs.node_version }}-arm64-v8a
+          path: android-node-dist/
+          retention-days: 90

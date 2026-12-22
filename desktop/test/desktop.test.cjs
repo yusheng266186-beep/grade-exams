@@ -1221,16 +1221,13 @@ test('WO-08 assistant, rubric creation and connection test meter only their own 
 });
 
 test('WO-09 real main dispatcher throttles by job and block, excludes running tasks and persists only monitor fields',async t=>{
-  const root=temp(t),s=require('./fixture.cjs').monitorSite();
+  const home=temp(t),root=path.join(home,'jobs'),s=require('./fixture.cjs').monitorSite();
   const preview=await s.call('preview'),dir=ws.init(root,'istudyway',preview),id=path.basename(dir);
   const original=ws.snapshot(dir);
   assert.equal(original.peerStats,undefined);
   assert.equal(ws.snapshot(ws.init(root,'local')).peerStats,undefined);
   let now=Date.now();
-  const file=require.resolve('../main.cjs'),local=require('node:module').createRequire(file);
-  const mock={
-    electron:{app:{requestSingleInstanceLock:()=>false,quit(){}}},
-    './cloud.cjs':{state:()=>({profileId:'default'}),remember(){},page:async(op,arg)=>{
+  const cloud={state:()=>({profileId:'default'}),remember(){},page:async(op,arg)=>{
       assert.equal(op,'peerStats');
       assert.equal(arg.scope,preview.scope);assert.equal(arg.binding,preview.binding);
       const result=structuredClone(await s.call(op,arg));
@@ -1241,17 +1238,13 @@ test('WO-09 real main dispatcher throttles by job and block, excludes running ta
         result.summaries[0].teacherName='private';
       }
       return result;
-    }}
-  };
-  // Keep the Electron startup branch off. Exercise call(), actual disk I/O and the bound page adapter.
-  const source=fs.readFileSync(file,'utf8')+'\nroot=testRoot;return {call,setBusy:v=>{active=v}};';
-  const app=require('node:vm').compileFunction(source,['require','__dirname','testRoot','Date'],{filename:file})(
-    name=>mock[name]||local(name),path.dirname(file),root,{now:()=>now});
+    }};
+  const app=require('./fixture.cjs').controllerFixture(home,{cloud,clock:{now:()=>now}});
   const refresh=(args={})=>app.call('peerStats',{id,...args});
   const other={blockAttrId:'other-attr',markingType:2};
-  app.setBusy({mode:'full'});
+  const finish=await app.startDemo('full');
   await assert.rejects(refresh(),/运行中|进行中/);
-  app.setBusy(null);
+  finish();
   await assert.rejects(refresh(other),/刷新本题/);
   await assert.rejects(refresh({id:path.basename(ws.init(root,'local'))}),/在线题目/);
   assert.equal(s.calls.length,0);
@@ -1264,9 +1257,9 @@ test('WO-09 real main dispatcher throttles by job and block, excludes running ta
   assert.equal(p.summaries[0].groupAvg,null);
   assert.equal((await refresh({blockAttrId:'attr',markingType:1})).cooldownUntil,now+5000);
   assert.equal(s.calls.length,2);
-  app.setBusy({mode:'trial'});
+  const finishTrial=await app.startDemo('trial');
   await assert.rejects(refresh(other),/进行中/);
-  app.setBusy(null);
+  finishTrial();
   now+=100;
   const changed=(await refresh(other)).peerStats;
   assert.equal(s.calls.length,3);

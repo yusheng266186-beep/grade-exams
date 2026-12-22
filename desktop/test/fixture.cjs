@@ -105,4 +105,31 @@ function monitorSite(){
   };
   return {...s,calls,data};
 }
-module.exports={site,monitorSite};
+
+// Load the controller with the same worker stubs as the Electron entry point.
+function controllerModule(mocks,clock=Date){
+  const file=require.resolve('../controller.cjs'),local=require('node:module').createRequire(file),mod={};
+  vm.compileFunction(fs.readFileSync(file,'utf8'),['require','module','__dirname','Date'],{filename:file})(
+    name=>mocks[name]||local(name),mod,path.dirname(file),clock);
+  return mod.exports;
+}
+function controllerFixture(home,{cloud,dialogs,clock}={}){
+  const workers=[];
+  const {PassThrough}=require('node:stream'),{EventEmitter}=require('node:events');
+  const {createController}=controllerModule({'node:child_process':{fork(){
+    const proc=Object.assign(new EventEmitter(),{
+      stdout:new PassThrough(),stderr:new PassThrough(),connected:true,send:m=>proc.reply=m});
+    workers.push(proc);return proc;
+  }}},clock);
+  const api=createController({cloud,dialogs,paths:{userData:home,temp:home,runtimeDir:home,nodeBin:process.execPath},
+    ui:{platform:process.platform,send(){}},power:{start(){},stop(){}}});
+  async function startDemo(mode){
+    const {id,job,settings}=await api.call('create',{kind:'demo'});
+    const review=await api.call('review',{id,job,settings,mode});
+    await api.call('start',{id,mode,review,ok:true});
+    const proc=workers.at(-1);
+    return ()=>{proc.emit('message',{type:'result',data:{ok:true}});proc.emit('close');};
+  }
+  return {...api,workers,startDemo};
+}
+module.exports={site,monitorSite,controllerModule,controllerFixture};

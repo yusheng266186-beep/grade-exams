@@ -13,7 +13,7 @@ function temp(t){
   return dir;
 }
 function fixture(t,home=temp(t)){
-  const timers=[],panes=[],sessions=new Map(),events=[],ipcMain=new EventEmitter(),workers=[];
+  const timers=[],panes=[],sessions=new Map(),events=[],ipcMain=new EventEmitter();
   const sessionsFor=key=>{
     if(!sessions.has(key))sessions.set(key,{
       setPermissionRequestHandler:noop,setPermissionCheckHandler:noop,webRequest:{onHeadersReceived:noop},
@@ -52,22 +52,12 @@ function fixture(t,home=temp(t)){
   const wc=Object.assign(new EventEmitter(),{mainFrame:{},getZoomFactor:()=>1,focus:noop});
   const host={webContents:wc,on:noop,isDestroyed:()=>false,isMinimized:()=>false,show:noop,focus:noop,
     getContentSize:()=>[1024,768],contentView:{addChildView:noop,removeChildView:noop}};
-  const vault=require('../cloud-account.cjs');
-  const account={...vault,accountStore:(dir,storage)=>vault.accountStore(dir,storage,'darwin')};
   const file=require.resolve('../cloud.cjs'),local=require('node:module').createRequire(file),mod={};
   const interval=(fn,ms)=>{timers.push({fn,ms});return {unref(){return this;}};};
   vm.compileFunction(fs.readFileSync(file,'utf8'),['require','module','__dirname','setInterval'],{filename:file})(
-    k=>k==='electron'?electron:k==='./cloud-account.cjs'?account:local(k),mod,path.dirname(file),interval);
+    k=>k==='electron'?electron:local(k),mod,path.dirname(file),interval);
   const cloud=mod.exports;
-  const mock={electron,'./cloud.cjs':cloud,'node:fs':{...fs,existsSync:()=>true},
-    'node:child_process':{fork(){
-      const proc=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),connected:true,send:m=>proc.reply=m});
-      workers.push(proc);return proc;
-    }}};
-  const source=fs.readFileSync(require.resolve('../main.cjs'),'utf8')+`
-    root=home;accounts={view:()=>({serviceRoute:'internal'}),mask:x=>x,context:()=>null};
-    return {call,businessBusy,matchLegacy,status:()=>({active:activeStatus()})};`;
-  const api=vm.compileFunction(source,['require','__dirname','home'])(k=>mock[k]||local(k),path.dirname(file),home);
+  const api=require('./fixture.cjs').controllerFixture(home,{cloud});
   cloud.register((type,data)=>events.push({type,data:structuredClone(data)}),noop,api.businessBusy,host,api.matchLegacy);
   t.after(()=>cloud.close());
   const layout=()=>{
@@ -83,7 +73,7 @@ function fixture(t,home=temp(t)){
     c.site=s;await c.loadURL(s.location.href);
     return c;
   }
-  return {...api,cloud,timers,panes,sessions,home,events,ipcMain,electron,layout,paper,workers};
+  return {...api,cloud,timers,panes,sessions,home,events,ipcMain,electron,layout,paper};
 }
 
 test('WO-12 upgrade adopts legacy credentials and marker in place and validates the private index',async t=>{
@@ -142,7 +132,7 @@ test('WO-12 shared scope and different bindings stay on their own paper, backgro
 test('WO-12 legacy mapping leaves hashes untouched and only the verified peer is remembered',async t=>{
   const {cloud,home,paper,call,matchLegacy}=fixture(t);
   const s=monitorSite(),preview=await s.call('preview');
-  const dir=ws.init(home,'istudyway',preview),original=ws.metaFor(dir);
+  const dir=ws.init(path.join(home,'jobs'),'istudyway',preview),original=ws.metaFor(dir);
   const {fingerprint}=require('../rubric-agent.cjs');
   await paper(s);
   matchLegacy('default',preview);

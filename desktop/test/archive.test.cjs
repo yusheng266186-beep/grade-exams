@@ -16,8 +16,9 @@ const scope=hash('题块'),binding=hash('乔老师');
 const png=i=>PNG.sync.write({width:8,height:8,data:Buffer.alloc(256,i)});
 const dataURL=b=>'data:image/png;base64,'+b.toString('base64');
 function fixture(t,local=false){
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'wo13-'));
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'wo13-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const root=path.join(home,'jobs');
   const kind=local?'local':'istudyway',file=path.join(root,'中文作业.autograde.zip');
   const preview={scope,binding,question:'18',block:'18',maxScore:10,count:45,total:217};
   const dir=ws.init(root,kind,local?undefined:preview),job={...rubric,exam:'数学期末',source:kind};
@@ -256,27 +257,19 @@ test('WO-13 stage explicitly includes every runtime desktop module',()=>{
 
 test('WO-13 main dispatcher previews before confirmation, blocks busy jobs and protects both sides of promotion',async t=>{
   const {root,dir,file}=fixture(t);
-  const id=path.basename(dir),entry=require.resolve('../main.cjs');
-  const local=require('node:module').createRequire(entry);
+  const id=path.basename(dir);
   const dialogs=[];
   let response=0;
   const dialog={
-    showSaveDialog:(_,options)=>{dialogs.push(options);return {filePath:file};},
+    showSaveDialog:options=>{dialogs.push(options);return {filePath:file};},
     showOpenDialog:()=>({filePaths:[file]}),
-    showMessageBox:(_,options)=>{dialogs.push(options);return {response};}
+    showMessageBox:options=>{dialogs.push(options);return {response};}
   };
-  const mocks={electron:{dialog,app:{requestSingleInstanceLock:()=>false,quit(){}}},'./cloud.cjs':{}};
-  const source=fs.readFileSync(entry,'utf8')+`
-    root=jobs;
-    accounts={view:()=>({serviceRoute:'internal'})};
-    return {call,busy:value=>{active=value;}};
-  `;
-  const ipc=require('node:vm').compileFunction(source,['require','__dirname','jobs'],{filename:entry})(
-    name=>mocks[name]||local(name),path.dirname(entry),root);
-  ipc.busy(true);
+  const ipc=require('./fixture.cjs').controllerFixture(path.dirname(root),{dialogs:dialog});
+  const finish=await ipc.startDemo('full');
   for(const op of ['importJob','exportJob'])await assert.rejects(ipc.call(op,{id}),/任务/);
   assert.equal(dialogs.length,0);
-  ipc.busy(false);
+  finish();
   assert.equal(await ipc.call('exportJob',{id}),file);
   assert.equal(dialogs.pop().defaultPath,'数学期末-18.autograde.zip');
   ws.update(dir,{progress:{count:46,total:217}});

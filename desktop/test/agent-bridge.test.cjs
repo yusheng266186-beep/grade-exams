@@ -128,6 +128,7 @@ test('A bridge start broadcasts the job and mode before worker activity, includi
     'node:child_process':{fork:()=>worker},
     'node:fs':{...fs,existsSync:()=>true}
   };
+  mocks['./controller.cjs']=require('./fixture.cjs').controllerModule(mocks);
   const file=require.resolve('../main.cjs'),local=require('node:module').createRequire(file);
   require('node:vm').compileFunction(fs.readFileSync(file,'utf8'),['require','__dirname'],{filename:file})(
     name=>mocks[name]||local(name),path.dirname(file));
@@ -530,6 +531,7 @@ test('WO-08 desktop IPC resumes explicitly with the same route, sanitizes lastRu
     }},
     'node:fs':{...fs,existsSync:()=>true}
   };
+  mocks['./controller.cjs']=require('./fixture.cjs').controllerModule(mocks);
   const file=require.resolve('../main.cjs'),local=require('node:module').createRequire(file);
   require('node:vm').compileFunction(fs.readFileSync(file,'utf8'),['require','__dirname'],{filename:file})(
     name=>mocks[name]||local(name),path.dirname(file));

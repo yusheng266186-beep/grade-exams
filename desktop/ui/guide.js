@@ -1,8 +1,8 @@
 'use strict';
 // Single source of truth for the in-app walkthrough and the standalone teacher handbook.
-const guidePages=[
+const walkthrough=({doubao=true,codebuddy=true}={},capabilities={})=>[
   ['第一次用','从选考试到提交成绩','book-open',[
-    ['登录两个账号','先登录智慧教育云，找到自己的考试。再点右上角「账号与设置」，登录豆包或 CodeBuddy，二选一即可。'],
+    ['登录两个账号','先登录智慧教育云，找到自己的考试。再点右上角「账号与设置」，登录'+(doubao&&codebuddy?'豆包或 CodeBuddy，二选一即可':codebuddy?'CodeBuddy':'评分服务')+'。'],
     ['准备这道题','点考试下方的「试卷与答案」，放入原题和参考答案。学生答卷由程序从平台领取。'],
     ['先试评 10 到 20 份','核对题号和细则，在「批阅工作台」选试评总数。默认 10 份，剩余不足就用剩下的答卷。试评分只保存在本机。'],
     ['决定批几份','先看试评结果和建议。通过后，在「提交一批」和「连续阅卷」中选一种，核对范围再确认。看到「可继续批阅」时可直接确认续批范围。'],
@@ -12,20 +12,20 @@ const guidePages=[
   ['平台登录','怎样找到我的考试？','cloud',[
     ['登录智慧教育云','首页点「登录智慧教育云」。输入教师账号和密码，或用微信扫码。遇到验证码或滑块，请在登录页完成。'],
     ['自己的电脑可以记住密码','登录前点「记住账号和密码」，输入一次后点「加密保存并填入」，再点右侧登录。重开程序会尝试恢复登录。平台要求重新验证时，确认账号后再登录。'],
-    ['关窗后继续运行','在「账号与设置 → 智慧教育云」开启后台驻留。从菜单栏或托盘查看进度，结束时选「彻底退出」。登录自然过期后仍要手动验证。'],
+    ...capabilities.resident===false?[]:[['关窗后继续运行','在「账号与设置 → 智慧教育云」开启后台驻留。从菜单栏或托盘查看进度，结束时选「彻底退出」。登录自然过期后仍要手动验证。']],
     ['列表里找不到考试','先清空搜索，取消「只看未完成」。点「学期与月份」，在平台切换学期、月份或页码，再点「同步任务」。程序只同步当前页。'],
     ['怎样回到刚才的位置','「平台上一页」只在平台里后退。右上角的「返回」会写明你刚才打开平台的页面，点它就能回去。也可按 ⌘ 1 或 Ctrl 1。全屏时按 Esc 或点「退出全屏」。'],
     ['换老师使用这台电脑','结束批阅后，点顶部教师名新建或切换档案。每位教师使用独立登录分区，作业按教师核对。共用电脑不要保存密码，离开前在「账号与设置」清除自己的登录，评分服务需分别退出。']
   ]],
   ['评分账号','用哪个账号和模型？','circle-user-round',[
-    ['选择一个评分服务','在「账号与设置」点「扫码登录」。豆包用手机豆包扫码，CodeBuddy 用微信扫码。手机确认后回到程序。登录工具已装好，不用输入命令。'],
+    ['选择一个评分服务','在「账号与设置」点「扫码登录」。'+(doubao?'豆包用手机豆包扫码。':'')+(codebuddy?'CodeBuddy 用微信扫码。':'')+'手机确认后回到程序。登录工具已装好，不用输入命令。'],
     ['使用 API 档案','在「管理 API Key」加密保存档案，再手动切换。仅将答卷发给可信且获得授权的服务。换站点或网关后要重新试评。'],
     ['核对积分','账号卡只统计本机调用。部分统计只含已上报的积分，官方额度请点「查看官方额度」。可在账号设置中开启同站点自动切号。有待查回记录时，请先核对提交。'],
-    ['没看到二维码','如果提示已登录，可以直接使用。二维码过期就点「重新获取」。豆包仍不显示时，可点「备用扫码」。CodeBuddy 可在登录成功后点「切换账号」。'],
+    ['没看到二维码','如果提示已登录，可以直接使用。二维码过期就点「重新获取」。'+(doubao?'豆包仍不显示时，可点「备用扫码」。':'')+(codebuddy?'CodeBuddy 可在登录成功后点「切换账号」。':'')],
     ['不知道怎么选就用默认值','选择已登录的服务，先试 DeepSeek V4.1 Flash 和「常用 · high」。点「测试识图」，程序会发一张练习图，检查能否读图。测试会用少量额度。'],
-    ['遇到证明题或长计算','试评时看看符号和关键步骤。需要更多推理时，可在正式批阅前试「最深入 · max」。它可能更慢、用更多额度。两种服务都按模型列出可用的 high、xhigh、max 档位。'],
+    ['遇到证明题或长计算','试评时看看符号和关键步骤。需要更多推理时，可在正式批阅前试「最深入 · max」。它可能更慢、用更多额度。服务按模型列出可用的 high、xhigh、max 档位。'],
     ['刷新模型','在工作台「评分服务」或「账号与设置 → 查看可选模型与思考强度」点「刷新模型」。登录或切换账号后也会自动更新。只读查询不扣费，失败时沿用本站点上次的目录或内置清单。'],
-    ['还可以选哪些模型','点「模型怎么选」看更新时间、各模型的档位和积分倍率。豆包内置 20 款，CodeBuddy 内置 17 款，另兼容 GLM 5.4 和 GLM 5.3 FlashX。Hy4 与 Hy4 (免费) 分开列出。刷新保留作业原设置，列表外的模型标为「历史配置」。']
+    ['还可以选哪些模型','点「模型怎么选」看更新时间、各模型的档位和积分倍率。'+(doubao?'豆包内置 20 款。':'')+(codebuddy?'CodeBuddy 内置 17 款，另兼容 GLM 5.4 和 GLM 5.3 FlashX。Hy4 与 Hy4 (免费) 分开列出。':'')+'刷新保留作业原设置，列表外的模型标为「历史配置」。']
   ]],
   ['试卷与答案','怎样把材料放到对应的题目？','file-text',[
     ['左边放原题，右边放答案','在考试下点「试卷与答案」。可以拖文件，也可以粘贴文字。支持 PDF、DOCX、PNG、JPG、WebP、TXT、MD。公式多的文档建议用 PDF。'],
@@ -113,10 +113,12 @@ const guide=(()=>{
   let fromSettings=false;
   function entry(idx){
     if(!modal.open||!modal.classList.contains('guide'))fromSettings=modal.open&&!!modal.querySelector('.account-settings');
+    const guidePages=walkthrough(env.components,env.capabilities);
     const [name,title,icon,lines]=guidePages[idx];
     const nav=guidePages.map(([label,,ico],i)=>`<button class="${i===idx?'chosen':'quiet'}" data-cmd="guide:${i}" ${i===idx?'aria-current="step"':''}>${I(ico)}${label}</button>`).join('');
     const extra='';
-    const direct=idx===1?btn(state.cloud?.connected?'cloud:tasks':'cloud:login',state.cloud?.connected?'阅卷任务':'平台登录','cloud','',busy()):idx===2?btn('auth:doubao','豆包扫码','log-in','',busy())+btn('auth:codebuddy','CodeBuddy 登录','circle-user-round','',busy()):'';
+    const direct=idx===1?btn(state.cloud?.connected?'cloud:tasks':'cloud:login',state.cloud?.connected?'阅卷任务':'平台登录','cloud','',busy()):idx===2?
+      services().map(k=>k==='doubao'?btn('auth:doubao','豆包扫码','log-in','',busy()):btn('auth:codebuddy','CodeBuddy 登录','circle-user-round','',busy())).join(''):'';
     const content=`<div class="guide-wrap"><aside><div class="guide-brand"><img src="assets/mark.svg" alt="">自动阅卷</div>${nav}</aside>
       <section><div class="guide-lead"><div><div class="overline">使用指南　${String(idx+1).padStart(2,'0')} / ${String(guidePages.length).padStart(2,'0')}</div><h1>${title}</h1></div>${idx===0?'<img src="assets/folio.svg" alt="">':'<div class="tile-icon">'+I(icon)+'</div>'}</div>
       <div class="guide-progress"><span style="transform:scaleX(${(idx+1)/guidePages.length})"></span></div>
@@ -201,6 +203,7 @@ const guide=(()=>{
     return {models,efforts:[['',prompt],...levels.map(k=>[k,advice.effortLabel(k)])]};
   }
   function modelsList(engine){
+    if(!services().includes(engine)||!env.models[engine])return '';
     const updated=env.modelCatalog?.[engine]?.updatedAt;
     const rows=env.models[engine].map(name=>{
       const levels=advice.efforts(engine,name,env.modelCatalog).join(' / ');
@@ -210,7 +213,7 @@ const guide=(()=>{
     return '<small>'+(updated?'更新于 '+fmt(updated):'内置目录')+' · '+rows.length+' 个模型</small><ul class="model-list">'+rows.join('')+'</ul>';
   }
   function allModels(){
-    return ['doubao','codebuddy'].map(k=>'<h3>'+names[k]+'</h3>'+modelsList(k)).join('');
+    return services().filter(k=>env.models[k]).map(k=>'<h3>'+names[k]+'</h3>'+modelsList(k)).join('');
   }
   function modelHelp(c,inDialog=false){
     const {engine,model,effort}=c;
@@ -232,7 +235,7 @@ const guide=(()=>{
     const {engine,model,effort}=c;
     const has=env.models[engine]?.includes(advice.recommended);
     const preset=(val,label)=>btn((inDialog?'ref:recommend:':'recommend:')+val,label,'','small',busy()||model===advice.recommended&&effort===val);
-    const items=engine?modelsList(engine):allModels();
+    const items=env.models[engine]?modelsList(engine):allModels();
     const presets=advice.efforts(engine,advice.recommended,env.modelCatalog).map(k=>preset(k,advice.effortLabel(k))).join('');
     return `<div class="model-tips">
         <b>${has||!engine?'推荐从 DeepSeek V4.1 Flash 开始':'用同一组样卷比较模型'}</b>
@@ -257,4 +260,4 @@ const guide=(()=>{
   }
   return {first,entry,choose,suggestions,markPreset,modelHelp,modelOptions,allModels,pickerOptions,pick,recommend,nextHint};
 })();
-if(typeof module!=='undefined')module.exports=guidePages;
+if(typeof module!=='undefined')module.exports=walkthrough();

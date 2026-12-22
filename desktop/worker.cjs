@@ -18,7 +18,7 @@ const ws=require('./workspace.cjs'),demo=require('./demo.cjs');
 const context=require('../orchestrator/cli-context.cjs');
 const operations=['trial','once','full','audit','verify','revision','teacher','void','recalculate','calibrate','check','probe'];
 const rating=['trial','once','full','audit','revision','recalculate'];
-async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,score:directScore,phrase},rpc,stop,notify=()=>{}) {
+async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,score:directScore,phrase},rpc,stop,notify=()=>{},pauseAfterBatch) {
   ws.ensure(operations.includes(mode),'操作无效。');
   const dir=path.join(home,'records');
   ws.checkTask(home,mode);
@@ -157,11 +157,11 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
   const sessionState={n:cap,consecutiveTimeouts:0,trialImages:new Set()};
   for(;;){
     try{
-      await run({...common,score,prepare,pilot,...limits,auditAtLimit:mode==='full'&&cfg.limit!=='all'&&cfg.auditAtLimit===true,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
-      return;
+      return await run({...common,score,prepare,pilot,pauseAfterBatch,...limits,auditAtLimit:mode==='full'&&cfg.limit!=='all'&&cfg.auditAtLimit===true,n:sessionState.n,sessionState,limit:{trial:0,once:1,full:Infinity,audit:-2}[mode]});
     } catch(e){
       const streak=e.consecutiveTimeouts;
       if(mode!=='full'||e.code!=='RATING_TIMEOUT'||stop.aborted||!Number.isInteger(streak)||streak<1)throw e;
+      if(pauseAfterBatch?.())return {paused:true};
       if(streak>=MAX_CONSECUTIVE_TIMEOUTS)
         throw Error('同一进度连续 '+streak+' 次评分超时，已停止。本批未提交，请核对进度后再继续。',{cause:e});
       console.log('本批评分超时，未提交。3 秒后核对进度并重试（'+streak+'/'+(MAX_CONSECUTIVE_TIMEOUTS-1)+'）。');
@@ -172,6 +172,7 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
 if(require.main===module){
   const controller=new AbortController();
   const queue=new Map();
+  let pausing=false;
   const send=(type,data)=>{if(process.connected)process.send({type,data});};
   const rpc=(type,body)=>new Promise((resolve,reject)=>{
     const id=crypto.randomUUID();
@@ -185,6 +186,7 @@ if(require.main===module){
   }
   process.on('disconnect',()=>{abort();setTimeout(()=>process.exit(1),700).unref();});
   process.on('message',async msg=>{
+    if(msg.type==='pauseAfterBatch'){pausing=true;return;}
     if(msg.type==='stop') return abort();
     if(msg.type==='reply'){
       const p=queue.get(msg.id);if(!p)return;
@@ -217,8 +219,9 @@ if(require.main===module){
     context.configure(msg.cli||{authMode:'qr',profileId:'qr'});
     let result;
     try{
-      const report=await execute(msg.data,rpc,controller.signal,send);
+      const report=await execute(msg.data,rpc,controller.signal,send,()=>pausing);
       result=msg.data.mode==='probe'?{ok:true,probe:report}:{ok:true,cancelled:report?.cancelled===true};
+      if(report?.paused)result.paused=true;
     }
     catch(e){
       const reason=['authFailed','rateLimited','quotaExhausted'].includes(e.reason)?e.reason:undefined;

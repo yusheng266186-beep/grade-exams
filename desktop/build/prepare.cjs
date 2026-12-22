@@ -32,6 +32,14 @@ function prepare(target){
   const archive=get('doubao-'+target+'.pkg',native.url,native.sha256);
   fs.mkdirSync(path.join(dir,'doubao'),{recursive:true});
   exec('tar',['xf',archive,'-C',path.join(dir,'doubao'),'--strip-components','1']);
+  if(win){
+    const dest=path.join(dir,'doubao'),bin=path.join(dir,'node_modules/@tencent-ai/sandbox-cli-win32-x64/bin');
+    const runtime=folder=>fs.readdirSync(folder).find(f=>f.toLowerCase()==='vcruntime140.dll');
+    if(!runtime(dest)&&fs.existsSync(bin)){
+      const dll=runtime(bin);
+      if(dll)fs.copyFileSync(path.join(bin,dll),path.join(dest,'VCRUNTIME140.dll'));
+    }
+  }
   const file=win?'win-x64.zip':'darwin-arm64.tar.gz';
   const tar=get('node-'+file,'https://nodejs.org/dist/v24.22.3/node-v24.22.3-'+file,node[file]);
   const prefix='node-v24.22.3-'+(win?'win-x64':'darwin-arm64')+'/';

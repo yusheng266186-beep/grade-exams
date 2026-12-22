@@ -57,7 +57,7 @@ const accountsUI=(()=>{
   function content(settings){
     return '<div class="spread"><h3>账号与积分</h3><small>仅统计本机消耗</small></div>'+
       (env.usage?.broken?'<p class="warn">用量账本无法读取，统计不完整。</p>':'')+
-      (!settings&&d()?.settings.engine==='codebuddy'?['codebuddy','doubao']:['doubao','codebuddy']).map(k=>card(k,settings)).join('');
+      (!settings&&d()?.settings.engine==='codebuddy'?services().reverse():services()).map(k=>card(k,settings)).join('');
   }
   let serial=0,loadedId,paused;
   async function refresh(){
@@ -130,8 +130,8 @@ const accountsUI=(()=>{
     const t=data.interruption,cb=t.engine==='codebuddy',other=cb?'doubao':'codebuddy';
     const otherStats=cb?env.usage?.doubao:env.usage?.codebuddy?.[active()];
     const list=cb&&!env.account.locked?profiles().filter(p=>p.id!==t.profileId):[];
-    const next=advice.selection(C(),'engine',other,env.models,env.modelCatalog);
-    const changed=d().checked&&(next.model!==C().model||next.effort!==C().effort);
+    const next=env.components[other]&&advice.selection(C(),'engine',other,env.models,env.modelCatalog);
+    const changed=next&&d().checked&&(next.model!==C().model||next.effort!==C().effort);
     const available=env.components[other]&&!(other==='codebuddy'&&env.account.locked)&&!t.pending&&!d().revision;
     const pending=t.pending?'有 '+t.pending+' 份待查回，请先核对提交。':
       t.nextMode==='audit'?'抽查不改分，已保存的批次可以继续。':t.nextMode==='revision'?'请核对回评记录。':t.nextMode==='trial'?'试评不提交成绩。':

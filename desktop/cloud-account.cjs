@@ -16,11 +16,11 @@ function valid(account,password){
   return typeof account==='string'&&account.trim().length>0&&account.length<=256&&
     typeof password==='string'&&password.length>0&&password.length<=512&&!/[\r\n\0]/.test(account+password);
 }
-function accountStore(dir,storage,platform=process.platform){
+function accountStore(dir,storage){
   const file=path.join(dir,'cloud-account.bin');
   let revision=0,cancel;
   const has=()=>fs.existsSync(file);
-  const available=async()=>['darwin','win32'].includes(platform)&&await storage.isAsyncEncryptionAvailable();
+  const available=async()=>storage?.getSelectedStorageBackend?.()!=='basic_text'&&await storage?.isAsyncEncryptionAvailable();
   const unavailable='系统加密存储暂不可用。请解锁系统后重试，或直接在智慧教育云登录。';
   function write(cipher){
     if(!Buffer.isBuffer(cipher)||!cipher.length)throw Error(unavailable);

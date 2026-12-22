@@ -19,6 +19,11 @@ const assistantCore=(()=>{
     results:'看试评结果',records:'看正式成绩',difference:'查看分差',review:'看抽查结果',history:'平台已评记录',exportTrial:'导出试评',
     exportScores:'导出成绩',exportReport:'导出抽查报告',guide:'使用说明',settings:'账号与设置',capture:'读取本题',none:'答疑'
   };
+  function catalogue(env){
+    const supported=Object.entries(actions).filter(([key])=>library.available(key,env));
+    const engines=Object.entries(options.engine).filter(([key])=>env.components?.[key]!==false);
+    return {actions:Object.fromEntries(supported),options:{...options,engine:Object.fromEntries(engines)}};
+  }
   const field=(key,value)=>options[key]?.[value]??value;
   function proposal(cfg,patch,models,_locked=false,modelCatalog){
     if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('请说清要修改的设置。');
@@ -114,6 +119,6 @@ const assistantCore=(()=>{
       out[k]=Number.isFinite(s[k])?s[k]:null;
     return out;
   }
-  return {actions,labels,options,local,parse,proposal,recovery,peerSummary};
+  return {actions,labels,options,catalogue,local,parse,proposal,recovery,peerSummary};
 })();
 if(typeof module!=='undefined')module.exports=assistantCore;

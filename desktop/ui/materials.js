@@ -69,7 +69,7 @@ const materials=(()=>{
       <div class="spread"><h3><em>${exam?'01':'02'}</em>${label}</h3>
       ${filled?btn('ref:clear:'+key,'清空','trash-2','small quiet'):chip(exam?'含题号与设问':'含解法或分值')}</div>
       <input type="file" hidden multiple id="ref-${key}" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md">
-      <button class="ref-drop" data-cmd="ref:choose:${key}">${I(exam?'file-text':'notebook-pen')}<span>${filled?'继续添加':'选择文件或拖放到这里'}<small>${filled?enc(s.names.join('、')||'也可补充图表'):'PDF、Word、图片、TXT 或 Markdown'}</small></span>${I('plus')}</button>
+      <button class="ref-drop" data-cmd="ref:choose:${key}">${I(exam?'file-text':'notebook-pen')}<span>${filled?'继续添加':supports('drop')?'选择文件或拖放到这里':'选择文件'}<small>${filled?enc(s.names.join('、')||'也可补充图表'):'PDF、Word、图片、TXT 或 Markdown'}</small></span>${I('plus')}</button>
       ${s.images.length?`<div class="ref-images">${s.images.map(({src,label},i)=>`<div><button data-cmd="ref:view:${key}:${i}" data-tip="${enc(label)}"><img src="${src}" alt="${enc(label)}"><small>${i+1}</small></button>${btn('ref:remove:'+key+':'+i,'','x','quiet icon',false,'移除第 '+(i+1)+' 张')}</div>`).join('')}</div>`:''}
       <label class="ref-range">PDF 页码<input data-range="${key}" placeholder="留空选全部，如 1,3-5" value="${enc(s.range)}" maxlength="60"></label>
       <textarea id="text-${key}" data-text="${key}" rows="2" aria-label="${label}文字" placeholder="粘贴${label}或补充图片信息">${enc(s.text)}</textarea>
@@ -82,7 +82,7 @@ const materials=(()=>{
     const select=(k,label,opts)=>`<label class="field"><span>${label}</span><select data-choose="${k}" ${k==='model'&&!c.engine||k==='effort'&&!c.model?'disabled':''}>${opts.map(([val,t])=>`<option value="${enc(val)}" ${c[k]===val?'selected':''}>${enc(t)}</option>`).join('')}</select></label>`;
     const {models,efforts}=guide.pickerOptions(c);
     return `<div class="ref-models">
-      ${select('engine','评分服务',[['','选择服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}
+      ${select('engine','评分服务',serviceOptions())}
       ${select('model','模型',models)}
       ${select('effort','思考强度',efforts)}
       ${select('step','每档分值',[[1,'1 分'],[0.5,'0.5 分']])}
@@ -134,9 +134,11 @@ const materials=(()=>{
     for(const el of modal.querySelectorAll('[data-slot]')){
       const key=el.dataset.slot,s=p[key],file=el.querySelector('input[type=file]');
       file.onchange=()=>readFiles(key,[...file.files]);
-      el.ondragover=e=>{e.preventDefault();el.classList.add('hover');};
-      el.ondragleave=e=>{if(!el.contains(e.relatedTarget))el.classList.remove('hover');};
-      el.ondrop=e=>{e.preventDefault();e.stopPropagation();el.classList.remove('hover');readFiles(key,[...e.dataTransfer.files]);};
+      if(supports('drop')){
+        el.ondragover=e=>{e.preventDefault();el.classList.add('hover');};
+        el.ondragleave=e=>{if(!el.contains(e.relatedTarget))el.classList.remove('hover');};
+        el.ondrop=e=>{e.preventDefault();e.stopPropagation();el.classList.remove('hover');readFiles(key,[...e.dataTransfer.files]);};
+      }
       el.querySelector('[data-range]').oninput=e=>{s.range=e.target.value;};
       el.querySelector('[data-text]').oninput=e=>{s.text=e.target.value;if($('#ref-allow'))$('#ref-allow').checked=false;refresh();};
     }
@@ -236,7 +238,7 @@ const materials=(()=>{
     if(!$('#ref-allow')?.checked||blocked()||p.id!==d().id)throw Error('请核对材料和当前题块。');
     p.working='agent';p.error='';draw();
     try{
-      await save();
+      await save(false,true);
       if(editor!==p||p.cancelled)return;
       const input={mode:p.mode};
       for(const key of sides)input[key]={text:p[key].text,images:p[key].images.map(v=>v.src)};

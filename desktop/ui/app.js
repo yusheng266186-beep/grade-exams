@@ -9,7 +9,16 @@ function blocked(cmd){
   if(!d().needsVerification&&!d().pendingCount&&!d().teacherPending)return false;
   return /^run:/.test(cmd)&&!['run:verify','run:void'].includes(cmd)&&!(d().revision&&['run:revision','run:recalculate'].includes(cmd));
 }
-const btn=(cmd,label,icon='',cls='',off=false,title='')=>`<button data-cmd="${enc(cmd)}" class="${cls}" ${off||blocked(cmd)?'disabled':''} ${title?'data-tip="'+enc(title)+'" aria-label="'+enc(title)+'"':''}>${I(icon)}${enc(label)}</button>`;
+const supports=key=>env?.capabilities?.[key]!==false;
+const services=()=>['doubao','codebuddy'].filter(k=>env.components[k]!==false);
+function serviceOptions(){
+  const options=services().map(k=>[k,names[k]]);
+  if(options.length!==1)options.unshift(['','选择服务']);
+  return options;
+}
+const recommendation=p=>services().includes(p?.recommendation?.engine)?p.recommendation:null;
+const btn=(cmd,label,icon='',cls='',off=false,title='')=>
+  (cmd.startsWith('folder:')&&!supports('folder')||cmd==='directory'&&!supports('directory'))?'':`<button data-cmd="${enc(cmd)}" class="${cls}" ${off||blocked(cmd)?'disabled':''} ${title?'data-tip="'+enc(title)+'" aria-label="'+enc(title)+'"':''}>${I(icon)}${enc(label)}</button>`;
 const chip=(v,style='')=>`<span class="chip ${style}">${enc(v)}</span>`;
 const actions=(...xs)=>'<div class="actions">'+xs.join('')+'</div>';
 const pair=(name,v)=>`<div class="pair"><span>${enc(name)}</span><b>${enc(v)}</b></div>`;
@@ -80,9 +89,9 @@ function dirty(){
   clearTimeout(saveTimer);saveTimer=setTimeout(()=>save().catch(e=>toast(teacherText.problem(e.message))),700);
   saveStatus('正在保存…','pending');
 }
-async function save(final=false){
+async function save(final=false,withService=false){
   clearTimeout(saveTimer);
-  if(!d()||d().readOnly||sample()||busy()||!state.dirty&&!final)return writing;
+  if(!d()||d().readOnly||sample()||busy()||!state.dirty&&!final&&!(withService&&d().defaultService))return writing;
   const version=changeId,id=d().id;
   const payload=structuredClone({id,job:J(),settings:C(),final});
   const next=writing.then(()=>call('save',payload));
@@ -94,7 +103,7 @@ async function save(final=false){
     throw err;
   }
   if(d()?.id===id&&version===changeId){
-    state.dirty=false;
+    state.dirty=false;delete d().defaultService;
     if(final)state.d=data;
     else if(data.pilot?.canResume!==d().pilot?.canResume){
       state.d.pilot=data.pilot;
@@ -230,7 +239,7 @@ function source(){
       !attached?btn('capture','读取当前题目','scan-line','primary',busy()):'')}</div>`,chip(attached?'已关联':'待关联',attached?'good':''),'topic-card');
   }else{
     filesView=x.files;
-    right=panel('本地答卷',`${!fixed&&!sample()?`<div class="dropzone">${I('images')}<h3>拖入答卷图片</h3><div class="sub">每份一张 PNG 或 JPG，单张不超过 5.9 MB</div>${actions(btn('select','选择图片','plus','primary',busy()),btn('directory','选择文件夹','folder-open','',busy()))}</div><p class="hint">导入时自动编号。请先遮挡图片中的姓名与考号。</p>`:tip(sample()?'离线体验':'答卷已绑定',sample()?'本作业使用八份虚构答卷和预设分项。可直接到批阅工作台体验。':'已留存原图和答卷编号。恢复批阅时会核对清单。')}
+    right=panel('本地答卷',`${!fixed&&!sample()?`<div class="dropzone">${I('images')}<h3>${supports('drop')?'拖入':'导入'}答卷图片</h3><div class="sub">每份一张 PNG 或 JPG，单张不超过 5.9 MB</div>${actions(btn('select','选择图片','plus','primary',busy()),btn('directory','选择文件夹','folder-open','',busy()))}</div><p class="hint">导入时自动编号。请先遮挡图片中的姓名与考号。</p>`:tip(sample()?'离线体验':'答卷已绑定',sample()?'本作业使用八份虚构答卷和预设分项。可直接到批阅工作台体验。':'已留存原图和答卷编号。恢复批阅时会核对清单。')}
       ${x.files.length?sm+table(['编号','原文件名',''],x.files.map(({file,label},i)=>[enc(file),enc(label),actions(btn('paper:'+i,'预览','eye','small quiet'),!fixed&&!sample()?btn('remove:'+i,'','x','small quiet',busy(),'移除作业中的副本'):'')]),'compact'):''}`,chip(x.files.length+' 份'));
   }
   return head(names[x.kind],online()?'题目与进度':'答卷与题目',online()?'先核对题号和满分。批阅时，程序会从平台领取学生答卷。':'每道题单独保存，批阅记录可随时从作业夹继续。',actions(exportButton(),btn('folder:','打开目录','folder-open'),btn('rubricFile','导入细则','file-text','',busy()||sample())))+
@@ -255,7 +264,7 @@ function originalService(){
   const x=d(),a=x?.lastService||x?.approval;
   if(sample()||!a||(!x.checked&&!x.audit)||x.revision)return null;
   const {engine,model,effort}=a;
-  if(!advice.info(engine,model,env.modelCatalog)||!advice.efforts(engine,model,env.modelCatalog).includes(effort))return null;
+  if(!services().includes(engine)||!advice.info(engine,model,env.modelCatalog)||!advice.efforts(engine,model,env.modelCatalog).includes(effort))return null;
   return engine!==C().engine||model!==C().model||effort!==C().effort?{engine,model,effort}:null;
 }
 function serviceHint(){
@@ -270,7 +279,7 @@ function serviceConfig(){
   const prior=originalService();
   const {models:modelList,efforts:effortList}=guide.pickerOptions(c);
   return `<div class="service-config">
-    ${field('评分服务','settings.engine',[['','选择服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}
+    ${field('评分服务','settings.engine',serviceOptions())}
     ${field('模型','settings.model',modelList,'',!c.engine)+field('思考强度','settings.effort',effortList,'',!c.model)}
     </div>
     ${prior?`<div class="model-help"><small>本题此前使用 ${enc(names[prior.engine])} · ${enc(prior.model)} · ${enc(prior.effort)}。可直接用当前设置，也可一键恢复。</small>
@@ -400,7 +409,7 @@ function trialHint(){
 }
 function pilotSummary(){
   const p=d().pilot,m=p?.metrics,ready=trialReady(),continuing=ready&&p?.canResume;
-  const r=continuing?null:p?.recommendation;
+  const r=continuing?null:recommendation(p);
   const applied=samePlan(C(),r);
   const changed=p&&(!p.current||!samePlan(C(),p.config));
   const resume=!changed&&!m&&p&&d().trials.length>0;
@@ -596,7 +605,16 @@ function records(){
     <div id="recordTable">${filteredRecords(view)}</div>${sm}
     <div id="recordActions">${recordActions(x)}</div>`)}`;
 }
+function defaultService(){
+  // A single installed service is a draft choice. Viewing records never rewrites the job.
+  const installed=services();
+  if(d()&&!sample()&&!d().readOnly&&installed.length===1&&!installed.includes(C().engine)){
+    d().defaultService=C();
+    d().settings={...C(),...advice.selection({},'engine',installed[0],env.models,env.modelCatalog)};
+  }
+}
 function render(animate=false,dir=1){
+  defaultService();
   const scroll=animate?null:viewMotion.savePosition();
   const focused=!animate&&stage.contains(document.activeElement)?document.activeElement:null;
   const focusId=focused?.id,range=focused?.type==='search'?[focused.selectionStart,focused.selectionEnd]:null;
@@ -668,6 +686,10 @@ async function enter(snapshot,page='source'){
   changeId++;render(true);
 }
 
+function residentOption(){
+  return supports('resident')?`<label class="row"><input type="checkbox" id="resident" role="switch" ${env.resident?'checked':''}>关闭主窗口时保持后台驻留，保留登录状态</label>
+  <small>开启后从菜单栏或托盘返回，选择「彻底退出」结束运行。已登录且空闲时每 10 分钟只读检查一次，登录自然过期后需手动验证。</small>`:'';
+}
 async function accountDialog(fromLogin){
   if(busy())return;
   const profileId=state.cloud.profileId;
@@ -676,8 +698,7 @@ async function accountDialog(fromLogin){
   let form,saving=false;
   dialog(saved?'更新本机账号和密码':'记住账号和密码',
     `<form id="localAccount" class="col" autocomplete="off" novalidate>
-      <label class="row"><input type="checkbox" id="resident" role="switch" ${env.resident?'checked':''}>关闭主窗口时保持后台驻留，保留登录状态</label>
-  <small>开启后从菜单栏或托盘返回，选择「彻底退出」结束运行。已登录且空闲时每 10 分钟只读检查一次，登录自然过期后需手动验证。</small>
+      ${residentOption()}
   <div class="login-memory"><span class="tile-icon">${I('shield-check')}</span>
       <div><h3>智慧教育云 · 仅此设备</h3><small>由系统加密保存，仅填入 www.istudyway.com.cn 官方登录页。验证码和扫码验证仍由你完成。</small></div></div>
       <label class="field"><span>智慧教育云账号</span><input id="localName" autocomplete="off" placeholder="请输入账号" maxlength="256" spellcheck="false" required></label>
@@ -754,7 +775,7 @@ async function refreshModels(scope){
   refreshingModels=true;
   for(const b of buttons()){b.disabled=true;b.textContent='正在刷新…';}
   try{
-    const engine=scope==='current'&&d()&&C().engine;
+    const engine=scope==='current'&&d()&&services().includes(C().engine)&&C().engine;
     const data=await call('refreshModels',engine?{engine}:{});
     updateModels(data);
     toast(data.results.map(r=>names[r.engine]+' · '+(r.ok?r.count+' 个模型，更新于 '+fmt(r.updatedAt):r.error+' 已保留原目录。')).join('　'));
@@ -772,19 +793,18 @@ function settings(){
   <div class="spread guide-link"><div><h3>使用指南</h3><small>选考试、定分数、看试评和核对成绩</small></div>${btn('guide:0','查看指南','book-open','primary')}</div>
   ${accountsUI.cards(true)}
   <details class="service-list"><summary>查看可选模型与思考强度</summary>
-  <div class="spread"><p>只读查询两个服务，不发送答卷，不消耗积分。倍率以服务方为准。</p>${refreshButton('all')}</div>
+  <div class="spread"><p>只读查询可用服务，不发送答卷，不消耗积分。倍率以服务方为准。</p>${refreshButton('all')}</div>
   <div id="serviceModels">${guide.allModels()}</div></details>
   ${line}<h3>智慧教育云</h3>${teacherUI.list()}
   <div class="spread"><h3>当前档案</h3>${btn('askClear','清除登录状态','','quiet small',busy())}</div>
-  <label class="row"><input type="checkbox" id="resident" role="switch" ${env.resident?'checked':''}>关闭主窗口时保持后台驻留，保留登录状态</label>
-  <small>开启后从菜单栏或托盘返回，选择「彻底退出」结束运行。已登录且空闲时每 10 分钟只读检查一次，登录自然过期后需手动验证。</small>
+  ${residentOption()}
   <div class="login-memory">
     <span class="tile-icon">${I(state.cloud?.remembered?'shield-check':'lock-keyhole')}</span>
     <div class="grow"><h3>${state.cloud?.remembered?'账号和密码已在本机加密保存':'记住账号和密码'}</h3>
     <small>启动时恢复有效登录。${state.cloud?.remembered?'过期后自动填入，仍需确认登录。':'可选，仅建议在个人电脑开启。'}</small></div>
     ${actions(btn('cloudAccount:settings',state.cloud?.remembered?'更新':'设置','','small',busy()),state.cloud?.remembered?btn('askForget','忘记','','quiet small',busy()):'')}
   </div>
-  <small>智慧教育云、豆包和 CodeBuddy 分别管理登录。共享设备使用后请清除登录状态。</small>
+  <small>智慧教育云和评分服务分别管理登录。共享设备使用后请清除登录状态。</small>
   ${line}<div class="spread"><div><h3>诊断日志</h3><small>按作业清理超过 7 天或合计超出 100 MB 的旧日志。保留成绩、原图与抽查记录。</small></div>${btn('cleanLogs','清理诊断日志','trash-2','small',busy())}</div>
   ${line}<div class="spread"><h3>阅读与动效</h3><label class="row"><input id="calm" type="checkbox" role="switch" ${document.body.classList.contains('calm')?'checked':''}>静读模式</label></div>
   <small>默认跟随系统的减少动态效果设置。静读模式会关闭切页、抽屉与按钮动画。</small>
@@ -1081,7 +1101,7 @@ async function ask(mode){
   }
   if(mode==='teacher'&&teacherWait())throw Error(teacherWait());
   if(mode==='probe'&&C().lanes<2)throw Error('当前只能依次评分。要测试同时评分，请把并发数调到 2 或更高。');
-  if(!['verify','void'].includes(mode))await save(!diagnostic&&!['calibrate','teacher'].includes(mode));
+  if(!['verify','void'].includes(mode))await save(!diagnostic&&!['calibrate','teacher'].includes(mode),diagnostic);
   if(!diagnostic&&online()&&!d().binding)throw Error('请先登录智慧教育云并读取当前题目。');
   if(['once','full'].includes(mode)&&d().total&&C().limit!=='all'){
     const range=advice.scope(C(),d().count,d().total);
@@ -1121,7 +1141,7 @@ async function ask(mode){
   const id=sample()?'内置样卷 · 预设评分，离线运行':name+'　·　'+c.model+' / '+c.effort;
   const proposal=mode==='recalculate'?(d().recalculating?ruleEditor.currentProposal(d().proposedMode):state.ruleProposal):undefined;
   if(mode==='recalculate'&&!proposal)throw Error('先选择给分规则。');
-  const review=mode==='verify'?undefined:await use('review',{mode,proposal,job:diagnostic||mode==='calibrate'?null:J(),settings:C()});
+  const review=mode==='verify'?undefined:await use('review',{mode,proposal,job:diagnostic||mode==='calibrate'?null:J(),settings:d().defaultService||C()});
   dialog('确认'+modes[mode],tip(modes[mode],skipNotice+desc)+gap+`<div class="details">${!diagnostic?pair('考试与题目',J().exam+' · '+J().question+' 题 / '+J().maxScore+' 分 · 题块 '+J().block):''}${scoring||diagnostic?pair('评分方式',id):''}
     ${!sample()&&['trial','once','full'].includes(mode)?pair('怎么批',advice.plan(c,online()).summary):''}
     ${scoring||proposal?ruleDetails(c,mode,proposal,willAudit):''}
@@ -1256,7 +1276,7 @@ async function command(cmd){
     }
     case 'pilotRules':return pilotRules();
     case 'usePilot':{
-      const r=d().pilot?.recommendation;
+      const r=recommendation(d().pilot);
       if(!r||busy()||!env.models[r.engine]?.includes(r.model)||!advice.efforts(r.engine,r.model,env.modelCatalog).includes(r.effort))return;
       const {engine,model,effort,batch,chunk,lanes,trialCount}=r;
       Object.assign(C(),{engine,model,effort,batch,chunk,lanes,trialCount});
@@ -1353,7 +1373,7 @@ document.addEventListener('keydown',e=>{
     if(e.key==='o'||e.key==='n'&&!busy()){e.preventDefault();command(e.key==='o'?'jobs':'new').catch(e=>toast(teacherText.problem(e.message)));}
   }
 });
-const canDrop=()=>!busy()&&!modal.open&&!$('#writingDesk').open&&(state.page==='source'&&d()?.kind==='local'&&!d().sealed);
+const canDrop=()=>supports('drop')&&!busy()&&!modal.open&&!$('#writingDesk').open&&(state.page==='source'&&d()?.kind==='local'&&!d().sealed);
 document.ondragover=e=>{e.preventDefault();if(canDrop())$('#drop').hidden=false};
 document.ondragleave=e=>{if(!e.relatedTarget)$('#drop').hidden=true;};
 document.ondrop=async e=>{
@@ -1491,7 +1511,7 @@ async function onDeskEvent({type,data}){
   }
   if(type==='finished'){
     if(data.id!==state.activeId)return;
-    if(data.ok&&!data.cancelled&&tracking()&&state.activity&&$('#taskMeter')){
+    if(data.ok&&!data.paused&&!data.cancelled&&tracking()&&state.activity&&$('#taskMeter')){
       const complete={...state.activity,percent:100,stage:modes[data.mode]+'完成',detail:data.mode==='trial'?'已保存试评，未提交成绩':'结果已保存'};
       updateMeter(complete);
       // Let the last real event paint before moving to the results screen.
@@ -1525,7 +1545,7 @@ async function onDeskEvent({type,data}){
     }else render();
     state.ruleProposal=null;
     if(data.interruption&&data.id===d()?.id)return accountsUI.interruption(data);
-    toast(data.cancelled?'已取消，原规则和成绩不变。':data.ok?modes[data.mode]+'已完成'+(data.mode==='trial'?'，未提交成绩。':'。'):teacherText.problem(data.error));
+    toast(data.paused?'已暂停阅卷。':data.cancelled?'已取消，原规则和成绩不变。':data.ok?modes[data.mode]+'已完成'+(data.mode==='trial'?'，未提交成绩。':'。'):teacherText.problem(data.error));
   }
 }
 (async()=>{

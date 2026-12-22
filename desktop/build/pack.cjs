@@ -20,7 +20,7 @@ function stage(){
   for(const item of ['engine','orchestrator','commander.cjs','grade.cjs','LICENSE']){
     copy(path.join(root,item),path.join(dir,item));
   }
-  for(const item of ['archive.cjs','auth.cjs','codebuddy-accounts.cjs','codebuddy-login.cjs','demo.cjs','main.cjs','agent-bridge.cjs','cloud.cjs','cloud-profiles.cjs','cloud-navigation.cjs','cloud-account.cjs','cloud-fill.cjs','workspace.cjs','task-progress.cjs','worker.cjs','rubric-agent.cjs','assistant.cjs','reference.cjs','preload.cjs','package.json','ui','sample']){
+  for(const item of ['archive.cjs','auth.cjs','codebuddy-accounts.cjs','codebuddy-login.cjs','codebuddy-acp-login.cjs','controller.cjs','cloud-core.cjs','demo.cjs','main.cjs','agent-bridge.cjs','cloud.cjs','cloud-profiles.cjs','cloud-navigation.cjs','cloud-account.cjs','cloud-fill.cjs','workspace.cjs','task-progress.cjs','worker.cjs','rubric-agent.cjs','assistant.cjs','reference.cjs','preload.cjs','package.json','ui','sample']){
     copy(path.join(desktop,item),path.join(dir,'desktop',item),file=>path.basename(file)!=='.DS_Store');
   }
   // The four document readers are pure JS/WASM, with no native or transitive dependencies.

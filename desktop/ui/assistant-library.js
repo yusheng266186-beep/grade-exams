@@ -9,6 +9,12 @@ const assistantLibrary=(()=>{
     home:'我的阅卷',back:'返回上页',forward:'向前一页',account:'平台账号',cbSwitch:'切换 CodeBuddy 账号',about:'关于程序',draft:'拟定评分细则'};
   const routes={home:'home',back:'back',forward:'forward',account:'cloudAccount',cbSwitch:'cbSwitch',about:'about',pilotRules:'pilotRules',restoreService:'restoreService',
     modelHelp:'modelHelp',rubricFile:'rubricFile',exportRubric:'export:rubric',local:'create:local',sample:'create:demo',select:'select',directory:'directory',folder:'folder:',openRecords:'folder:records'};
+  function available(key,{capabilities={},components={}}={}){
+    if(key==='cbSwitch')return components.codebuddy!==false;
+    if(key==='directory')return capabilities.directory!==false;
+    if(key==='folder'||key==='openRecords')return capabilities.folder!==false;
+    return true;
+  }
   const areas=[
     ['选题与材料','home tasks login jobs capture source material file local sample select directory rubric rubricFile reference draft validate exportRubric'],
     ['模型与设置','service check probe run modelHelp restoreService rules auditRules configure'],
@@ -56,6 +62,6 @@ const assistantLibrary=(()=>{
     const fields=[['一评',r?.result?.a],['二评',r?.result?.b],['三评',r?.result?.c],['回评一',r?.review?.graded?.a],['回评二',r?.review?.graded?.b],['回评三',r?.review?.graded?.c]];
     return ['记录得分 '+(r?.score??'待定'),...fields.filter(([,v])=>v).map(([name,v])=>name+' '+(v.total??'待定')+' 分　'+(v.points||[]).join(' / ')+(withNotes&&v.note?'\n'+v.note:''))].join('\n');
   }
-  return {actions,routes,groups,areas,flow,summary,counts,match,evidence,rows};
+  return {actions,routes,available,groups,areas,flow,summary,counts,match,evidence,rows};
 })();
 if(typeof module!=='undefined')module.exports=assistantLibrary;

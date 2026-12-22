@@ -7,8 +7,9 @@ const { hash, load, identity } = require('../engine/policy.cjs');
 const {publicInfo}=require('../orchestrator/cli-context.cjs');
 const {getCatalog,modelInfo,ALLOWED_EFFORTS}=require('../orchestrator/model-catalog.cjs');
 
-function catalogPayload(cacheFile,serviceRoute){
+function catalogPayload(cacheFile,serviceRoute,components={}){
   const modelCatalog=getCatalog(cacheFile,serviceRoute);
+  for(const engine of Object.keys(modelCatalog))if(components[engine]===false)delete modelCatalog[engine];
   const models=Object.fromEntries(Object.entries(modelCatalog).map(([engine,entry])=>[engine,entry.models.map(m=>m.name)]));
   return {models,modelCatalog};
 }
