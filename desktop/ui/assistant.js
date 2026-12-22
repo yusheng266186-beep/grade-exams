@@ -15,11 +15,23 @@ const assistantUI=(()=>{
   const choice=k=>core.actions[k]||({more:'全部操作',writeDraft:'写入细则草稿',clearPages:'移除材料',clear:'清空对话',doubao:'登录豆包',codebuddy:'登录 CodeBuddy',retry:'重新提问',apply:'确认应用',write:'替换参考答案草稿',connect:'重新连接平台',local:'在本机处理',open:'打开作业夹'})[k];
   function setup(){
     const c=d()?.settings;
-    if(c&&env.models[c.engine]?.includes(c.model)&&advice.efforts(c.engine,c.model).includes(c.effort))return {engine:c.engine,model:c.model,effort:c.effort};
-    if(chatService&&!sample())return {engine:chatService,model:advice.recommended,effort:'high'};
+    if(c&&env.models[c.engine]?.includes(c.model)&&advice.efforts(c.engine,c.model,env.modelCatalog).includes(c.effort))return {engine:c.engine,model:c.model,effort:c.effort};
+    if(chatService&&!sample())return advice.selection({},'engine',chatService,env.models,env.modelCatalog);
     return null;
   }
   const version=()=>JSON.stringify([d()?.id,d()?.updated,d()?.count,d()?.pendingCount,d()?.pilot?.id,changeId,state.active,state.activeId]);
+  function syncModels(){
+    if(!session||!visible(session))return;
+    const cfg=setup();
+    if(JSON.stringify(cfg)===session.room.channel)return;
+    session.room.prior=[];
+    session.room.channel=JSON.stringify(cfg);
+    const el=modal.querySelector('.assist-privacy');
+    el.textContent=cfg?'目录已更新。提问前请核对接收服务和模型，'+accountsUI.recipient(cfg.engine)+' · '+cfg.model+' / '+cfg.effort+'。原图需另行确认。':'目录已更新，请到工作台核对评分服务和模型。';
+    modal.querySelector('[data-cmd="assistant:ask"]').disabled=!!session.pending||busy()||!cfg;
+    $('#assistAttach').checked=false;
+    $('#assistAttach').disabled=!d()||!cfg||busy();
+  }
   function meter(){
     if(!session||!visible(session))return;
     const x=d(),a=state.activity;
@@ -115,7 +127,7 @@ const assistantUI=(()=>{
   function change(patch,text=''){
     const x=d();
     if(busy()||sample()||x.pendingCount||x.revision)return add('当前不能改设置。请先退出体验作业、完成当前任务或核对未确认的提交。',x.pendingCount?['verify']:['run']);
-    const v=core.proposal(C(),patch,env.models,x.checked||x.audit);
+    const v=core.proposal(C(),patch,env.models,x.checked||x.audit,env.modelCatalog);
     if(!v.changes.length)return add('这些设置与当前一致。',['run','trial']);
     if(x.total&&advice.scope(v.next,x.count,x.total).invalid)throw Error('目标份数超出本题总数，请重新填写。');
     const plan=advice.plan(v.next,online());
@@ -248,7 +260,7 @@ const assistantUI=(()=>{
     if(sample()||busy()||d().pendingCount||d().revision||q.stamp!==version())throw Error('任务或设置已变化，请重新提问。');
     if(reference&&(d().checked||d().audit||!(writeDraft?q.draft:q.reference)))throw Error('本题已经有正式成绩，请先核对给分规则。');
     const s=session,id=d().id;
-    const settings=reference?C():core.proposal(C(),q.patch,env.models,d().checked||d().audit).next;
+    const settings=reference?C():core.proposal(C(),q.patch,env.models,d().checked||d().audit,env.modelCatalog).next;
     const job=writeDraft?{...J(),...q.draft}:reference?{...J(),answer:q.reference}:J();
     await save();
     if(!visible(s)||q.stamp!==version())return;
@@ -380,5 +392,5 @@ const assistantUI=(()=>{
     }
     throw Error('答卷清单有变，请重新选择。');
   }
-  return {action,meter,currentSheet};
+  return {action,meter,currentSheet,syncModels};
 })();

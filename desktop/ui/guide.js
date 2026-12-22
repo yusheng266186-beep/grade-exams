@@ -23,8 +23,9 @@ const guidePages=[
     ['核对积分','账号卡只统计本机调用。部分统计只含已上报的积分，官方额度请点「查看官方额度」。可在账号设置中开启同站点自动切号。有待查回记录时，请先核对提交。'],
     ['没看到二维码','如果提示已登录，可以直接使用。二维码过期就点「重新获取」。豆包仍不显示时，可点「备用扫码」。CodeBuddy 可在登录成功后点「切换账号」。'],
     ['不知道怎么选就用默认值','选择已登录的服务，先试 DeepSeek V4.1 Flash 和「常用 · high」。点「测试识图」，程序会发一张练习图，检查能否读图。测试会用少量额度。'],
-    ['遇到证明题或长计算','试评时看看符号和关键步骤。需要更多推理时，可在正式批阅前试「最深入 · max」。它可能更慢、用更多额度。豆包另有中间一档 xhigh。'],
-    ['还可以选哪些模型','两个服务都有 GLM 5.3 Flash、GLM 5.4。豆包另有 DeepSeek V4 Pro、Qwen 4 Max。CodeBuddy 另有 GLM 5.3 FlashX、Hy4。Hy4 只支持 high。可用范围取决于账号。']
+    ['遇到证明题或长计算','试评时看看符号和关键步骤。需要更多推理时，可在正式批阅前试「最深入 · max」。它可能更慢、用更多额度。两种服务都按模型列出可用的 high、xhigh、max 档位。'],
+    ['刷新模型','在工作台「评分服务」或「账号与设置 → 查看可选模型与思考强度」点「刷新模型」。登录或切换账号后也会自动更新。只读查询不扣费，失败时沿用本站点上次的目录或内置清单。'],
+    ['还可以选哪些模型','点「模型怎么选」看更新时间、各模型的档位和积分倍率。豆包内置 20 款，CodeBuddy 内置 17 款，另兼容 GLM 5.4 和 GLM 5.3 FlashX。Hy4 与 Hy4 (免费) 分开列出。刷新保留作业原设置，列表外的模型标为「历史配置」。']
   ]],
   ['试卷与答案','怎样把材料放到对应的题目？','file-text',[
     ['左边放原题，右边放答案','在考试下点「试卷与答案」。可以拖文件，也可以粘贴文字。支持 PDF、DOCX、PNG、JPG、WebP、TXT、MD。公式多的文档建议用 PDF。'],
@@ -72,7 +73,8 @@ const guidePages=[
     ['先看「有分差」','「成绩与复核」里可以看两次分数、每步得分和抽查结果。分数相同也可能看错同一个符号。点「逐份看原图」，先看学生最后写了什么，再点「显示评分」。'],
     ['怎样翻卷和看细节','左右方向键翻卷，空格显隐评分，+ 和 − 缩放。同一轮保留缩放比例。按 E 定位到分数框，输入时暂停翻卷快捷键。'],
     ['改抽查比例和给分方式','在「批阅工作台」点「抽查给分规则」，或在「成绩与复核」点「抽查设置」。比例可填 1 到 100。想用不同的给分方式，取消勾选「沿用批阅给分规则」，选好后保存。'],
-    ['想重新抽查','点「开始或继续抽查」并确认。只提高比例时会补查新增的答卷。更换抽查给分规则后，选中的卷会重新评分。原报告会存档，平台上的成绩不变。'],
+    ['想重新抽查','点「开始或继续抽查」并确认。只调高比例会补查新增答卷。尚无老师定分时可更换抽查给分规则，选中的卷会重新评分。旧报告会存档，平台成绩不变。'],
+    ['定分后补查','先核对提交。保持抽查给分规则不变，可把比例从 25% 调到 100%。已抽查和老师已定分的答卷原样保留，不再送评。已有老师定分时不能改抽查给分规则或调低比例。'],
     ['为什么抽查的份数比预计多','零分卷、评了三次的卷和单项分差达到对应门槛的卷全部检查。其余答卷默认按总数的 25% 分层随机抽取，每个有普通卷的分数段至少抽 1 份。'],
     ['老师确认分数','任务结束且没有待查回提交时，即使还有未批卷也可打开任一本机已核对答卷的详情。核对原图、原分和新分，输入确认短语。查回前仍显示原分。断线后点「核对提交」，不要重交。接手前的外部手批卷及缺少本机原图的卷，请到平台人工处理。'],
     ['整道题的评分标准变了','尚未开始抽查时，修改细则后选「按新标准重评」。这会重新发卷评分。先看新旧分数，再决定是否改分。只想改高低分的取法时，用「批阅给分规则」重算即可。']
@@ -183,11 +185,32 @@ const guide=(()=>{
   }
   function pick(key,value){
     if(!d()||sample()||busy())return;
-    const next=advice.selection(C(),key,value,env.models);
+    const next=advice.selection(C(),key,value,env.models,env.modelCatalog);
     Object.assign(C(),next);dirty();
   }
+  function modelLabel(engine,name){
+    const credits=advice.info(engine,name,env.modelCatalog)?.credits;
+    return name+(Number.isFinite(credits)?' · x'+credits.toFixed(2)+' 积分':'');
+  }
+  function pickerOptions(c){
+    const list=env.models[c.engine]||[];
+    const models=[['','选择模型'],...list.map(name=>[name,modelLabel(c.engine,name)])];
+    if(c.model&&!list.includes(c.model))models.push([c.model,c.model+'（历史配置）']);
+    const levels=advice.efforts(c.engine,c.model,env.modelCatalog);
+    const prompt=c.effort&&!levels.includes(c.effort)?'原档位不可用，请重选':'选择强度';
+    return {models,efforts:[['',prompt],...levels.map(k=>[k,advice.effortLabel(k)])]};
+  }
   function modelsList(engine){
-    return `<ul class="model-list">${env.models[engine].map(m=>`<li><b>${enc(m)}</b><span>${enc(advice.modelNotes[m]||'请先小批试评。')}</span></li>`).join('')}</ul>`;
+    const updated=env.modelCatalog?.[engine]?.updatedAt;
+    const rows=env.models[engine].map(name=>{
+      const levels=advice.efforts(engine,name,env.modelCatalog).join(' / ');
+      const note=Object.hasOwn(advice.modelNotes,name)?advice.modelNotes[name]:'实时抓取模型，建议先用 10 份样卷试评核对识图与步骤分。';
+      return '<li><b>'+enc(modelLabel(engine,name))+'<br>'+enc(levels)+'</b><span>'+enc(note)+'</span></li>';
+    });
+    return '<small>'+(updated?'更新于 '+fmt(updated):'内置目录')+' · '+rows.length+' 个模型</small><ul class="model-list">'+rows.join('')+'</ul>';
+  }
+  function allModels(){
+    return ['doubao','codebuddy'].map(k=>'<h3>'+names[k]+'</h3>'+modelsList(k)).join('');
   }
   function modelHelp(c,inDialog=false){
     const {engine,model,effort}=c;
@@ -196,9 +219,10 @@ const guide=(()=>{
     const hint=!engine?'选一个已登录的服务，模型和强度会自动填好。':
       !model?'可先用 DeepSeek V4.1 Flash 试评。':
       first?'先试评，核对原文和分项分数。':
-      model==='Hy4'?'Hy4 只有常用档。请先测试识图。':
+      !env.models[engine]?.includes(model)?'历史配置已保留，请核对当前账号能否使用。':
+      advice.efforts(engine,model,env.modelCatalog).length===1?'此模型只有一档。请先测试识图。':
       !effort?'先选常用档，长推导可以试最深入。':
-      effort==='high'?'漏看步骤时可试最深入档。':
+      effort==='high'?'漏看步骤时可试更高档位。':
       effort==='xhigh'?'这一档会多想一会儿，请留意试评用时。':
       '这一档可能更慢。建议每次只看 1 份。';
     const link=inDialog?`<details><summary>${I('circle-help')}模型怎么选</summary>${modelOptions(c,true)}</details>`:btn('modelHelp','模型怎么选','circle-help','small quiet');
@@ -208,16 +232,17 @@ const guide=(()=>{
     const {engine,model,effort}=c;
     const has=env.models[engine]?.includes(advice.recommended);
     const preset=(val,label)=>btn((inDialog?'ref:recommend:':'recommend:')+val,label,'','small',busy()||model===advice.recommended&&effort===val);
-    const items=engine?modelsList(engine):'<p>两种服务都提供 DeepSeek V4.1 Flash、GLM 5.3 Flash 和 GLM 5.4。选好服务后，可在这里查看全部模型。</p>';
+    const items=engine?modelsList(engine):allModels();
+    const presets=advice.efforts(engine,advice.recommended,env.modelCatalog).map(k=>preset(k,advice.effortLabel(k))).join('');
     return `<div class="model-tips">
-        <b>推荐从 DeepSeek V4.1 Flash 开始</b>
-        <p>先用常用档试评。证明题可试最深入档，再比较步骤分和用时。${engine==='doubao'?'豆包还可选中间档 xhigh。':''}强度越高，可能耗时越长、消耗更多额度。</p>
-        ${has?`<div class="actions">${preset('high','常用 · high')+preset('max','最深入 · max')}</div>`:''}
+        <b>${has||!engine?'推荐从 DeepSeek V4.1 Flash 开始':'用同一组样卷比较模型'}</b>
+        <p>先用常用档试评。证明题可试最深入档，再比较步骤分和用时。强度越高，可能耗时越长、消耗更多额度。</p>
+        ${has?`<div class="actions">${presets}</div>`:''}
         ${items}<p>选好后点「测试识图」。已经提交过成绩时，请保持同一个模型和强度。</p>
       </div>`;
   }
   function recommend(effort){
-    if(!['high','max'].includes(effort)||!env.models[C().engine]?.includes(advice.recommended))return;
+    if(!advice.efforts(C().engine,advice.recommended,env.modelCatalog).includes(effort)||!env.models[C().engine]?.includes(advice.recommended))return;
     pick('model',advice.recommended);pick('effort',effort);
   }
   function nextHint(x){
@@ -230,6 +255,6 @@ const guide=(()=>{
     if(x.trials.length)return '先在「成绩与复核」看试评结果，再决定是否提交。';
     return '作文和多页题建议每次看 1 份。';
   }
-  return {first,entry,choose,suggestions,markPreset,modelHelp,modelOptions,modelsList,pick,recommend,nextHint};
+  return {first,entry,choose,suggestions,markPreset,modelHelp,modelOptions,allModels,pickerOptions,pick,recommend,nextHint};
 })();
 if(typeof module!=='undefined')module.exports=guidePages;

@@ -58,9 +58,10 @@ function decision(metrics,c,problem=''){
   else if(slow)reasons.push('剩给重试的时间太少');
   if(uncertain)reasons.push('两次评分分歧较多，请核对分差大的答卷和细则');
   const candidate={...c};
-  const models=require('../orchestrator/config.cjs').ENGINE_DEFAULTS[c.engine]?.modelMap;
+  const models=require('../orchestrator/model-catalog.cjs').getCatalog(undefined,c.serviceRoute)[c.engine]?.models;
   const tryModel=name=>{
-    if(models?.[name]){candidate.model=name;candidate.cliId=models[name];}
+    const model=models?.find(m=>m.name===name);
+    if(model){candidate.model=name;candidate.cliId=model.cliId;}
   };
   if(slow||unstable){
     candidate.chunk=1;
@@ -76,6 +77,8 @@ function decision(metrics,c,problem=''){
     if(candidate.model!=='Hy4'&&models)candidate.effort='max';
     candidate.batch=Math.min(2,c.batch);candidate.lanes=2*candidate.batch;
   }
+  const efforts=models?.find(m=>m.name===candidate.model)?.efforts;
+  if(efforts&&!efforts.includes(candidate.effort))candidate.effort=uncertain||held?efforts.at(-1):efforts[0];
   const ready=!reasons.length&&count>0&&Number.isFinite(p95)&&Number.isFinite(budget)&&budget>=45;
   const success='全部完成，耗时和分歧在建议范围内。';
   return {ready,candidate,reason:ready?success+'请抽看原卷后决定是否提交。':reasons.join('。')+'。'};

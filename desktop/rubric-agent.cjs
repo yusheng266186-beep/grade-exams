@@ -4,7 +4,6 @@ const ws=require('./workspace.cjs');
 const {ensure}=ws;
 const {identity}=require('../engine/policy.cjs');
 const {runCliLane}=require('../orchestrator/cli-runner.cjs');
-const {resolveModelCliId}=require('../orchestrator/config.cjs');
 
 const normalize=s=>s.normalize('NFKC').replace(/\s/g,'');
 function buildRequest(job,input,tmp,engine){
@@ -80,11 +79,10 @@ function fingerprint({job,settings,binding,scope}){
 async function generate({dir,input,stamp},signal){
   const m=ws.metaFor(dir),{job,settings:cfg}=m;
   ensure(m.kind==='istudyway'&&m.binding&&job.exam.trim()&&stamp===fingerprint(m),'题目或设置有变化，请重新核对。');
-  ws.validateOptions(cfg);
+  const cliId=ws.validateOptions(cfg);
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'grading-ref-'));
   try{
     const {instructions,images,manifest}=buildRequest(job,input,tmp,cfg.engine);
-    const cliId=resolveModelCliId(cfg.engine,cfg.model);
     const reply=await runCliLane(cfg.engine,tmp,instructions,images,cliId,cfg.effort,240,'rubric',null,signal,{maxRlRetries:0});
     ensure(!signal.aborted,'已取消生成，原细则保留。');
     ensure(reply.rc===0&&reply.sessionId&&!reply.errors?.length,

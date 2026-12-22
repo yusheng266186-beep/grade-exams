@@ -26,7 +26,7 @@ jobs:
       - name: Syntax check all modules
         shell: bash
         run: |
-          for f in grade.cjs commander.cjs engine/*.cjs engine/*.js orchestrator/*.cjs test/*.cjs desktop/*.cjs desktop/build/*.cjs desktop/test/*.cjs desktop/ui/*.js; do
+          for f in grade.cjs commander.cjs engine/*.cjs engine/*.js orchestrator/*.cjs orchestrator/*.js test/*.cjs desktop/*.cjs desktop/build/*.cjs desktop/test/*.cjs desktop/ui/*.js; do
             node --check "$f"
           done
 

@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),crypto=require('node:crypto');
 const {acquireLock,runCalibrate}=require('../grade.cjs');
-const {load,identity,draft,confirm,approved,sameRubric}=require('../engine/policy.cjs');
+const {load,identity,draft,confirm,approved,sameRubric,formalAuditRate}=require('../engine/policy.cjs');
 const {detect,connect}=require('../engine/bridge.cjs');
 const scoring=require('../engine/scoring.js');
 const {modelAgent}=require('../engine/grading.cjs');
@@ -33,13 +33,14 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
   const mergeMode=recovery?undefined:scoring.mode(cfg);
   const sample=kind==='demo', online=kind==='istudyway', diagnostic=['check','probe'].includes(mode);
   ws.ensure(!sample||!['probe','check','revision','recalculate','calibrate'].includes(mode),'体验作业不支持这项操作。');
+  let cliId=null;
   if(rating.includes(mode)||diagnostic) {
-    ws.validateOptions(cfg,!sample);
+    const selected=ws.validateOptions(cfg,!sample,serviceRoute);
+    if(!sample&&mode!=='recalculate')cliId=selected;
     ws.ensure(ack===identity({job:data.job,cfg:original,mode,proposal}),'请核对本次细则与操作范围。');
   }
   if(sample) ws.ensure(identity(data.job)===identity(demo.rubric),'样卷细则已改变。');
   acquireLock(dir);
-  const cliId=mode!=='recalculate'&&!sample&&(diagnostic||rating.includes(mode))?resolveModelCliId(engine,model):null;
   if(cliId) configureConcurrency(lanes);
   if(mode==='check') return cmdCheckEnv(engine,model,cliId,effort,path.resolve(__dirname,'../grade.cjs'));
   if(mode==='probe') return cmdProbeConcurrency(engine,model,cliId,effort,[...new Set([Math.min(4,lanes),lanes])],chunkSize,path.join(dir,'concurrency-probe.json'),{cooldownSec:20,laneTimeout:110,p95Limit:95,hedgeAfter:60});
@@ -63,14 +64,7 @@ async function execute({dir:home,mode,ack,proposal,expectedProgress,paperId,scor
   const target={question,block,maxScore,step},owner=crypto.randomUUID();
   const auditOptions=recovery?{}:scoring.auditOptions(cfg);
   const {auditRate}=auditOptions;
-  // Existing policy IDs include the original sampling rate. Preserve that
-  // input for the ID only. Every audit uses the newly confirmed settings.
-  const scope=ws.currentScope(home,data);
-  ws.ensure(/^[a-f0-9]{64}$/.test(scope),'请先核对当前题目。');
-  const prior=ws.json(path.join(dir,scope+'-approval.json'));
-  // Early receipts kept the percentage only in the human-readable rule.
-  const legacyRate=prior?.rules?.match(/抽查比例\s*(\d+)%/)?.[1];
-  const formalRate=prior?.formalRate??prior?.auditRate??(legacyRate?Number(legacyRate)/100:auditRate);
+  const formalRate=formalAuditRate(dir,ws.currentScope(home,data),auditRate);
   const call=async(op,arg={})=>{
     if(!['history','discard'].includes(op)){
       stop.throwIfAborted();
@@ -202,6 +196,16 @@ if(require.main===module){
       const p=queue.get(msg.id);if(!p)return;
       clearTimeout(p.timer);queue.delete(msg.id);
       return msg.error?p.reject(Error(msg.error)):p.resolve(msg.value);
+    }
+    if(msg.type==='listModels'){
+      context.configure(msg.cli);
+      let data;
+      try{
+        const models=await require('../orchestrator/model-catalog.cjs').fetchLiveModels(msg.engine,{signal:controller.signal});
+        data={ok:true,models};
+      }catch(e){data={ok:false,error:e.message};}
+      if(process.connected)process.send({type:'result',data},()=>process.exit(data.ok?0:1));
+      return;
     }
     if(msg.type==='testProfile'){
       context.configure(msg.cli||{authMode:'qr',profileId:'qr'});

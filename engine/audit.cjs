@@ -14,7 +14,7 @@ const strataNames = ['零分', '非零且低于满分的 50%', '50%–80% 分段
 
 const { band, queued } = require('./review.js');
 
-function choose(all, seed, max, auditRate = 0.25) {
+function choose(all, seed, max, auditRate = 0.25, retained) {
   if (!all.length || new Set(all.map(r => r.id)).size !== all.length) throw Error('记录为空或重复');
   const rate = Math.min(1, Math.max(0.01, auditRate));
   const ranks = new Map(all.map(r => [r.id, hash(seed + '|' + r.id)]));
@@ -31,7 +31,10 @@ function choose(all, seed, max, auditRate = 0.25) {
   const ordinaryTotal = all.length - mandatory;
   // One minimum per populated band. Allocate the remaining seats to the
   // largest proportional deficits, rounding up once for the entire pool.
-  const quotas = ordinary.map(list => Number(list.length > 0));
+  // Previously sampled ordinary papers occupy seats in their band, not
+  // extra mandatory seats on top of the new random quota.
+  const keep = r => Number(retained?.has(r.id) ?? false);
+  const quotas = ordinary.map(list => Math.max(Number(list.length > 0), retained ? list.filter(keep).length : 0));
   const minimum = quotas.reduce((a,b) => a + b, 0);
   const random = Math.max(minimum, Math.ceil(Number((rate * ordinaryTotal).toFixed(10))));
   for (let n = minimum; n < random; n++) {
@@ -45,7 +48,7 @@ function choose(all, seed, max, auditRate = 0.25) {
   const counts = ordinary.map((list, i) => {
     const total = pools[i].length, required = total - list.length;
     const selected = required + quotas[i];
-    list.sort((a,b) => rank(a).localeCompare(rank(b)));
+    list.sort((a,b) => keep(b)-keep(a) || rank(a).localeCompare(rank(b)));
     for (const r of list.slice(0, quotas[i])) sample.push({ ...r, sampleType: 'random' });
     return { name: strataNames[i], rate: i === 0 ? 1 : rate, total, mandatory: required,
       ordinary: list.length, random: quotas[i], target: selected, selected };
@@ -113,7 +116,7 @@ function report(state, records = []) {
   if (pending) list.push('', '还有 ' + pending + ' 份未评完。回到原题点「开始或继续抽查」。');
   if (state.step) list.push('', '抽查给分规则　' + scoring.describeHistory(state.mergeMode, null, state.step, maxScore),
     '', state.sampling
-      ? '必查 ' + state.sampling.mandatory + ' 份（含零分、三评、分项差异和待核实卷）。另从 ' + state.sampling.ordinaryTotal + ' 份普通卷中按 ' + Math.round(state.auditRate * 100) + '% 分层随机抽取 ' + state.sampling.random + ' 份，每个非空分段至少 1 份。'
+      ? '必查 ' + state.sampling.mandatory + ' 份（含零分、三评、分项差异、补查时保留的定分卷和待核实卷）。另从 ' + state.sampling.ordinaryTotal + ' 份普通卷中按 ' + Math.round(state.auditRate * 100) + '% 分层随机抽取 ' + state.sampling.random + ' 份，每个非空分段至少 1 份。'
       : '原抽查比例 ' + Math.round(state.auditRate * 100) + '%。零分卷、评过三次和同一步分差较大的卷全部检查。');
   if (state.reused) list.push('', '其中 ' + state.reused + ' 份沿用上次相同规则的抽查结果。');
   list.push('', '分差是原分和抽查分的差值，表中只显示相差多少分。' + (single ? '' : '第三次为空表示没有加评。'));
@@ -172,6 +175,7 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
   const reviewDir = path.join(dir, 'audit-review');
   const poolKey = items => hash(JSON.stringify(items.map(r => [r.id, r.score]).sort()));
   const digest = poolKey(all);
+  const byId = new Map(all.map(x => [x.id, x]));
   // A second checksum over original marks lets an interrupted audit recognize
   // decisions made since sampling, even after several edits or a clock change.
   const originalDigest = poolKey(all.map(r=>({id:r.id,score:r.originalScore??r.score})));
@@ -181,7 +185,7 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
   };
   const stepBatch = Math.max(1, Math.min(30, auditBatch || 12));
   const shardSize = split ? 1 : chunkSize || 3;
-  let state, prior;
+  let state, prior, sameRule=false, expanding=false;
   const options={auditRate,mergeMode,sentinelMode};
   if (fs.existsSync(file)) {
     const prev = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -190,8 +194,6 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
     const decisions=all.some(r=>r.teacher)||prev.rows.some(r=>r.teacher);
     const samePool=compatible&&(prev.digest===digest ||
       decisions && (prev.originalDigest??prev.digest)===originalDigest);
-    if(decisions && prev.totalPool===all.length && !scoring.sameAudit(prev,options))
-      throw Error('有老师已定分的答卷。为保留老师的决定，本次未替换原抽查。');
     if (samePool && scoring.sameAudit(prev,options)) {
       if(decisions && !prev.rows.some(r=>queued(r)||retryableFailure(r))){
         const result=mergedAudit(prev,records);
@@ -206,7 +208,14 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
       state.chunkSize = shardSize;
       state.mergeMode = mergeMode;
       state.sentinelMode = sentinelMode;
-    } else if (samePool && !decisions) {
+    } else if (samePool) {
+      if(decisions){
+        const pendingDecision=prev.rows.some(r=>r.teacher?.pending)||all.some(r=>r.teacher?.pending);
+        if(pendingDecision)throw Error('有老师定分待查回，请先核对提交，再补查剩余答卷。');
+      }
+      sameRule=scoring.sameAudit({...prev,auditRate},options);
+      expanding=sameRule&&auditRate>(prev.auditRate??0.25);
+      if(decisions&&!expanding)throw Error('有老师已定分的答卷。为保留老师的决定，仅允许保持原抽查给分规则并调高抽查比例补查剩余答卷。');
       // A new sample must not silently keep the previous settings or lose
       // its source report. Write the backup before replacing the live state.
       const archive=path.join(dir,scope+'-audit-'+crypto.randomUUID());
@@ -229,12 +238,14 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
   if (!state) {
     const seed = prior?.seed || crypto.randomBytes(16).toString('hex');
     const previous = new Map(prior?.rows.map(r=>[r.id,r]));
-    const sameRule = prior && scoring.sameAudit({...prior,auditRate},options);
     // Keep unresolved papers in view even when the new percentage is lower.
-    const pool=prior?all.map(r=>previous.get(r.id)?.status.includes('核实')?{...r,mustReview:true}:r):all;
-    const { counts, sample, mandatory, random, ordinaryTotal } = choose(pool, seed, max, auditRate);
+    const pool=prior?all.map(r=>{
+      const old=previous.get(r.id);
+      return old?.status.includes('核实')||old?.teacher||r.teacher?{...r,mustReview:true}:r;
+    }):all;
+    const { counts, sample, mandatory, random, ordinaryTotal } = choose(pool, seed, max, auditRate, expanding?previous:null);
     state = {
-      ...(originalDigest!==digest?{originalDigest}:{}), max, question: policy.question, policy: policy.id, digest, seed, totalPool: all.length,
+      originalDigest:prior?.originalDigest??originalDigest, max, question: policy.question, policy: policy.id, digest, seed, totalPool: all.length,
       auditRate, auditBatch: stepBatch, chunkSize: shardSize, mergeMode, sentinelMode, counts, batches: [],
       sampling: { mandatory, random, ordinaryTotal },
       rows: sample.map(({ id, label, score: sc, origPoints, sentinelFlag, sampleType }) => ({
@@ -245,9 +256,12 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
       state.reused=0;
       state.rows=state.rows.map(row=>{
         const old=previous.get(row.id);
-        if(!old||old.score!==row.score||!old.review||old.graded?.hold)return row;
-        state.reused++;
-        return {...old,label:row.label,sampleType:row.sampleType};
+        const teacher=byId.get(row.id)?.teacher??old?.teacher;
+        if(!teacher&&(!old||old.score!==row.score||!old.review||old.graded?.hold))return row;
+        if(old)state.reused++;
+        const kept={...(old??row),label:row.label,sampleType:row.sampleType};
+        if(teacher)kept.teacher=teacher;
+        return kept;
       });
     }
   }
@@ -259,6 +273,7 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
   }
   let resumed = 0;
   for (const x of state.rows) {
+    if(x.teacher&&queued(x))x.status=x.teacher.pending?'教师已核定，待查回':'教师核定 '+x.teacher.score+' 分，已查回';
     const oldFailure = retryableFailure(x);
     if (!x.teacher && (x.status === '已送评' || oldFailure)) {
       if (oldFailure) { delete x.graded; delete x.savedImage; delete x.savedImages; }
@@ -267,8 +282,7 @@ async function audit({ dir, scope, all, records = [], activity, prepare, load, l
     }
   }
   if (resumed) log('恢复上次中断的回评答卷 ' + resumed + ' 份，将重新盲评。');
-  const byId = new Map(all.map(x => [x.id, x]));
-  const pending = state.rows.filter(x => x.status === '未开始');
+  const pending = state.rows.filter(x => !x.teacher && x.status === '未开始');
   const completed = state.rows.length - pending.length;
   // Reusing a complete sample requires no model connection or test image.
   save();

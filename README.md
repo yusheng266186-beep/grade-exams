@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Desktop v3.5.0" src="https://img.shields.io/badge/Desktop-v3.5.0-326891?style=flat-square"></a>
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Desktop v3.5.1" src="https://img.shields.io/badge/Desktop-v3.5.1-326891?style=flat-square"></a>
   <a href="docs/cli.md"><img alt="Core Engine Pure Node.js · 0 Deps" src="https://img.shields.io/badge/Core_Engine-Pure_Node.js_%C2%B7_0_Deps-31765B?style=flat-square"></a>
   <a href="#下载安装"><img alt="Platform macOS arm64 | Windows x64" src="https://img.shields.io/badge/Platform-macOS_arm64_%7C_Windows_x64-536580?style=flat-square"></a>
   <a href="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml/badge.svg"></a>
@@ -37,7 +37,7 @@
 | macOS 13+ · Apple Silicon | [macOS arm64 · .dmg](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 打开磁盘映像，将「自动阅卷」拖到「应用程序」 |
 | Windows 10 / 11 · x64 | [Windows x64 · Setup.exe](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 运行安装向导，从开始菜单或桌面打开 |
 
-两端均可离线安装。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录一个评分服务。v3.5.0 安装包锁定以下组件。
+两端均可离线安装。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录一个评分服务。v3.5.1 的构建配置锁定以下组件。
 
 | Electron | Node.js | Doubao CLI | CodeBuddy CLI |
 | --- | --- | --- | --- |
@@ -46,16 +46,16 @@
 <details>
 <summary>安装前核对 SHA-256</summary>
 
-在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v3.5.0 为例。
+在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v3.5.1 为例。
 
 ```sh
 # macOS
-shasum -a 256 "grade-exams-v3.5.0-macos-arm64.dmg"
+shasum -a 256 "grade-exams-v3.5.1-macos-arm64.dmg"
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.0-windows-x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.1-windows-x64-setup.exe"
 ```
 
 </details>
@@ -148,7 +148,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v3.5.0-windows-x64-se
 2. **普通卷数 = 已阅卷数 − 必查卷数**。普通卷抽样目标为 `普通卷数 × 抽查比例`，默认 25%，可设 1%–100%。按 5 个分数段分层随机抽取，每个含普通卷的段至少抽 1 份。
 3. **实查数 = 必查卷数 + 各段普通卷实抽数之和**。例如已阅 100 份，必查 20 份，普通卷抽样目标为 80 × 25% = 20 份。分层保底可能提高实抽数。
 
-整题完成后自动抽查，也可在指定停批点勾选抽查。范围不变、只提高比例时补查新增卷。更换抽查给分规则会存档旧报告并重新抽查。**抽查只生成复核依据，不自动改分。**
+整题完成后自动抽查，也可在指定停批点勾选抽查。对同一批已阅卷，老师定分查回后可保持抽查给分规则不变，将比例从 25% 调高到 100%。旧报告存档，保留已完成的抽查、原图和老师定分，仅补查剩余答卷。待查回时先核对提交，已有老师定分时不能调低比例或更换抽查给分规则。**抽查只生成复核依据，不自动改分。**
 
 ### 晨间复核与改分
 
@@ -224,13 +224,13 @@ flowchart TB
 | --- | --- |
 | [根目录](./) | `commander.cjs` 组织任务，`grade.cjs` 提供阅卷入口 |
 | [engine/](engine/) | 15 个模块，负责领卷、评分决策、提交和复核 |
-| [orchestrator/](orchestrator/) | 10 个模块，负责模型执行、调度和可观测性 |
+| [orchestrator/](orchestrator/) | 12 个模块，负责模型执行、调度和可观测性 |
 | [desktop/](desktop/) | 19 个运行模块，另有界面、构建工具与桌面测试 |
 | [test/](test/) · [desktop/test/](desktop/test/) | 核心测试、模拟平台、桌面业务与界面验证 |
 | [docs/](docs/) · [examples/](examples/) | 操作手册、界面截图与评分细则模板 |
 
 <details>
-<summary>完整模块地图 · 44 个运行模块，另列 16 个前端脚本与构建工具</summary>
+<summary>完整模块地图 · 46 个运行模块，另列 16 个前端脚本与构建工具</summary>
 
 **engine/ · 15 个模块**
 
@@ -244,11 +244,12 @@ flowchart TB
 | `bridge.cjs` | 交换请求、结果和结构化失败回执 |
 | `audit.cjs` · `post-actions.cjs` | 分层抽查、报告、回评与教师裁定 |
 
-**orchestrator/ · 10 个模块**
+**orchestrator/ · 12 个模块**
 
 | 模块 | 职责 |
 | --- | --- |
 | `config.cjs` · `cli-context.cjs` | 参数、模型映射、CLI 发现与运行上下文 |
+| `model-presets.js` · `model-catalog.cjs` | 双 CLI 内置目录、只读查询、档位过滤和分站点缓存 |
 | `synthetic.cjs` · `diagnostics.cjs` | 生成合成图，预检识图能力和并发 |
 | `session.cjs` · `cli-runner.cjs` | 派发任务、管理截止时间、并发、对冲和退避 |
 | `prompt-and-validate.cjs` · `diagnostic-logs.cjs` | 生成提示词、验证结构化结果、保存诊断日志 |
@@ -330,6 +331,8 @@ flowchart TB
 
 豆包通过 `Read` 读取原图，CodeBuddy 使用 `ViewImage`。调度层从流式事件核实路径归属和逐页读取，再检查结构化回执。两路独立评分使用同一套已确认配置。成功读图仍可能看错字迹。
 
+- **选模型**　豆包内置 20 款，CodeBuddy 内置 17 款，另兼容旧作业的 GLM 5.4 和 GLM 5.3 FlashX。过滤自动路由和明确不支持图片的模型。按模型提供 `high`、`xhigh`、`max` 中支持的档位，优先选 `high`。
+- **刷新模型**　在工作台「评分服务」或「账号与设置 → 查看可选模型与思考强度」刷新，或运行 `node commander.cjs --mode list-models --engine auto`。只读查询不发题目、不扣费。登录或切换账号后桌面端自动更新，失败时保留本站缓存或内置目录。刷新不改作业配置。
 - **用量账本** `cli-usage.json` 分开统计实际启动、调用和已返回积分，含探测、重试和未获胜的对冲。积分缺失标为「未返回」。独立 CLI 的账本位于作业的 `records/`，桌面账本单独保存。
 - **CodeBuddy 多 API Key** 由系统加密保存在 `codebuddy-accounts.bin`。HTTP 401 鉴权失败快速熔断，短时限流先退避。自定义 HTTPS 网关会收到发给模型的材料，使用前确认接收方。
 - **同站点自动换号默认关闭。** 主动开启后，须先核对身份、题目、进度和已阅成绩，确认没有待查回提交，每轮每个账号最多用一次。换站点、网关或主引擎后须复试。
@@ -350,7 +353,7 @@ flowchart TB
 
 ## 命令行、受控本机控台与 AI Agent
 
-根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与桌面 v3.5.0 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
+根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与桌面 v3.5.1 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
 
 以下命令用于在线模式。先打开专窗并登录原题，再生成作业模板。按[示例](examples/job.example.json)编辑后执行第三行校验，三步均不提交成绩。
 
@@ -367,7 +370,7 @@ node grade.cjs "../jobs/q18" --validate
 > [!WARNING]
 > 只允许可信的本机程序连接控台。它能读取原卷、修改作业并发起正式提交。业务调用仍受试评和确认校验约束。登录与凭据管理留在桌面端。
 
-## 从 v3.0.0 到 v3.5.0
+## 从 v3.0.0 到 v3.5.1
 
 <details>
 <summary>展开版本编年史 · 从命令行盲查到多教师跨机接续</summary>
@@ -386,7 +389,8 @@ node grade.cjs "../jobs/q18" --validate
 | [v3.2.7](https://github.com/yusheng266186-beep/grade-exams/commit/687b53014453d0749ef644730dbe5f6a828fa5cc) | 分离抽查设置，简化批阅流程和界面交互 |
 | [v3.2.8](https://github.com/yusheng266186-beep/grade-exams/commit/cc6866a6550648f4dca8fe2749d6f60e551ace4b) | 加入阅卷助手，首次开评须通过可续跑的实测试评 |
 | [v3.2.9](https://github.com/yusheng266186-beep/grade-exams/commit/2103da77672ad2afcafcc4cd83201b1e3706b7db) | 在对话中选择原卷、核对细则草稿，扩展桌面操作入口 |
-| **v3.5.0** | 多教师分区、跨机迁移、高分题自适应双评、单路恢复、晨间复核、用量账本、同组监控与本机控台 |
+| v3.5.0 | 多教师分区、跨机迁移、高分题自适应双评、单路恢复、晨间复核、用量账本、同组监控与本机控台 |
+| **v3.5.1** | 支持老师定分后调高比例补查，新增双 CLI 模型目录、免扣费刷新与按模型校验思考强度 |
 
 </details>
 
@@ -398,10 +402,10 @@ node grade.cjs "../jobs/q18" --validate
 
 ## 本地开发、测试矩阵与源码复现
 
-| 验证入口 | v3.5.0 覆盖范围 |
+| 验证入口 | v3.5.1 覆盖范围 |
 | --- | --- |
-| `npm test` | 根目录 24 组套件，覆盖核心阅卷、调度、合分与恢复逻辑 |
-| `npm test --prefix desktop` | Windows 115 项，macOS / Linux 116 项，覆盖材料、助手、试评、模拟提交、分区、迁移与控台 |
+| `npm test` | 根目录 25 组套件，覆盖阅卷、扩容补查、双 CLI 查询、合分与恢复逻辑 |
+| `npm test --prefix desktop` | 7 个测试文件，覆盖模型刷新、材料、助手、试评、模拟提交、分区、迁移与控台 |
 | [CI](.github/workflows/ci.yml) | Ubuntu、macOS、Windows × Node.js 20 / 24。两档运行语法检查和根测试，24 另跑桌面套件 |
 
 在仓库根目录用 Node.js 24（与桌面端内置版本一致）执行。安装依赖需要网络，离线测试使用合成答卷和模拟平台，无需真实账号。

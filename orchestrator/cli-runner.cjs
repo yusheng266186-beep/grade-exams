@@ -122,7 +122,7 @@ function resolveWindowsCmdJsTarget(cmdPath) {
   try {
     const content = fs.readFileSync(cmdPath, 'utf8');
     const dir = path.dirname(cmdPath);
-    const m = content.match(/"%dp0%\\([^"]+\.(?:cjs|mjs|js))"/i) || content.match(/"%~dp0\\([^"]+\.(?:cjs|mjs|js))"/i);
+    const m = content.match(/"%(?:dp0%|~dp0)\\([^"]+(?:\.(?:cjs|mjs|js)|\\bin\\codebuddy))"/i);
     if (m) {
       const target = path.resolve(dir, m[1].replace(/\\/g, path.sep));
       if (fs.existsSync(target)) return target;
@@ -131,13 +131,18 @@ function resolveWindowsCmdJsTarget(cmdPath) {
   return null;
 }
 
+function cliCommand(engine,bin,args) {
+  const wrapper=process.platform==='win32'&&/\.(?:cmd|bat)$/i.test(bin);
+  const script=process.env.JW_CLI_ROOT&&engine==='codebuddy'?bin:wrapper&&resolveWindowsCmdJsTarget(bin);
+  if(script)return {exe:process.execPath,args:[script,...args],shell:false};
+  return {exe:bin,args,shell:wrapper};
+}
+
 function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt, textOnly = false) {
-  let baseBin;
   let args;
   let stdinPrompt = null;
 
   if (engine === 'doubao') {
-    baseBin = 'doubao';
     args = [
       '-C', packetDir,
       '--model', modelCliId,
@@ -147,7 +152,6 @@ function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt, textO
       '-p', prompt,
     ];
   } else if (engine === 'codebuddy') {
-    baseBin = 'codebuddy';
     args = [
       '-p',
       '--model', modelCliId,
@@ -163,29 +167,18 @@ function buildCliLaunchSpec(engine, packetDir, modelCliId, effort, prompt, textO
     throw Error(`Unsupported engine: ${engine}`);
   }
 
-  const resolved = findBin(baseBin) || baseBin;
-  if (process.env.JW_CLI_ROOT && engine === 'codebuddy') {
-    args.unshift('--strict-mcp-config', '--setting-sources', 'user');
-    return { exe: process.execPath, args: [resolved, ...args], shell: false, stdinPrompt: null };
+  if(process.env.JW_CLI_ROOT){
+    if(engine==='codebuddy')args.unshift('--strict-mcp-config','--setting-sources','user');
+    else args[args.indexOf('--permission-mode')+1]=textOnly?'ask_always':'ask_risky';
   }
-  if (process.env.JW_CLI_ROOT && engine === 'doubao') {
-    args[args.indexOf('--permission-mode') + 1] = textOnly ? 'ask_always' : 'ask_risky';
-    return { exe: resolved, args: [...args.slice(0, -1), '-'], shell: false, stdinPrompt: prompt };
+  const spec=cliCommand(engine,findBin(engine)||engine,args);
+  // Avoid cmd.exe quoting of multiline prompts and use stdin for bundled Doubao.
+  if(spec.shell||process.env.JW_CLI_ROOT&&engine==='doubao'){
+    spec.args.pop();
+    if(engine==='doubao')spec.args.push('-');
+    stdinPrompt=prompt;
   }
-  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolved)) {
-    const jsTarget = resolveWindowsCmdJsTarget(resolved);
-    if (jsTarget) {
-      return { exe: process.execPath, args: [jsTarget, ...args], shell: false, stdinPrompt: null };
-    }
-    // Fallback for non-node .cmd wrappers: pass multiline prompt via stdin instead of cmd.exe argv.
-    if (engine === 'doubao') {
-      const altArgs = [...args.slice(0, -1), '-'];
-      return { exe: resolved, args: altArgs, shell: true, stdinPrompt: prompt };
-    }
-    const altArgs = args.slice(0, -1);
-    return { exe: resolved, args: altArgs, shell: true, stdinPrompt: prompt };
-  }
-  return { exe: resolved, args, shell: false, stdinPrompt };
+  return {...spec,stdinPrompt};
 }
 
 const {meter,serviceFailure}=require('./usage.cjs');
@@ -556,7 +549,7 @@ module.exports = {
   triggerGlobalBackoff,
   acquireSlot,
   releaseSlot,
-  buildCliLaunchSpec,
+  buildCliLaunchSpec, cliCommand, killProcessTree,
   isRateLimited, serviceFailure, drainUsage,
   runCliLane,
 };

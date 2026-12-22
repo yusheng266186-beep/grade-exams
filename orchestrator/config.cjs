@@ -4,45 +4,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const {BUILTIN_MODELS,resolveDynamicCliId}=require('./model-catalog.cjs');
 const DEFAULT_MODEL_DISPLAY = 'DeepSeek V4.1 Flash';
-const DEFAULT_EFFORT = 'max';
+const DEFAULT_EFFORT = 'high';
 
-const ENGINE_DEFAULTS = {
-  doubao: {
-    bin: 'doubao',
-    modelCliId: 'person-deepseek-v4-1-flash-261017',
-    engineLabel: 'doubao-cli',
-    modelMap: {
-      'DeepSeek V4.1 Flash': 'person-deepseek-v4-1-flash-261017',
-      'person-deepseek-v4-1-flash-261017': 'person-deepseek-v4-1-flash-261017',
-      'GLM 5.3 Flash': 'person-glm-5-3-flash-261111',
-      'person-glm-5-3-flash-261111': 'person-glm-5-3-flash-261111',
-      'GLM 5.4': 'person-glm-5-4',
-      'person-glm-5-4': 'person-glm-5-4',
-      'DeepSeek V4 Pro': 'person-deepseek-v4-pro-ga-260813',
-      'person-deepseek-v4-pro-ga-260813': 'person-deepseek-v4-pro-ga-260813',
-      'Qwen 4 Max': 'person-qwen4-max',
-      'person-qwen4-max': 'person-qwen4-max',
-    },
-  },
-  codebuddy: {
-    bin: 'codebuddy',
-    modelCliId: 'deepseek-v4.1-flash',
-    engineLabel: 'codebuddy-cli',
-    modelMap: {
-      'DeepSeek V4.1 Flash': 'deepseek-v4.1-flash',
-      'deepseek-v4.1-flash': 'deepseek-v4.1-flash',
-      'GLM 5.3 Flash': 'glm-5.3-flash',
-      'glm-5.3-flash': 'glm-5.3-flash',
-      'GLM 5.3 FlashX': 'glm-5.3-flashx',
-      'glm-5.3-flashx': 'glm-5.3-flashx',
-      'GLM 5.4': 'glm-5.4',
-      'glm-5.4': 'glm-5.4',
-      Hy4: 'hy4std',
-      hy4std: 'hy4std',
-    },
-  },
-};
+const ENGINE_DEFAULTS = Object.fromEntries(Object.entries(BUILTIN_MODELS).map(([bin,models])=>[bin,{
+  bin,modelCliId:models[0].cliId,engineLabel:bin+'-cli',
+  modelMap:Object.fromEntries(models.flatMap(({name,cliId})=>[[name,cliId],[cliId,cliId]]))
+}]));
 
 function ts() {
   const d = new Date();
@@ -109,8 +78,12 @@ function resolveEngine(requested) {
 }
 
 function resolveModelCliId(engine, modelDisplay, explicitCliId = null) {
+  const id=String(explicitCliId||modelDisplay).trim();
+  if(/^auto$/i.test(id)||engine==='doubao'&&id==='9'||engine==='codebuddy'&&id==='default-model')
+    throw Error('请选择明确的阅卷模型，不能使用 Auto。');
   if (explicitCliId && String(explicitCliId).trim()) return String(explicitCliId).trim();
-  const mapped = ENGINE_DEFAULTS[engine]?.modelMap?.[modelDisplay];
+  const map = ENGINE_DEFAULTS[engine]?.modelMap;
+  const mapped = map && Object.hasOwn(map,modelDisplay) ? map[modelDisplay] : resolveDynamicCliId(engine,modelDisplay);
   if (mapped) return mapped;
   throw Error(
     `模型 \`${modelDisplay}\` 未在 \`${engine}\` 的预置映射表中。为防止误用默认模型并写入错误台账，请显式传入 \`--model-cli-id <真实CLI模型ID>\`。`

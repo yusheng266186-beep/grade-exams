@@ -56,6 +56,17 @@ function draft(dir, info) {
   return buildPolicy(dir, info, file, job);
 }
 
+// The original sampling percentage is part of the formal policy ID. Early
+// receipts recorded it only in the rule text. Audits use the requested rate.
+function formalAuditRate(dir,scope,fallback){
+  if(!/^[a-f0-9]{64}$/.test(scope))throw Error('请先核对当前题目。');
+  const file=path.join(dir,scope+'-approval.json');
+  if(!fs.existsSync(file))return fallback;
+  const prior=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+  const legacyRate=prior?.rules?.match(/抽查比例\s*(\d+)%/)?.[1];
+  return prior?.formalRate??prior?.auditRate??(legacyRate?Number(legacyRate)/100:fallback);
+}
+
 // Only active, verified batches can pin a question to its original scale.
 function resolveRuleScale(dir, {scope,binding}, maxScore) {
   if (!scoring.highScale(maxScore) || ![scope,binding].every(id=>/^[a-f0-9]{64}$/.test(id))) return maxScore;
@@ -179,4 +190,4 @@ async function confirm(dir, info, input) {
   return true;
 }
 
-module.exports = { hash, identity, load, approved, confirm, draft, sameRubric, resolveRuleScale };
+module.exports = { hash, identity, load, approved, confirm, draft, sameRubric, resolveRuleScale, formalAuditRate };

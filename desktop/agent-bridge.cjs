@@ -2,7 +2,7 @@
 // Local, opt-in NDJSON transport. Never expose Electron, IPC, or arbitrary page operations.
 const fs=require('node:fs'),net=require('node:net'),path=require('node:path');
 const {once}=require('node:events');
-const calls=new Set(['init','list','get','create','save','review','start','stop','capture','history','image','fetchImage',
+const calls=new Set(['init','refreshModels','list','get','create','save','review','start','stop','capture','history','image','fetchImage',
   'cloudList','pickTask','openCloud','online','answer','assist','cancelAssist','peerStats','codebuddyStatus','switchCodebuddy','cloudProfiles','switchCloudProfile']);
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const isWindows=process.platform==='win32';
@@ -27,6 +27,7 @@ async function dispatch({version,cloud,call,status},op,body={}){
     case 'call':{
       const {op:name,args={}}=body;
       if(!calls.has(name)||!object(args))throw Error('不允许此业务操作或参数。');
+      if(name==='refreshModels'&&Object.keys(args).some(k=>k!=='engine'||!['doubao','codebuddy'].includes(args.engine)))throw Error('只能指定豆包或 CodeBuddy。');
       if(['codebuddyStatus','cloudProfiles'].includes(name)&&Object.keys(args).length)throw Error('账号查询无需参数。');
       if(name==='switchCodebuddy'||name==='switchCloudProfile'){
         if(Object.keys(args).length!==1||typeof args.profileId!=='string'||!args.profileId)throw Error('只能选择已保存的账号。');

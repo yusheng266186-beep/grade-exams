@@ -17,6 +17,14 @@ async function accountUI(page){
     window.requests=[];
     window.desk={listen:fn=>{window.emit=fn;},call:async(op,b={})=>{
       requests.push([op,b.profileId,b.token]);
+      if(op==='refreshModels'){
+        const items=[{name:'视觉模型',cliId:'vision',efforts:['xhigh','max'],credits:0.11}];
+        const updatedAt=Date.now();
+        const data={models:{...models,codebuddy:items.map(m=>m.name)},modelCatalog:{codebuddy:{models:items,updatedAt,source:'live'}}};
+        await new Promise(resolve=>setTimeout(resolve,80));
+        window.emit({type:'modelsUpdated',data});
+        return {value:{...data,results:[{ok:true,engine:'codebuddy',count:1,updatedAt}]}};
+      }
       if(op==='save')Object.assign(x,{settings:b.settings,job:b.job});
       if(op==='autoSwitch')panel.autoSwitch=b.enabled;
       if(op==='resident')panel.resident=b.enabled;
@@ -47,6 +55,51 @@ async function accountUI(page){
     assert.deepEqual(await page.evaluate(()=>requests.find(([k])=>k==='resumeAccount')),['resumeAccount','backup','manual']);
     await page.evaluate(()=>emit({type:'finished',data:{ok:false,id:'job',mode:'full',error:'停止'}}));
     await wait('!state.active');
+    const notices=await page.evaluate(()=>{
+      const x=d(),old={...x};
+      x.hasTeacher=true;
+      x.audit={total:x.count,...scoring.auditOptions({...C(),rate:25})};
+      const check=c=>{try{return auditNotice({...C(),...c});}catch(e){return e.message;}};
+      const results=[check({rate:100}),check({rate:20}),check({rate:100,auditRule:{merge:'high',sentinel:'third'}})];
+      state.d=old;
+      return results;
+    });
+    assert.match(notices[0],/仅补查新增答卷/);
+    for(const error of notices.slice(1))assert.match(error,/不能修改给分规则或调低比例/);
+    await click('refreshModels:current');
+    await wait(()=>env.modelCatalog?.codebuddy.source==='live');
+    assert.equal(await page.evaluate(()=>C().model),'GLM 5.4');
+    assert.match(await page.locator('[data-bind="settings.model"] option:checked').textContent(),/历史配置/);
+    assert.match(await page.locator('[data-bind="settings.model"]').textContent(),/视觉模型 · x0.11 积分/);
+    assert.match(await page.locator('#toast').innerText(),/1 个模型，更新于/);
+    await click('modelHelp');
+    assert.match(await page.locator('#modal').innerText(),/xhigh \/ max/);
+    await click('close');
+    await click('settings');
+    await page.locator('.service-list summary').click();
+    await page.locator('#modal [data-cmd="refreshModels:all"]').click();
+    await wait(()=>!refreshingModels);
+    assert.match(await page.locator('#serviceModels').innerText(),/视觉模型 · x0.11 积分/);
+    assert.equal(await page.evaluate(()=>requests.filter(([op])=>op==='refreshModels').length),2);
+    await page.locator('.service-list summary').click();
+    await click('close');
+    await page.evaluate(()=>{
+      window.oldJob=d();
+      state.d={...oldJob,kind:'istudyway',binding:'bound',checked:0,settings:{...C(),model:'视觉模型',effort:'max'}};
+      materials.action('open');
+    });
+    const picker=page.locator('[data-choose="model"]');
+    assert.equal(await picker.inputValue(),'视觉模型');
+    const input=page.locator('[data-text]').first();
+    await input.fill('未保存材料');
+    await page.evaluate(()=>{
+      const item={name:'视觉模型',cliId:'vision',efforts:['max'],credits:0};
+      return emit({type:'modelsUpdated',data:{models:env.models,modelCatalog:{codebuddy:{models:[item]}}}});
+    });
+    assert.match(await picker.textContent(),/x0.00 积分/);
+    assert.equal(await input.inputValue(),'未保存材料');
+    assert.deepEqual(await page.locator('[data-choose="effort"] option').evaluateAll(opts=>opts.map(o=>o.value)),['','max']);
+    await page.evaluate(()=>{materials.reset();state.d=oldJob;});
     await click('settings');
     await page.locator('[data-cmd="acct:auto"]').check();
     await wait('env.autoSwitch===true');

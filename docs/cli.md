@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [桌面端操作说明](../desktop/README.md)
 
-根包版本保留 3.0.0，本文命令以当前源码为准。命令行与桌面端共用持续更新的引擎。桌面版 v3.5.0 支持多教师独立登录分区及 macOS、Windows 间的 [.autograde.zip 迁移](../desktop/README.md#跨电脑备份与接续)。导入后切回原教师、关联原题并核对提交。半程可在桌面端逐卷核定本机正式成绩，外部手批卷在平台处理。
+根包版本保留 3.0.0，本文命令以当前源码为准。命令行与桌面端共用持续更新的引擎。桌面版 v3.5.1 支持多教师独立登录分区及 macOS、Windows 间的 [.autograde.zip 迁移](../desktop/README.md#跨电脑备份与接续)。导入后切回原教师、关联原题并核对提交。半程可在桌面端逐卷核定本机正式成绩，外部手批卷在平台处理。
 
 校准摘要和抽查记录中的图片路径以作业目录为基准，统一使用 `/`。CLI 目录请完整保留 `job.json`、`records/`、`calibration/` 和本地答卷目录 `papers/`。
 
@@ -21,7 +21,7 @@
 
 ## 核心特性一览
 
-- **纯 Node.js 零外部依赖**　`engine/` 的 15 个模块与 `orchestrator/` 的 10 个模块合计 25 个核心模块，使用 Node.js ≥ 20 标准库。旧版 Windows 便携包见 v3.0.0 发布页。
+- **纯 Node.js 零外部依赖**　`engine/` 的 15 个模块与 `orchestrator/` 的 12 个模块合计 27 个核心模块，使用 Node.js ≥ 20 标准库。旧版 Windows 便携包见 v3.0.0 发布页。
 - **跨浏览器静默专窗（绝不抢占焦点）**：自动发现本机 Chromium 系浏览器（macOS: Edge / Chrome / Brave / Arc / Chromium；Windows: Edge / Chrome / Brave），以隔离配置启动 CDP 调试专窗；登录后全程后台静默交互，彻底消除反复弹窗打断桌面工作。
 - **严格单主引擎 + 按题型模型/档位选型**：单次任务严守单一主力执行端，绝不混跑双 CLI 或擅自换模型/`Auto`；细则确认哈希与分片缓存同时绑定 `policy.id + model + effort`，杜绝跨模型串用；预置多款原生多模态模型映射，并按题型复杂度在 `high / xhigh / max` 间精准匹配。
 - **高吞吐防风控并发调度**：
@@ -84,8 +84,10 @@ grade-exams/
 │   ├── pilot.cjs                     # 试评、比较配置、正式开评前核对
 │   ├── runner.cjs                    # 正式阅卷、限时、已完成评分缓存与提交核对
 │   └── post-actions.cjs              # 细则变更回评（M）与教师人工裁定改分（T）
-├── orchestrator/                     # 调度编排层（10 个独立模块）
+├── orchestrator/                     # 调度编排层（12 个独立模块）
 │   ├── config.cjs                    # 默认参数、原生多模态模型 ID 映射与跨平台 CLI 发现
+│   ├── model-presets.js              # CLI 与桌面共用的内置目录与高档位白名单
+│   ├── model-catalog.cjs             # 模型查询、过滤与分站点缓存
 │   ├── synthetic.cjs                 # 零依赖纯 Node 合成 PNG 生成器（零学生数据探测）
 │   ├── prompt-and-validate.cjs       # 逐符号防脑补提示词、JSON 提取与强类型校验
 │   ├── cli-runner.cjs                # 无锁优先级并发池、710022004/429 退避、读图 realpath 审计
@@ -96,7 +98,7 @@ grade-exams/
 │   ├── diagnostics.cjs               # check-env 高清看图预检与 probe-concurrency 温和并发探测
 │   └── session.cjs                   # exchange 分发、deadlineMs 动态裁剪、空闲槽对冲与进程托管
 └── test/
-    └── run-tests.cjs                 # 零依赖 24 组全模块自动化单元测试套件
+    └── run-tests.cjs                 # 零依赖 25 组全模块自动化单元测试套件
 ```
 
 ---
@@ -120,7 +122,7 @@ grade-exams/
 git clone https://github.com/yusheng266186-beep/grade-exams.git
 cd grade-exams
 
-# 运行全量 24 组单元测试（零第三方依赖，无需 npm install）
+# 运行全量 25 组单元测试（零第三方依赖，无需 npm install）
 npm test
 ```
 
@@ -133,6 +135,20 @@ npm test
 > - 若两款 CLI 均未安装，仍可按文末「无 CLI 降级规程」由宿主 Agent 派发子代理直接接手 `grade.cjs`。
 
 ---
+
+## 查询当前可用模型
+
+```sh
+node commander.cjs --mode list-models --engine auto
+node commander.cjs --mode list-models --engine doubao
+node commander.cjs --mode list-models --engine codebuddy
+```
+
+查询输出显示名、真实 CLI ID、支持的思考档位和积分倍率。未提供倍率时显示「—」。在此模式下 `auto` 会分别查询两种服务，一方失败仍显示另一方的结果。阅卷时仍只用一个主引擎。
+
+豆包执行 `doubao model list --json`。CodeBuddy 通过 ACP 依次发送 `initialize` 和 `session/new`，读到模型清单就结束进程。单个服务超时为 15 秒。查询不发送提示词或答卷，不扣费，不计入用量账本。未登录或鉴权失败时请检查账号和站点。
+
+独立命令行可把环境变量 `JW_MODEL_CATALOG` 设为本机可写的目录缓存文件路径。查询成功后更新该文件，后续命令可用新模型显示名或 CLI ID。未设置时仅打印。CodeBuddy 按服务站点隔离，失败不清空缓存。桌面端在登录或切换账号后自动刷新，也可点「刷新模型」。
 
 ## 端到端 6 阶段工作流与命令速查
 
@@ -217,27 +233,27 @@ node commander.cjs --mode audit-all --job-dir "../jobs/q18" --engine auto \
 node commander.cjs --mode verify --job-dir "../jobs/q18"
 ```
 
+同一批已阅卷已有老师定分时，先用 `verify` 查回待核记录。保留原评分服务、模型、档位和给分规则，仅将上述 `--audit-rate 0.25` 改为 `--audit-rate 1` 即可补查至 100%。旧 JSON 和 Markdown 报告会归档，已完成的抽查和已核对定分原样保留，不领新卷、不改正式成绩。已有定分时不能调低比例或更换抽查给分规则。
+
 ---
 
 ## 按题型推荐模型与思考程度
 
-阅卷同时依赖 **原生多模态手写识图 + 逻辑步进验算 + 批量吞吐速度**。请遵循以下底线：
-- **严禁使用** `Auto`、非多模态纯文本模型、超轻量快模型（如 `豆包 2.1 Lite` / `hy4flash-free`）；
-- **不要将思考档位降到 `low` / `medium`**（极易凭轮廓脑补放过漏负号、漏系数或条件写错）；
-- 下表所有预置模型均已在 [`orchestrator/config.cjs`](../orchestrator/config.cjs) 维护 CLI 映射，直接传 `--model "<名称>"` 即可；若使用表外模型，须显式加 `--model-cli-id <真实CLI模型ID>`。
+- [内置目录](../orchestrator/model-presets.js) 收录豆包 20 款、CodeBuddy 17 款，并兼容 CodeBuddy 的 `glm-5.4` 与 `glm-5.3-flashx`。Hy4 对应 `hy4std`，Hy4 (免费) 对应 `hy4free`。可用 `--model "<名称>"` 指定。内置和缓存都未收录的模型须显式给出 `--model-cli-id`。
+- 默认推荐 DeepSeek V4.1 Flash。只允许 `high`、`xhigh`、`max`，按此顺序优先选首个支持的档位。列表过滤 Auto、明确不支持图片的模型和明确无可用高档的模型。未返回档位时按 `high` 处理。新模型请先用 10 份样卷检查识图与步骤分。
 
 | 题型 / 科目特征 | 推荐原生多模态模型 | 豆包 CLI 推荐档位 | CodeBuddy CLI 推荐档位 | 选型依据 |
 |---|---|---|---|---|
 | **高难理科压轴题**（数学解析几何/导数/证明、物理多过程、一题多解） | **`DeepSeek V4.1 Flash`**（默认首选） | **`max`**（防超时可选 **`xhigh`**） | **`max`** | 核对逐步验算与分类讨论，用试评检查长卷耗时 |
 | **常规解答题 / 中档计算 / 简答题 / 文科论述** | **`DeepSeek V4.1 Flash`** | **`high`**（甜点档） | **`high`**（甜点档） | 在本题上比较用时和分歧后决定，不预设固定的速度提升。 |
-| **重视觉辨识题**（字迹潦草、大面积涂改、读图题、化学结构式） | **`DeepSeek V4.1 Flash`** 或 **`GLM 5.3 Flash`** / **`GLM 5.3 FlashX`**（CodeBuddy） | **`high`** / **`max`** | **`high`** / **`max`** | `GLM 5.3 Flash` 侧重原生视觉细节，建议在 `--mode trial` 中与默认模型对比择优 |
-| **竞赛级 / 极少数极难压轴精评** | 豆包：**`DeepSeek V4 Pro`** / **`GLM 5.4`** / **`Qwen 4 Max`**<br>CodeBuddy：**`GLM 5.4`** / **`Hy4`** | `high` / `xhigh` / `max` | `high` / `max`（`Hy4` 固定 `high`） | 积分倍率高 3–6 倍、延迟更长，不适合大批量日常正批，仅按需用于小批量精评或争议复核 |
+| **重视觉辨识题**（字迹潦草、大面积涂改、读图题、化学结构式） | **`DeepSeek V4.1 Flash`** 或 **`GLM 5.3 Flash`** / **`GLM 5.3 FlashX`**（CodeBuddy 历史配置） | **`high`** / **`max`** | **`high`** / **`max`** | `GLM 5.3 Flash` 侧重原生视觉细节，建议在 `--mode trial` 中与默认模型对比择优 |
+| **复杂证明或争议复核** | DeepSeek V4 Pro | `high` / `xhigh` / `max` | `high` / `xhigh` | 用同一组样卷比较步骤分、耗时和积分。豆包的 Qwen 4 Max 支持 `high` / `xhigh`，GLM 5.4 支持 `high` / `max`。 |
 
 ---
 
 ## 用量记录和换号
 
-独立运行 `commander.cjs` 时，账本保存在作业目录下的 `records/cli-usage.json`，与桌面应用的账本分开。外部环境提供的 CodeBuddy 密钥统一标为 `env`。每次真实启动和已上报的模型调用分开计数。积分优先使用每轮最终快照，缺失时保留完整性标记，不会把美元或 Token 折算成余额。仅切换同站点的认证方式，不会改变评分标准。更换网关后正式评分前须重新试评。
+独立运行 `commander.cjs` 时，账本保存在作业目录下的 `records/cli-usage.json`，与桌面应用的账本分开。外部环境提供的 CodeBuddy 密钥统一标为 `env`。评分与测试的启动次数和模型调用次数分开统计。积分优先使用每轮最终快照，缺失时保留完整性标记，不会把美元或 Token 折算成余额。仅切换同站点的认证方式，不会改变评分标准。更换网关后正式评分前须重新试评。
 
 ## 并发、重试与限时
 
@@ -275,7 +291,7 @@ node grade.cjs "../jobs/q18" --model "DeepSeek V4.1 Flash" --effort "max" --tria
 ## 开发测试与排障
 
 ```bash
-# 静态语法检查 + 根目录 24 组测试
+# 静态语法检查 + 根目录 25 组测试
 npm run check && npm test
 ```
 

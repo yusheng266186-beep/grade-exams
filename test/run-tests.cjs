@@ -293,7 +293,8 @@ async function runAll() {
     assert.equal(cfgMod.resolveModelCliId('codebuddy', 'GLM 5.3 FlashX'), 'glm-5.3-flashx');
     assert.equal(cfgMod.resolveModelCliId('codebuddy', 'Hy4'), 'hy4std');
     assert.equal(cfgMod.resolveModelCliId('codebuddy', 'CustomModel', 'custom-id'), 'custom-id');
-    assert.throws(() => cfgMod.resolveModelCliId('codebuddy', 'DeepSeek V4 Pro'), /--model-cli-id/);
+    assert.equal(cfgMod.resolveModelCliId('codebuddy', 'DeepSeek V4 Pro'), 'deepseek-v4-pro');
+    assert.throws(() => cfgMod.resolveModelCliId('codebuddy', 'CustomModel'), /--model-cli-id/);
     assert.ok(cfgMod.resolveNodeBin(root));
     console.log('PASS [orchestrator/config]: preset model maps & unmapped rejection');
 
@@ -678,7 +679,8 @@ async function runAll() {
     await require('./wo10.cjs')(tmp);
     console.log('PASS [WO-10] adaptive gaps, historical ratings, cache isolation and historical policies');
     await require('./wo11.cjs')(tmp);
-    console.log('\nALL 24 TEST SUITES PASSED!');
+    await require('./wo14.cjs')(tmp);
+    console.log('\nALL 25 TEST SUITES PASSED!');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

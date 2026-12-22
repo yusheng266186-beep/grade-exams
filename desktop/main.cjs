@@ -12,8 +12,10 @@ const archive=require('./archive.cjs');
 const isMac=process.platform==='darwin';
 const rt=app.isPackaged?path.join(process.resourcesPath,'runtime'):process.env.JW_CLI_ROOT||path.resolve(__dirname,'build/.cache/darwin-arm64');
 const node=path.join(rt,isMac?'bin/node':'node.exe');
+const catalogFile=()=>app.getPath?path.join(app.getPath('userData'),'model-catalog.json'):undefined;
 function env(){
   const e={...require('../orchestrator/cli-context.cjs').cleanEnv(process.env),JW_CLI_ROOT:rt,DISABLE_AUTOUPDATER:'1',CODEBUDDY_DISABLE_AUTOUPDATE:'1'};
+  if(app.getPath)e.JW_MODEL_CATALOG=catalogFile();
   for(const k of Object.keys(e)) if(/^(path|node_options|node_path|electron_run_as_node|node_channel_fd)$/i.test(k))delete e[k];
   return {...e,PATH:path.dirname(node)+path.delimiter+(process.env.PATH||process.env.Path||'')};
 }
@@ -21,7 +23,7 @@ let main,root,active,login,lastFinished=null,inDialog=false,quitting=false,chang
 let accounts,usage,tray,resident=false,resume;
 const {sanitize,redact}=require('../orchestrator/diagnostic-logs.cjs');
 const safe=value=>sanitize(value,accounts.mask);
-const snapshot=dir=>ws.snapshot(dir,accounts.view().serviceRoute);
+const snapshot=dir=>ws.snapshot(dir,accounts.view().serviceRoute,catalogFile());
 function panel(jobId){
   const account=accounts.view();
   return {account,autoSwitch:ws.autoSwitchPreference(app.getPath('userData')),usage:usage.view(jobId,account.profiles),resident};
@@ -80,7 +82,7 @@ async function chatRequest(dir,b){
   }
   const assistant=require('./assistant.cjs');
   const data={question:b.question,history:b.history,sources:b.sources,authorizePages:b.authorizePages,context:assistant.context(x,b.include===true),
-    engine:b.engine,model:b.model,effort:b.effort};
+    engine:b.engine,model:b.model,effort:b.effort,catalogRoute:accounts.view().serviceRoute};
   assistant.checkPeerText(x,data);
   const cli=accounts.context(data.engine);
   const proc=launch('assistant.cjs',[],app.getPath('temp'));
@@ -177,7 +179,59 @@ function auth(engine,terminal=false,switching=false){
   });
   proc.on('error',e=>send('notice',e.message));
   proc.stderr.on('data',()=>{});
-  proc.on('close',code=>{proc.cleanup();if(proc===login){login=null;send('authEnd',code);}});
+  proc.on('close',code=>{proc.cleanup();if(proc===login){login=null;send('authEnd',code);if(code===0)backgroundRefresh(engine);}});
+}
+const catalogPayload=()=>ws.catalogPayload(catalogFile(),accounts.view().serviceRoute);
+const refreshing=new Map();
+function queryModels(engine,cli){
+  // In particular, do not attach watchUsage to this read-only worker.
+  const proc=launch('worker.cjs',[],app.getPath('temp'));
+  proc.stdout.resume();proc.stderr.resume();
+  return new Promise((resolve,reject)=>{
+    let result;
+    proc.on('message',msg=>{if(msg.type==='result')result=msg.data;});
+    proc.once('error',()=>reject(Error('无法启动模型查询。')));
+    proc.once('close',()=>result?.ok?resolve(safe(result.models)):reject(Error(result?.error||'模型查询未完成，请重试。')));
+    proc.send({type:'listModels',engine,cli});
+  });
+}
+async function refreshEngine(engine){
+  const cli=accounts.context(engine);
+  const key=JSON.stringify([engine,cli.profileId,cli.serviceRoute,cli.switchedAt]);
+  if(refreshing.has(key))return refreshing.get(key);
+  const task=queryModels(engine,cli).then(models=>{
+    if(engine==='codebuddy'){
+      const current=accounts.view();
+      ws.ensure(current.active?.profileId===cli.profileId&&current.switchedAt===cli.switchedAt&&current.serviceRoute===cli.serviceRoute,
+        '账号已切换，请刷新当前账号的模型。');
+    }
+    const entry=require('../orchestrator/model-catalog.cjs').writeCatalogCache(catalogFile(),engine,models,cli.serviceRoute);
+    return {engine,ok:true,count:entry.models.length,updatedAt:entry.updatedAt};
+  }).finally(()=>refreshing.delete(key));
+  refreshing.set(key,task);
+  return task;
+}
+async function refreshModels(args){
+  ws.ensure(args&&typeof args==='object'&&!Array.isArray(args)&&
+    Object.keys(args).every(k=>k==='engine'&&['doubao','codebuddy'].includes(args.engine)),'模型刷新参数无效。');
+  const results=await Promise.all((args.engine?[args.engine]:['doubao','codebuddy']).map(async engine=>{
+    try{return await refreshEngine(engine);}
+    catch(e){return {engine,ok:false,error:e.message};}
+  }));
+  const payload=catalogPayload();
+  if(results.some(r=>r.ok))send('modelsUpdated',payload);
+  return {...payload,results};
+}
+function backgroundRefresh(engine){
+  refreshModels({engine}).catch(()=>{});
+}
+async function changeAccount(action,data,validate){
+  const before=accounts.view();
+  const after=await accounts.change(action,data,validate);
+  if(action==='switch'||before.switchedAt!==after.switchedAt||before.serviceRoute!==after.serviceRoute){
+    if(before.serviceRoute!==after.serviceRoute)send('modelsUpdated',catalogPayload());
+    backgroundRefresh('codebuddy');
+  }
 }
 async function testProfile(profileId,jobId){
   const cli=accounts.context('codebuddy',profileId);
@@ -227,7 +281,7 @@ async function resumeWith(dir,stop,profileId,tried,task){
       progressStamp(ws.metaFor(dir),checkpoint)===stop.stamp,'进度或设置已变，请先核对再继续。');
   }
   validate();
-  await accounts.change('switch',{profileId},validate);
+  await changeAccount('switch',{profileId},validate);
   if(paper)await paper.verify();
   validate();
   if(task)active=null;
@@ -241,7 +295,7 @@ function run(dir,mode,ok,review,proposal,paper,tried=new Set(),expectedProgress)
   else ws.writable(data);
   if(rating.includes(mode)||['check','probe'].includes(mode)){
     ws.ensure(ok===true&&review===approval(data,mode,proposal),'当前任务或细则已变，请重新核对后确认。');
-    ws.validateOptions(data.settings,data.kind!=='demo');
+    ws.validateOptions(data.settings,data.kind!=='demo',accounts.view().serviceRoute,catalogFile());
   }
   const engine=data.settings.engine;
   const cli=data.kind!=='demo'&&['trial','full','once','revision','audit','check','probe'].includes(mode)?accounts.context(engine):undefined;
@@ -407,7 +461,8 @@ async function call(op,b){
     case 'codebuddyStatus':return accounts.status(usage);
     case 'accounts':return panel(b.id);
     case 'official':return shell.openExternal(b.engine==='codebuddy'?'https://www.codebuddy.cn/docs/ide/Account/usage':'https://www.doubao.com/');
-    case 'init':return {version,...panel(),fullscreen:main.isFullScreen(),models:ws.models,list:list(),platform:process.platform,
+    case 'refreshModels':return refreshModels(b);
+    case 'init':return {version,...panel(),fullscreen:main.isFullScreen(),...catalogPayload(),list:list(),platform:process.platform,
       active:activeStatus(),
       components:{node:fs.existsSync(node),codebuddy:fs.existsSync(path.join(rt,'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy')),doubao:fs.existsSync(path.join(rt,'doubao',isMac?'doubao':'doubao.exe'))}};
     case 'list':return list();
@@ -501,14 +556,14 @@ async function call(op,b){
       case 'autoSwitch':return ws.autoSwitchPreference(app.getPath('userData'),b.enabled);
       case 'switchCodebuddy':
         ws.ensure(!businessBusy()&&Object.keys(b).length===1&&typeof b.profileId==='string','请结束当前操作后选择已保存的账号。');
-        await accounts.change('switch',{profileId:b.profileId});
+        await changeAccount('switch',{profileId:b.profileId});
         send('usageChanged');
         return accounts.status(usage);
       case 'accountChange':case 'resumeAccount':case 'testProfile':{
         ws.ensure(!login&&!chat&&!preparation,'请等当前登录或模型请求结束。');
         if(op==='testProfile')return await testProfile(b.profileId,b.id);
         if(op==='accountChange'){
-          await accounts.change(b.action,b);
+          await changeAccount(b.action,b);
           return panel(b.id);
         }
         ws.ensure(resume&&resume.id===b.id&&resume.token===b.token,'请重新确认续批范围。');
@@ -521,8 +576,8 @@ async function call(op,b){
       case 'generateRubric':{
         const data=ws.metaFor(dir);
         ws.ensure(data.kind==='istudyway'&&data.binding&&data.binding===b.binding&&b.allowed===true,'请关联本题并确认使用所选材料。');
-        const snapshot=ws.snapshot(dir,accounts.view().serviceRoute);
-        ws.ensure(!snapshot.rows.length&&!snapshot.pendingCount&&!snapshot.audit&&!snapshot.revision,'已有正式批阅记录，请在原细则中使用变更回评。');
+        const current=snapshot(dir);
+        ws.ensure(!current.rows.length&&!current.pendingCount&&!current.audit&&!current.revision,'已有正式批阅记录，请在原细则中使用变更回评。');
         const stamp=fingerprint(data);
         const result=await prepareMaterials('generate',{dir,stamp,input:b.input});
         ws.ensure(fingerprint(ws.metaFor(dir))===stamp,'作业已更改，请重新生成。');

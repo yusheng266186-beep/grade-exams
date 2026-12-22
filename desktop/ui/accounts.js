@@ -130,7 +130,7 @@ const accountsUI=(()=>{
     const t=data.interruption,cb=t.engine==='codebuddy',other=cb?'doubao':'codebuddy';
     const otherStats=cb?env.usage?.doubao:env.usage?.codebuddy?.[active()];
     const list=cb&&!env.account.locked?profiles().filter(p=>p.id!==t.profileId):[];
-    const next=advice.selection(C(),'engine',other,env.models);
+    const next=advice.selection(C(),'engine',other,env.models,env.modelCatalog);
     const changed=d().checked&&(next.model!==C().model||next.effort!==C().effort);
     const available=env.components[other]&&!(other==='codebuddy'&&env.account.locked)&&!t.pending&&!d().revision;
     const pending=t.pending?'有 '+t.pending+' 份待查回，请先核对提交。':
@@ -173,7 +173,7 @@ const accountsUI=(()=>{
         Object.assign(env,result);close();await go('run');render();return;
       }
       case 'other':{
-        const next=advice.selection(C(),'engine',id,env.models);
+        const next=advice.selection(C(),'engine',id,env.models,env.modelCatalog);
         Object.assign(C(),next);dirty();await save(true);close();await go('run');render();
         if(originalService())return toast('此服务不支持原评分条件，请核对模型和强度，再按新标准重评。');
         return ask(paused.interruption.nextMode==='audit'?'audit':'trial');

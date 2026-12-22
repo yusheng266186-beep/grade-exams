@@ -352,12 +352,15 @@ test('The on-screen plan explains full batches, partial groups and idle capacity
 });
 test('Every desktop model has guidance and the displayed effort choices match the worker',()=>{
   const pages=JSON.stringify(require('../ui/guide.js'));
+  assert.match(pages,/刷新模型/);
+  assert.equal(ws.models.doubao.length,20);
+  assert.equal(ws.models.codebuddy.length,19);
   for(const [engine,list] of Object.entries(ws.models)){
     const next=advice.selection({},'engine',engine,ws.models);
     assert.equal(next.effort,'high');
     assert.equal(next.model,advice.recommended);
     for(const model of list){
-      assert.ok(advice.modelNotes[model]&&pages.includes(model));
+      assert.ok(advice.modelNotes[model],model);
       for(const effort of advice.efforts(engine,model))ws.validateOptions({...cfg,engine,model,effort});
     }
   }
@@ -1158,22 +1161,28 @@ if(process.env.GRADE_TEST_WITH_PAGE)test('WO-08 manual recovery, custom gateway 
 test('WO-08 assistant, rubric creation and connection test meter only their own isolated CLI requests',async t=>{
   const s=await session(t);
   const root=path.dirname(s.dir),secret='private-example-fixture';
+  const catalog=path.join(root,'model-catalog.json'),serviceRoute='test-site';
+  const settings={...cfg,model:'视觉测试',effort:'xhigh'};
+  require('../../orchestrator/model-catalog.cjs').writeCatalogCache(catalog,'codebuddy',
+    [{name:settings.model,cliId:'vision-test',efforts:['xhigh']}],serviceRoute);
+  ws.saveJob(s.dir,ws.metaFor(s.dir).job,settings,true);
   fs.writeFileSync(s.fixture,[
     "const key=process.env.CODEBUDDY_API_KEY;",
     "if(!key||process.env.CODEBUDDY_AUTH_TOKEN||process.env.CODEBUDDY_BASE_URL!=='https://example.org/chat'||process.argv.join(' ').includes(key))process.exit(1);",
+    "if(!process.argv.includes('vision-test')&&!process.argv.includes('deepseek-v4.1-flash'))process.exit(1);",
     "const result={reply:'已查看 '+key,action:'none',question:'18',maxScore:10,prompt:'测试题干',answer:'参考答案',criteria:[{key:'过程',points:10,rule:'说明过程'}]};",
     "console.log(JSON.stringify({type:'result',session_id:'test',result:JSON.stringify(result),_meta:{'codebuddy.ai/sessionCost':{total:{modelCalls:1,credits:2,hasCredits:true}}}}));"
   ].join('\n'));
   const {fingerprint}=require('../rubric-agent.cjs');
   const input={mode:'draft',question:{text:'原题',images:[]},answer:{text:'参考答案',images:[]}};
-  const cli={authMode:'api',profileId:'test',env:{CODEBUDDY_API_KEY:secret,CODEBUDDY_BASE_URL:'https://example.org/chat',CODEBUDDY_CONFIG_DIR:root}};
+  const cli={serviceRoute,authMode:'api',profileId:'test',env:{CODEBUDDY_API_KEY:secret,CODEBUDDY_BASE_URL:'https://example.org/chat',CODEBUDDY_CONFIG_DIR:root}};
   for(const [name,type,data] of [
-    ['assistant','ask',{...cfg,question:'如何评分？'}],
+    ['assistant','ask',{...settings,question:'如何评分？'}],
     ['rubric-agent','generate',{dir:s.dir,stamp:fingerprint(ws.metaFor(s.dir)),input}],
     ['worker','testProfile',{}]
   ]){
     const child=fork(path.join(__dirname,'..',name+'.cjs'),[],{cwd:root,execArgv:[],env:{...process.env,
-      JW_CLI_ROOT:root,CODEBUDDY_AUTH_TOKEN:'dirty'},silent:true,timeout:10000});
+      JW_CLI_ROOT:root,JW_MODEL_CATALOG:catalog,CODEBUDDY_AUTH_TOKEN:'dirty'},silent:true,timeout:10000});
     const messages=[];
     let log='';
     for(const stream of [child.stdout,child.stderr])stream.on('data',x=>{log+=x;});
@@ -1390,4 +1399,88 @@ test('WO-11 serialized platform lease and correction guards fail before a write'
   s.http.request=async req=>({...await request(req),markingImageUrl:'annotation'});
   assert.match((await call('correct',args)).error,/批注/);
   assert.ok(!s.events.includes('saveRepeatResult'));
+});
+
+test('WO-14 verified direct correction survives 25% to 100% without regrading, submitting or claiming',async t=>{
+  const s=await scriptedRatings(t,[],{limit:'all',rate:25});
+  await s.run('full');
+  const {scope,settings,job}=ws.snapshot(s.dir);
+  const base=path.join(s.dir,'records',scope);
+  const before=ws.json(base+'-audit.json');
+  assert.equal(before.rows.length,2);
+  const old=before.rows[0];
+  await s.run('teacher',undefined,{paperId:old.id,score:2,phrase:'核定 10 → 2'});
+  const formal=fs.readFileSync(base+'.json','utf8');
+  const change=patch=>ws.saveJob(s.dir,job,{...settings,...patch},true);
+  s.events.length=0;
+  for(const patch of [{rate:10},{rate:100,auditRule:{merge:'high',sentinel:'third'}}]){
+    change(patch);
+    await assert.rejects(s.run('audit'),/仅允许保持原抽查给分规则/);
+    assert.deepEqual(ws.json(base+'-audit.json'),before);
+  }
+  change({rate:100});
+  await s.run('audit');
+  const after=ws.json(base+'-audit.json'),row=after.rows.find(x=>x.id===old.id);
+  assert.equal(after.reused,2);
+  assert.equal(after.rows.length,5);
+  assert.equal(after.batches.reduce((a,b)=>a+b.count,0),3);
+  assert.equal(row.teacher.score,2);
+  assert.equal(row.score,10);
+  assert.deepEqual(row.graded,old.graded);
+  assert.equal(ws.snapshot(s.dir).rows.find(x=>x.id===old.id).score,2);
+  await s.run('audit');
+  assert.deepEqual(ws.json(base+'-audit.json'),after);
+  assert.equal(fs.readFileSync(base+'.json','utf8'),formal);
+  assert.ok(!s.events.some(e=>['singleGet','singleSend','getManyContent','uploadManyResult','saveRepeatResult'].includes(e)));
+});
+
+test('WO-14 live effort validation follows the active route through worker, proposal and pilot resume',async t=>{
+  const catalog=require('../../orchestrator/model-catalog.cjs');
+  const file=path.join(temp(t),'model-catalog.json');
+  const old=process.env.JW_MODEL_CATALOG;
+  process.env.JW_MODEL_CATALOG=file;
+  t.after(()=>{if(old===undefined)delete process.env.JW_MODEL_CATALOG;else process.env.JW_MODEL_CATALOG=old;});
+  const model='新视觉模型',engine='codebuddy',effort='xhigh';
+  catalog.writeCatalogCache(file,engine,[{name:model,cliId:'new-vision',efforts:['low','max',effort]}],'global');
+  assert.throws(()=>ws.validateOptions({...cfg,model,effort}));
+  const {models,modelCatalog}=ws.catalogPayload(file,'global');
+  assert.deepEqual(advice.selection({},'engine',engine,models,modelCatalog),{engine,model,effort});
+  assert.deepEqual(advice.efforts(engine,model,modelCatalog),['xhigh','max']);
+  const proposal=require('../ui/assistant-core.js').proposal;
+  assert.equal(proposal(cfg,{model,effort},models,false,modelCatalog).next.model,model);
+  assert.throws(()=>proposal(cfg,{model,effort:'high'},models,false,modelCatalog));
+  const s=await session(t),cli={profileId:'test',authMode:'qr',serviceRoute:'global'};
+  const settings={...cfg,model,effort,limit:'until',quantity:2};
+  ws.saveJob(s.dir,ws.metaFor(s.dir).job,settings,true);
+  for(const mode of ['trial','full'])await s.run(mode,undefined,undefined,undefined,cli);
+  const report=ws.snapshot(s.dir,'global').pilot;
+  assert.equal(report.config.cliId,'new-vision');
+  assert.equal(report.canResume,true);
+  assert.equal(ws.snapshot(s.dir,'internal').pilot.canResume,false);
+});
+
+test('WO-14 catalog worker isolates API credentials, makes no prompt and emits no usage',async t=>{
+  const s=await session(t),root=path.dirname(s.dir);
+  fs.writeFileSync(s.fixture,`
+    const assert=require('node:assert/strict');
+    assert.equal(process.env.CODEBUDDY_API_KEY,'fixture-private');
+    assert.equal(process.env.CODEBUDDY_BASE_URL,'https://gateway.test');
+    assert.equal(process.env.CODEBUDDY_AUTH_TOKEN,undefined);
+    assert.ok(!process.argv.includes('-p'));
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {id,method}=JSON.parse(line);
+      assert.equal(method,['initialize','session/new'][id-1]);
+      const result=id===1?{}:{models:{availableModels:[{modelId:'hy4free',name:'Hy4',_meta:{credits:0}}]}};
+      console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+    });
+  `);
+  const proc=fork(path.join(__dirname,'../worker.cjs'),[],{cwd:root,execArgv:[],silent:true,timeout:10000,
+    env:{...process.env,JW_CLI_ROOT:root,CODEBUDDY_AUTH_TOKEN:'ambient'}});
+  const messages=[];
+  proc.on('message',msg=>messages.push(msg));
+  proc.send({type:'listModels',engine:'codebuddy',cli:{authMode:'api',profileId:'fixture',serviceRoute:'test-site',
+    env:{CODEBUDDY_API_KEY:'fixture-private',CODEBUDDY_BASE_URL:'https://gateway.test'}}});
+  const [code]=await require('node:events').once(proc,'close');
+  assert.equal(code,0);
+  assert.deepEqual(messages,[{type:'result',data:{ok:true,models:[{name:'Hy4 (免费)',cliId:'hy4free',efforts:['high'],credits:0}]}}]);
 });

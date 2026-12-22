@@ -80,12 +80,11 @@ const materials=(()=>{
   }
   function picker(c){
     const select=(k,label,opts)=>`<label class="field"><span>${label}</span><select data-choose="${k}" ${k==='model'&&!c.engine||k==='effort'&&!c.model?'disabled':''}>${opts.map(([val,t])=>`<option value="${enc(val)}" ${c[k]===val?'selected':''}>${enc(t)}</option>`).join('')}</select></label>`;
-    const models=(env.models[c.engine]||[]).map(k=>[k,k]);
-    const levels=advice.efforts(c.engine,c.model);
+    const {models,efforts}=guide.pickerOptions(c);
     return `<div class="ref-models">
       ${select('engine','评分服务',[['','选择服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}
-      ${select('model','模型',[['','选择模型'],...models])}
-      ${select('effort','思考强度',[['','选择强度'],...levels.map(k=>[k,advice.effortLabel(k)])])}
+      ${select('model','模型',models)}
+      ${select('effort','思考强度',efforts)}
       ${select('step','每档分值',[[1,'1 分'],[0.5,'0.5 分']])}
       ${btn('settings','登录服务','circle-user-round','quiet')}</div>${guide.modelHelp(c,true)}`;
   }

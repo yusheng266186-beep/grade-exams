@@ -254,6 +254,12 @@ test('WO-11 public login wrappers do not hide task cards, loading and expired pa
   c.document.body=null;
   await assert.rejects(readPage(c),/加载中/);
 });
+test('WO-14 bridge restricts refreshModels to the optional engine only',async()=>{
+  const args=[{},{engine:'doubao'},{engine:'codebuddy'},{engine:'auto'},{engine:null},{engine:'doubao',cli:{}},{profileId:'qr'}];
+  const out=await roundtrip(args.map((args,i)=>request(i,'call',{op:'refreshModels',args})).join(''),api);
+  assert.deepEqual(out.slice(0,3).map(x=>x.value.args),args.slice(0,3));
+  assert.ok(out.slice(3).every(x=>x.error));
+});
 test('WO-11 bridge permits only status and a saved profile switch',async()=>{
   const seen=[];
   const out=await roundtrip([
@@ -480,8 +486,8 @@ test('WO-08 heartbeat only checks a connected idle controlled page and expires w
 });
 
 test('WO-08 desktop IPC resumes explicitly with the same route, sanitizes lastRun, hides to tray and flushes on quit',async t=>{
-  const {root}=fixture(t),noop=()=>{},events=[],workers=[],lifecycle=[];
-  let window,ipc,menu,ready,isBusy;
+  const {root}=fixture(t),noop=()=>{},events=[],workers=[],lifecycle=[],queries=[];
+  let window,ipc,menu,ready,isBusy,login;
   class Window extends EventEmitter{
     constructor(){super();window=this;}
     webContents=Object.assign(new EventEmitter(),{session:{setPermissionRequestHandler:noop},
@@ -512,8 +518,15 @@ test('WO-08 desktop IPC resumes explicitly with the same route, sanitizes lastRu
     './agent-bridge.cjs':{start:noop},
     'node:child_process':{fork:(script,args,opts)=>{
       assert.ok(!Object.keys(opts.env).some(k=>/^CODEBUDDY_(API_KEY|AUTH_TOKEN|BASE_URL|INTERNET_ENVIRONMENT|CONFIG_DIR)$/i.test(k)));
-      const worker=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),send:m=>{worker.request=m;}});
-      workers.push(worker);return worker;
+      assert.equal(opts.env.JW_MODEL_CATALOG,path.join(root,'model-catalog.json'));
+      if(script.endsWith('auth.cjs'))return login=Object.assign(new EventEmitter(),{stderr:new PassThrough()});
+      const worker=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),send:m=>{
+        if(m.type!=='listModels'){worker.request=m;workers.push(worker);return;}
+        queries.push(m);
+        const data=m.engine==='doubao'?{ok:false,error:'未登录'}:{ok:true,models:[{name:'测试模型',cliId:'new-id',credits:0,efforts:['max','medium']}]};
+        worker.emit('message',{type:'result',data});worker.emit('close');
+      }});
+      return worker;
     }},
     'node:fs':{...fs,existsSync:()=>true}
   };
@@ -528,6 +541,18 @@ test('WO-08 desktop IPC resumes explicitly with the same route, sanitizes lastRu
     return reply.value;
   };
   assert.equal((await call('init')).resident,false);
+  assert.equal((await call('init')).modelCatalog.doubao.source,'builtin');
+  await assert.rejects(call('refreshModels',{engine:'auto'}),/参数/);
+  const refreshed=await call('refreshModels');
+  assert.deepEqual(refreshed.results.map(r=>r.ok),[false,true]);
+  assert.equal(refreshed.results[0].error,'未登录');
+  assert.deepEqual(refreshed.models.codebuddy,['测试模型']);
+  assert.deepEqual(refreshed.modelCatalog.codebuddy.models[0].efforts,['max']);
+  assert.equal(refreshed.models.doubao.length,20);
+  assert.deepEqual(events.at(-1),{type:'modelsUpdated',data:{models:refreshed.models,modelCatalog:refreshed.modelCatalog}});
+  assert.deepEqual((await call('init')).modelCatalog,refreshed.modelCatalog);
+  assert.equal(queries.length,2);
+  assert.ok(!fs.existsSync(path.join(root,'cli-usage.json')));
   await call('saveCloudAccount',{consent:true});
   const {id}=await call('create',{kind:'local'});
   const settings={...require('../workspace.cjs').defaults,model:'DeepSeek V4.1 Flash',engine:'codebuddy',effort:'high'};
@@ -570,6 +595,7 @@ test('WO-08 desktop IPC resumes explicitly with the same route, sanitizes lastRu
   assert.doesNotMatch(JSON.stringify(saved.map(({profileId,...rest})=>rest)),/tail|baseUrl|gateway|1234|apiKey|serviceRoute/);
   await assert.rejects(call('switchCodebuddy',{profileId:'new'}));
   await call('switchCodebuddy',{profileId:'qr'});
+  assert.deepEqual(queries.slice(2).map(q=>q.cli.profileId),[next,'qr']);
   await call('autoSwitch',{enabled:true});
   assert.ok((await call('init')).autoSwitch);
   const start=async()=>call('start',{id,mode:'full',ok:true,review:await call('review',{id,mode:'full',job:x.job,settings})});
@@ -622,6 +648,14 @@ test('WO-08 desktop IPC resumes explicitly with the same route, sanitizes lastRu
     assert.equal(workers.length,n);
     assert.ok(!events.at(-1).data.resumeToken);
   }
+  const count=queries.length;
+  await call('auth',{engine:'doubao'});
+  login.emit('close',1);
+  assert.equal(queries.length,count);
+  await call('auth',{engine:'doubao'});
+  login.emit('close',0);
+  assert.equal(queries.length,count+1);
+  assert.equal(queries.at(-1).engine,'doubao');
   await call('resident',{enabled:true});
   assert.equal(require('../workspace.cjs').residentPreference(root),true);
   assert.deepEqual(menu.map(x=>x.label).filter(Boolean),['显示主窗口','查看阅卷进度','彻底退出']);

@@ -1,6 +1,7 @@
 'use strict';
 // Shared by the renderer, workspace validation and the offline handbook.
 const advice=(()=>{
+  const {BUILTIN_MODELS,allowedEfforts}=typeof module!=='undefined'?require('../../orchestrator/model-presets.js'):modelPresets;
   const recommended='DeepSeek V4.1 Flash';
   // One paper per reader for long answers. A spare slot never starts another paper.
   const presets=[
@@ -14,26 +15,53 @@ const advice=(()=>{
     'GLM 5.4':'可试评长解答，检查不同解法是否都得到了分数。',
     'DeepSeek V4 Pro':'可试评多步计算或证明题。',
     'Qwen 4 Max':'可试评带图表和公式的题。',
+    'GLM 5.3':'用同一组样卷检查推导和分步给分。',
+    'GLM 5.2':'可对照评分细则检查漏判的步骤。',
+    'Qwen 3.8 Max':'可用表格、作图题检查图文对应。',
+    'Qwen 3.8 Flash':'先核对短答案中的数字、单位和符号。',
+    'Kimi K3.1 Pro':'可比较多步推理的给分依据。',
+    'Kimi K3.1 Pro 高速':'适合与同系列常规版比较步骤分和用时。',
+    'Kimi K3':'可先用跨页长解答核对步骤顺序。',
+    'Kimi K2.8 Preview':'先检查试评中的公式与复杂排版。',
+    'MiniMax M4':'可用多种解法检查等价步骤。',
+    'MiniMax M4 高速':'可和常规版对照试评用时和漏读情况。',
+    'MiniMax M3.1 Flash':'先核对简答题的要点和分项给分。',
+    'MiniMax M2.7':'可用不同字迹的样卷检查辨识情况。',
+    'MiMo V2.6 Pro':'先检查证明题的条件与结论。',
+    'Xiaomi MiMo V2.6 Pro':'可对照两档试评的步骤分和用时。',
+    'MiMo V2.6 Flash':'可用短计算题核对运算符和小数点。',
+    'Step 5':'可用同题不同解法比较步骤分。',
+    'Step 5 Preview':'先用样卷检查读图与分项依据。',
+    '豆包 2.2 Turbo':'先检查手写符号与行间批注。',
+    'Doubao 2.1 Pro':'可用带图形的答卷检查标记与公式。',
+    'Doubao 2.1 Turbo':'可用短答案检查漏字和漏项。',
+    '豆包 2.1 Lite':'先测试识图，再核对样卷中的细小笔迹。',
+    'Hy4 (免费)':'与 Hy4 分开试评，核对识图和步骤分。',
+    'Hy3':'先比较不同字迹的辨识情况。',
+    'Hy3-X':'可与 Hy3 比较长解答的分项依据。',
+    'Space-Bunny':'先测试识图，再比较各档步骤分和耗时。',
     'Hy4':'只支持 high。先点「测试识图」确认能看图。'
   };
   const effortNames={high:'常用',xhigh:'较深入',max:'最深入'};
   const effortLabel=k=>effortNames[k]?effortNames[k]+' · '+k:k;
-  function efforts(engine,model){
-    if(!model)return [];
-    if(model==='Hy4')return ['high'];
-    return engine==='doubao'?['high','xhigh','max']:['high','max'];
+  function info(engine,model,catalog){
+    const match=m=>m.name===model||m.cliId===model;
+    return catalog?.[engine]?.models?.find(match)||BUILTIN_MODELS[engine]?.find?.(match);
   }
-  function selection(cfg,key,value,catalog){
+  function efforts(engine,model,catalog){
+    if(!model)return [];
+    return allowedEfforts(info(engine,model,catalog)?.efforts);
+  }
+  function selection(cfg,key,value,catalog,modelCatalog){
     const next={engine:cfg.engine,model:cfg.model,effort:cfg.effort,[key]:value};
-    if(key==='engine'){
-      const keep=catalog[value]?.includes(cfg.model);
-      next.model=keep?cfg.model:catalog[value]?.includes(recommended)?recommended:'';
-      next.effort=keep&&efforts(value,next.model).includes(cfg.effort)?cfg.effort:next.model?'high':'';
-    }else if(key==='model'){
-      next.effort=value?'high':'';
+    const list=catalog[next.engine]||[];
+    if(key==='engine'&&!list.includes(cfg.model)){
+      next.model=list.includes(recommended)?recommended:list[0]||'';
+      next.effort='';
     }
-    if(!catalog[next.engine]?.includes(next.model))return {engine:next.engine,model:'',effort:''};
-    if(!efforts(next.engine,next.model).includes(next.effort))next.effort='';
+    if(!list.includes(next.model)&&key!=='effort')return {engine:next.engine,model:'',effort:''};
+    const levels=efforts(next.engine,next.model,modelCatalog);
+    if(key==='model'||!levels.includes(next.effort))next.effort=levels[0]||'';
     return next;
   }
   function error(cfg,keys=Object.keys(limits)){
@@ -95,6 +123,6 @@ const advice=(()=>{
     // A synthetic digit test cannot tell how long a real proof will take.
     return {...values,batch:Math.min(batchSize(values),4)};
   }
-  return {recommended,batchSize,scope,effortLabel,modelNotes,efforts,selection,presets,limits,error,plan,batchPreview,probeResult};
+  return {recommended,batchSize,scope,effortLabel,modelNotes,info,efforts,selection,presets,limits,error,plan,batchPreview,probeResult};
 })();
 if(typeof module!=='undefined')module.exports=advice;

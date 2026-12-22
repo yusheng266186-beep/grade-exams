@@ -8,7 +8,7 @@ const rl = require('node:readline/promises');
 const { resolveBrowser } = require('./engine/browser.cjs');
 const attach = require('./engine/platform.cjs');
 const localSource = require('./engine/local-source.cjs');
-const { load, identity, confirm, approved } = require('./engine/policy.cjs');
+const { load, identity, confirm, approved, formalAuditRate } = require('./engine/policy.cjs');
 const recordsMod = require('./engine/records.cjs');
 const { detect, connect } = require('./engine/bridge.cjs');
 const { modelAgent } = require('./engine/grading.cjs');
@@ -250,10 +250,14 @@ async function start() {
       cliId: process.env.JW_PILOT_CLI_ID || scoring.adapter || null,
     };
     const target = { question, block, maxScore, step };
+    const auditOptions={mergeMode:opts.mergeMode,sentinelMode:opts.sentinelMode,auditRate:opts.auditRate};
+    let formalRate;
     const invoke = async (op, arg = {}) => {
       if (!['history', 'discard', 'fetchImage'].includes(op) && identity(load(file)) !== jobHash) throw Error('配置已变，请重新启动并确认');
       const data = await edge.page(op, { ...arg, target, owner });
-      return { ...data, jobHash, maxScore, step, scoring: { model, effort, serviceRoute:provider.serviceRoute }, mergeMode: opts.mergeMode, sentinelMode: opts.sentinelMode, auditRate: opts.auditRate };
+      if(op==='info')formalRate??=formalAuditRate(dir,data.scope,opts.auditRate);
+      return { ...data, jobHash, maxScore, step, scoring: { model, effort, serviceRoute:provider.serviceRoute },
+        ...auditOptions,...(formalRate!==opts.auditRate?{formalRate,auditOptions}:{}) };
     };
 
     input ??= rl.createInterface({ input: process.stdin, output: process.stdout });

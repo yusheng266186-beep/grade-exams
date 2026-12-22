@@ -20,7 +20,7 @@ const assistantCore=(()=>{
     exportScores:'导出成绩',exportReport:'导出抽查报告',guide:'使用说明',settings:'账号与设置',capture:'读取本题',none:'答疑'
   };
   const field=(key,value)=>options[key]?.[value]??value;
-  function proposal(cfg,patch,models,locked=false){
+  function proposal(cfg,patch,models,locked=false,modelCatalog){
     if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('请说清要修改的设置。');
     const next={...cfg},allowed=Object.keys(labels),extras=[];
     if(Object.hasOwn(patch,'auditAtLimit')){
@@ -47,7 +47,7 @@ const assistantCore=(()=>{
     const issue=guide.error(next);
     if(issue)throw Error(issue);
     if(!Number.isInteger(next.highShare)||next.highShare<0||next.highShare>100)throw Error('高分占比请填 0 到 100 之间的整数。');
-    if(['engine','model','effort'].some(k=>Object.hasOwn(patch,k))&&(!Object.hasOwn(models,next.engine)||!models[next.engine].includes(next.model)||!guide.efforts(next.engine,next.model).includes(next.effort)))
+    if(['engine','model','effort'].some(k=>Object.hasOwn(patch,k))&&(!Object.hasOwn(models,next.engine)||!models[next.engine].includes(next.model)||!guide.efforts(next.engine,next.model,modelCatalog).includes(next.effort)))
       throw Error('所选服务不支持这个模型或思考强度，请在批阅设置里重新选择。');
     const changed=allowed.filter(k=>cfg[k]!==next[k]);
     if(locked&&changed.some(k=>!['lanes','chunk','batch','limit','quantity','trialCount','rate'].includes(k)))

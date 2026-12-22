@@ -255,7 +255,7 @@ function originalService(){
   const x=d(),a=x?.approval;
   if(sample()||!a||(!x.checked&&!x.audit)||x.revision)return null;
   const {engine,model,effort}=a;
-  if(!env.models[engine]?.includes(model)||!advice.efforts(engine,model).includes(effort))return null;
+  if(!advice.info(engine,model,env.modelCatalog)||!advice.efforts(engine,model,env.modelCatalog).includes(effort))return null;
   return model!==C().model||effort!==C().effort?{engine,model,effort}:null;
 }
 function serviceHint(){
@@ -269,8 +269,7 @@ function serviceConfig(){
   if(sample())return `<div class="sample-config">${tip('离线体验 · 预设评分','用 8 份练习卷体验评分、提交和抽查。不会连接平台。')}
     <div class="details">${pair('每批份数',c.batch+' 份')+pair('抽查比例',c.rate+'%')+pair('成绩保存','本机体验作业')}</div></div>`;
   const prior=originalService();
-  const modelList=[['','选择模型'],...(env.models[c.engine]||[])];
-  const effortList=[['','选择强度'],...advice.efforts(c.engine,c.model).map(k=>[k,advice.effortLabel(k)])];
+  const {models:modelList,efforts:effortList}=guide.pickerOptions(c);
   return `<div class="service-config">
     ${field('评分服务','settings.engine',[['','选择服务'],['doubao',names.doubao],['codebuddy',names.codebuddy]])}
     ${field('模型','settings.model',modelList,'',!c.engine)+field('思考强度','settings.effort',effortList,'',!c.model)}
@@ -454,7 +453,7 @@ function runView(){
     ${x.pendingCount?sm+tip('有 '+x.pendingCount+' 份待核对','请先点「核对提交」，程序不会自动重交。'):''}
     <div class="card-foot">${actions(btn('run:verify',x.teacherPending?'查回上次改分':'核对提交','refresh-cw','small',frozen),btn('run:audit','抽查','scan-eye','small',frozen||!x.count||x.teacherPending),
         !sample()?btn('run:revision','按新标准重评','list-restart','small',frozen||!x.checked||!!x.audit&&!x.legacySingle||x.hasTeacher||!!x.recalculating):'',x.pendingCount?btn('run:void','处理未提交记录','history','small',frozen):'') }</div>`,'<span id="batchSummary">'+batchSummary()+'</span>','run-progress')}
-    ${panel('评分服务',serviceConfig(),'<small id="saved">'+(sample()?'体验模式':'自动保存')+'</small>','run-service')}
+    ${panel('评分服务',serviceConfig(),(sample()?'':refreshButton('current'))+'<small id="saved">'+(sample()?'体验模式':'自动保存')+'</small>','run-service')}
     ${panel('本次进展',`${x.lastRun?.error&&!running&&!(x.lastRun.mode==='trial'&&x.pilot?.metrics&&x.pilot.time>x.lastRun.at)?'<p class="warn">'+enc(teacherText.problem(x.lastRun.error))+'</p>'+sm:''}<div id="live" role="log">${teacherText.logView(logs,x,running)}</div>`,
       running?actions('<span class="status busy">'+modes[state.active]+'中</span>',btn('stop','停止','circle-stop','small danger')):x.lastRun?chip(modes[x.lastRun.mode]+(x.lastRun.cancelled?' · 已取消':x.lastRun.ok?' · 已完成':' · 已暂停'),x.lastRun.ok?'good':'hot'):'',sample()?'run-log wide':'run-log')}
     ${sample()?'':panel('批阅设置',batchConfig(),'<div class="row plan-title"><small id="batchPlan" role="status"></small>'+btn('guide:5','','circle-help','small quiet icon',false,'怎样设置份数和并发数')+'</div>','run-controls')}
@@ -728,6 +727,44 @@ async function accountDialog(fromLogin){
     }finally{saving=false;submit.disabled=false;}
   };
 }
+let refreshingModels=false;
+function refreshButton(scope){
+  return btn('refreshModels:'+scope,refreshingModels?'正在刷新…':'刷新模型','refresh-cw','small',refreshingModels);
+}
+function updateModels({models,modelCatalog}){
+  if(!env)return;
+  Object.assign(env,{models,modelCatalog});
+  assistantUI.syncModels();
+  // Patch only these options. Keep unsaved fields, material inputs and consent intact.
+  const settingsList=$('#serviceModels');
+  if(settingsList)settingsList.innerHTML=guide.allModels();
+  if(!d()||sample())return;
+  const options=guide.pickerOptions(C());
+  for(const key of ['model','effort']){
+    const list=key==='model'?options.models:options.efforts;
+    for(const el of document.querySelectorAll('[data-bind="settings.'+key+'"],[data-choose="'+key+'"]'))
+      el.replaceChildren(...list.map(([value,label])=>new Option(label,value,false,value===C()[key])));
+  }
+  const help=$('.run-service .model-help');
+  if(help&&!originalService())help.outerHTML=guide.modelHelp(C());
+  const tips=modal.querySelector('.model-choices .model-tips,.materials .model-tips');
+  if(tips)tips.outerHTML=guide.modelOptions(C(),modal.classList.contains('materials'));
+}
+async function refreshModels(scope){
+  if(refreshingModels)return;
+  const buttons=()=>document.querySelectorAll('[data-cmd^="refreshModels:"]');
+  refreshingModels=true;
+  for(const b of buttons()){b.disabled=true;b.textContent='正在刷新…';}
+  try{
+    const engine=scope==='current'&&d()&&C().engine;
+    const data=await call('refreshModels',engine?{engine}:{});
+    updateModels(data);
+    toast(data.results.map(r=>names[r.engine]+' · '+(r.ok?r.count+' 个模型，更新于 '+fmt(r.updatedAt):r.error+' 已保留原目录。')).join('　'));
+  }finally{
+    refreshingModels=false;
+    for(const b of buttons())b.outerHTML=refreshButton(b.dataset.cmd.split(':')[1]);
+  }
+}
 function settings(){
   const ok=env.components;
   const fromMaterials=online()&&modal.open&&modal.classList.contains('materials');
@@ -737,8 +774,8 @@ function settings(){
   <div class="spread guide-link"><div><h3>使用指南</h3><small>选考试、定分数、看试评和核对成绩</small></div>${btn('guide:0','查看指南','book-open','primary')}</div>
   ${accountsUI.cards(true)}
   <details class="service-list"><summary>查看可选模型与思考强度</summary>
-  <p>可先用 DeepSeek V4.1 Flash 的常用档试评。长解答可试最深入档，注意试评用时。</p>
-  ${['doubao','codebuddy'].map(k=>'<h3>'+names[k]+'</h3><small>'+(k==='doubao'?'high、xhigh、max':'high、max（Hy4 仅 high）')+'</small>'+guide.modelsList(k)).join('')}</details>
+  <div class="spread"><p>只读查询两个服务，不发送答卷，不消耗积分。倍率以服务方为准。</p>${refreshButton('all')}</div>
+  <div id="serviceModels">${guide.allModels()}</div></details>
   ${line}<h3>智慧教育云</h3>${teacherUI.list()}
   <div class="spread"><h3>当前档案</h3>${btn('askClear','清除登录状态','','quiet small',busy())}</div>
   <label class="row"><input type="checkbox" id="resident" role="switch" ${env.resident?'checked':''}>关闭主窗口时保持后台驻留，保留登录状态</label>
@@ -1014,8 +1051,12 @@ function auditNotice(c){
   if(!last||last.total!==d().count)return note;
   const next=scoring.auditOptions(c);
   if(scoring.sameAudit(last,next))return '沿用已完成的抽查，只继续未完成的部分。'+note;
-  if(d().hasTeacher)throw Error('已有老师定分。请恢复原抽查比例和给分规则后继续。');
   const same=scoring.sameAudit({...last,auditRate:next.auditRate},next);
+  if(d().hasTeacher){
+    if(d().teacherPending)throw Error('有老师定分待查回，请先核对提交。');
+    if(same&&next.auditRate>(last.auditRate??0.25))return '只调高抽查比例，已抽查和老师已定分的答卷会原样保留，仅补查新增答卷。旧报告会存档。'+note;
+    throw Error('已有老师定分。可以保持抽查给分规则不变并调高比例补查剩余答卷，但不能修改给分规则或调低比例。');
+  }
   return (same?'只调整比例，已抽查过的卷会沿用原结果。':'给分规则有变化，按新规则重新抽查。')+'旧报告会存档。'+note;
 }
 function ruleDetails(c,mode,proposal,withAudit){
@@ -1168,6 +1209,7 @@ async function command(cmd){
       $('#taskQuery').dispatchEvent(new Event('input',{bubbles:true}));$('#taskQuery').focus();return;
     case 'about':return about();
     case 'acct':return accountsUI.action(...cmd.split(':').slice(1));
+    case 'refreshModels':return refreshModels(arg);
     case 'settings':return settings();
     case 'auth':return auth(arg);
     case 'cbTerms':return call('cbTerms',{privacy:arg==='privacy'});
@@ -1221,7 +1263,7 @@ async function command(cmd){
     case 'pilotRules':return pilotRules();
     case 'usePilot':{
       const r=d().pilot?.recommendation;
-      if(!r||busy()||!env.models[r.engine]?.includes(r.model))return;
+      if(!r||busy()||!env.models[r.engine]?.includes(r.model)||!advice.efforts(r.engine,r.model,env.modelCatalog).includes(r.effort))return;
       const {engine,model,effort,batch,chunk,lanes,trialCount}=r;
       Object.assign(C(),{engine,model,effort,batch,chunk,lanes,trialCount});
       dirty();await save();await go('run');render();
@@ -1349,6 +1391,7 @@ new ResizeObserver(()=>{
   if(!dock.hidden)renderDock();
 }).observe(dock);
 async function onDeskEvent({type,data}){
+  if(type==='modelsUpdated')return updateModels(data);
   if(type==='showProgress')return state.activeId?command('activeTask'):go(d()?'run':'home');
   if(type==='usageChanged')return accountsUI.refresh();
   if(type==='navigateHistory')return deskNav.handleBack(data==='forward');

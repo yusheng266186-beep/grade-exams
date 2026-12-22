@@ -6,6 +6,7 @@
  *
  * Modes:
  *   browser           Launch/reuse cross-browser CDP debug window (Edge/Chrome/Brave/Arc)
+ *   list-models       Query model catalogs without sending prompts
  *   check-env         Verify Node, chosen single CLI auth, model & synthetic image vision
  *   probe-concurrency Gentle ladder probe (default 4,8 with cooldown) using synthetic PNGs only
  *   calibrate         Read-only export of 5-8 already-graded samples to calibrate rubric boundaries
@@ -23,7 +24,8 @@ const { DEFAULT_EFFORT, DEFAULT_MODEL_DISPLAY, resolveEngine, resolveModelCliId,
 const { cmdCheckEnv, cmdProbeConcurrency } = require('./orchestrator/diagnostics.cjs');
 const { runGradeSession } = require('./orchestrator/session.cjs');
 
-const MODES = new Set(['browser', 'check-env', 'probe-concurrency', 'calibrate', 'trial', 'recommend', 'once', 'full', 'audit-all', 'verify']);
+const {ALLOWED_EFFORTS,fetchLiveModels,modelInfo,writeCatalogCache}=require('./orchestrator/model-catalog.cjs');
+const MODES = new Set(['browser', 'list-models', 'check-env', 'probe-concurrency', 'calibrate', 'trial', 'recommend', 'once', 'full', 'audit-all', 'verify']);
 const ENGINES = new Set(['auto', 'doubao', 'codebuddy']);
 const MERGES = new Set(['balanced', 'high']);
 const SENTINELS = new Set(['third', 'flag']);
@@ -34,16 +36,17 @@ const HELP = `Universal Exam Grading Commander v3.0 (Pure Node.js · Single-Prim
   node commander.cjs --mode <mode> [选项]
 
 必需参数:
-  --mode <mode>               browser | check-env | probe-concurrency | calibrate |
+  --mode <mode>               browser | list-models | check-env | probe-concurrency | calibrate |
                               trial | recommend | once | full | audit-all | verify
 
 常用选项:
   --job-dir <dir>             作业目录（含 job.json，默认当前目录）
   --grade-cjs <path>          grade.cjs 路径（默认同目录 grade.cjs）
   --engine <engine>           单主引擎：auto | doubao | codebuddy（默认 auto，绝不混跑双 CLI）
+  --mode list-models          只读查询模型、CLI ID、思考强度和积分倍率（auto 查询两个服务，不扣费）
   --model <name>              传给 grade.cjs 的模型显示名（默认 "${DEFAULT_MODEL_DISPLAY}"）
   --model-cli-id <id>         真实 CLI 模型 ID（表外模型必填，防静默回退）
-  --effort <level>            思考程度（默认 "${DEFAULT_EFFORT}"）
+  --effort <level>            思考程度 high | xhigh | max（默认 "${DEFAULT_EFFORT}"）
   --batch-size <1..30>        单批份数（默认 2）
   --chunk-size <1..4>         每次看几份（默认 1，多页建议 1）
   --max-concurrency <int>     全局最大并发会话数（默认 4，每份同时评两次）
@@ -71,7 +74,7 @@ function parseCliArgs(argv) {
     engine: 'auto',
     model: DEFAULT_MODEL_DISPLAY,
     modelCliId: null,
-    effort: DEFAULT_EFFORT,
+    effort: null,
     batchSize: 2,
     chunkSize: 1,
     merge: 'balanced',
@@ -154,14 +157,17 @@ function parseCliArgs(argv) {
 }
 
 let tracker;
-function trackUsage(engine,jobDir){
+function cliInfo(engine){
   const {identity}=require('./engine/policy.cjs');
-  const {configure}=require('./orchestrator/cli-context.cjs');
   const cb=engine==='codebuddy',env=process.env;
   const api=cb&&!!(env.CODEBUDDY_API_KEY||env.CODEBUDDY_AUTH_TOKEN);
   const site=env.CODEBUDDY_INTERNET_ENVIRONMENT==='internal'||!api&&!env.CODEBUDDY_INTERNET_ENVIRONMENT?'internal':'global';
   const serviceRoute=cb?(env.CODEBUDDY_BASE_URL?identity(['custom',env.CODEBUDDY_BASE_URL.replace(/\/$/,'')]):site):undefined;
-  const info={profileId:api?'env':'qr',authMode:api?'api':'qr',serviceRoute,switchedAt:null};
+  return {profileId:api?'env':'qr',authMode:api?'api':'qr',serviceRoute,switchedAt:null};
+}
+function trackUsage(engine,jobDir,info){
+  const {identity}=require('./engine/policy.cjs');
+  const {configure}=require('./orchestrator/cli-context.cjs');
   const store=require('./orchestrator/usage-ledger.cjs').ledger(path.join(jobDir,'records'),()=>console.error('本作业用量账本无法读写。'));
   tracker=store.track(engine,info,identity(jobDir));
   configure({...info,standalone:true},tracker.receive);
@@ -186,6 +192,19 @@ async function main() {
   if (!ENGINES.has(args.engine)) {
     console.error(`参数错误：--engine 仅支持 ${[...ENGINES].join(' | ')}`);
     return 2;
+  }
+  if(args.mode==='list-models'){
+    let found=false;
+    for(const engine of args.engine==='auto'?['doubao','codebuddy']:[args.engine]){
+      try{
+        const models=await fetchLiveModels(engine);
+        if(process.env.JW_MODEL_CATALOG)writeCatalogCache(process.env.JW_MODEL_CATALOG,engine,models,cliInfo(engine).serviceRoute);
+        console.log(engine+' · '+models.length+' 个模型');
+        for(const m of models)console.log([m.name,m.cliId,m.efforts.join('/'),m.credits==null?'—':'x'+m.credits.toFixed(2)+' 积分'].join('\t'));
+        found=true;
+      }catch(e){console.error(engine+' · '+e.message);}
+    }
+    return found?0:1;
   }
   if (!MERGES.has(args.merge)) {
     console.error(`参数错误：--merge 仅支持 ${[...MERGES].join(' | ')}`);
@@ -235,13 +254,19 @@ async function main() {
     return r.status ?? 1;
   }
   if (args.mode === 'verify') {
+    args.effort ??= DEFAULT_EFFORT;
     return runGradeSession(args, null, null);
   }
 
   const engine = resolveEngine(args.engine);
+  const info=cliInfo(engine);
+  require('./orchestrator/cli-context.cjs').configure({...info,standalone:true});
   const modelCliId = resolveModelCliId(engine, args.model, args.modelCliId);
+  const efforts=modelInfo(engine,modelCliId)?.efforts??ALLOWED_EFFORTS;
+  args.effort??=efforts[0];
+  if(!efforts.includes(args.effort))throw Error('当前模型支持的思考强度为 '+efforts.join('、')+'。');
   configureConcurrency(args.maxConcurrency);
-  trackUsage(engine,args.jobDir);
+  trackUsage(engine,args.jobDir,info);
 
   if (args.mode === 'check-env') {
     await cmdCheckEnv(engine, args.model, modelCliId, args.effort, args.gradeCjs);

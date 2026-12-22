@@ -13,6 +13,7 @@ function detect({ model, effort, adapter } = {}) {
   if (![model, effort].every(v => label(v) && !badName.test(v))) {
     throw Error('请先由阅卷人指定模型和思考程度，再带 --model 和 --effort 启动。未派发评分任务。');
   }
+  if(!require('../orchestrator/model-presets.js').ALLOWED_EFFORTS.includes(effort))throw Error('思考程度仅支持 high、xhigh、max。');
   if (!adapter) return { mode: 'exchange', model, effort };
   if (!path.isAbsolute(adapter) || !fs.statSync(adapter).isFile()) throw Error('请使用阅卷人同意的适配器绝对路径');
   const js = /\.(?:cjs|mjs|js)$/i.test(adapter);

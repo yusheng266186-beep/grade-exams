@@ -4,10 +4,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { imagePath, save, pending, done, effectiveScore, effectiveTeacher, mergedAudit } = require('../engine/records.cjs');
 const { hash, load, identity } = require('../engine/policy.cjs');
-const { ENGINE_DEFAULTS } = require('../orchestrator/config.cjs');
+const {publicInfo}=require('../orchestrator/cli-context.cjs');
+const {getCatalog,modelInfo,ALLOWED_EFFORTS}=require('../orchestrator/model-catalog.cjs');
 
-const models = Object.fromEntries(Object.entries(ENGINE_DEFAULTS).map(([id, x]) =>
-  [id, Object.entries(x.modelMap).filter(([name, value]) => name !== value).map(([name]) => name)]));
+function catalogPayload(cacheFile,serviceRoute){
+  const modelCatalog=getCatalog(cacheFile,serviceRoute);
+  const models=Object.fromEntries(Object.entries(modelCatalog).map(([engine,entry])=>[engine,entry.models.map(m=>m.name)]));
+  return {models,modelCatalog};
+}
 const advice=require('./ui/advice.js');
 const [,batch,chunk,lanes]=advice.presets[0];
 const scoring=require('../engine/scoring.js');
@@ -19,14 +23,16 @@ const ensure = (ok, msg) => { if (!ok) throw Error(msg); };
 const json = (f, fallback) => fs.existsSync(f) ? JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,'')) : fallback;
 const mkdir = f => fs.mkdirSync(f, {recursive:true,mode:0o700});
 const papers = dir => fs.readdirSync(path.join(dir,'papers')).filter(x => /^[a-z\d][a-z\d_-]*\.(png|jpe?g)$/i.test(x)).sort();
-function validateOptions(cfg, requireEngine = true) {
+function validateOptions(cfg, requireEngine = true, serviceRoute, cacheFile) {
   const issue=advice.error(cfg);
   ensure(!issue,issue);
   scoring.normalize(cfg);scoring.auditOptions(cfg);
   ensure(cfg.merge && ['third','flag'].includes(cfg.sentinel) && ['all','until','leave'].includes(cfg.limit),'请核对合分与停批设置。');
   if (!requireEngine) return;
-  ensure(models[cfg.engine]?.includes(cfg.model) && ['high','xhigh','max'].includes(cfg.effort),'请先选择评分服务、模型和思考强度。');
-  ensure(advice.efforts(cfg.engine,cfg.model).includes(cfg.effort),'当前模型支持的思考强度为 '+advice.efforts(cfg.engine,cfg.model).join('、')+'。');
+  const model=modelInfo(cfg.engine,cfg.model,cacheFile,serviceRoute);
+  ensure(model&&ALLOWED_EFFORTS.includes(cfg.effort),'请先选择评分服务、模型和思考强度。');
+  ensure(model.efforts.includes(cfg.effort),'当前模型支持的思考强度为 '+model.efforts.join('、')+'。');
+  return model.cliId;
 }
 function checkJob(dir, data) {
   const file = path.join(dir, 'job.json');
@@ -193,7 +199,7 @@ function summary(dir) {
   const count=progress?.count||0;
   return {id,kind,readOnly:!!m.readOnly,cloudProfileId:m.cloudProfileId,binding:m.binding,exam:job.exam||'未命名作业',question:job.question,count,total,updated};
 }
-function snapshot(dir,serviceRoute='internal') {
+function snapshot(dir,serviceRoute=publicInfo().serviceRoute||'internal',cacheFile) {
   const m=metaFor(dir), scope=currentScope(dir,m);
   ensure(hex(scope),'无法识别题目。');
   const base=path.join(dir,'records',scope);
@@ -210,7 +216,8 @@ function snapshot(dir,serviceRoute='internal') {
     const file=path.join(dir,'job.json');
     const unchanged=fs.existsSync(file)&&identity(json(file))===identity(m.job)&&identity(load(file))===report.job;
     const count=m.progress?.count||0,total=m.kind==='istudyway'?m.progress?.total:files.length;
-    const cliId=ENGINE_DEFAULTS[settings.engine]?.modelMap?.[settings.model];
+    const model=modelInfo(settings.engine,settings.model,cacheFile,serviceRoute);
+    const cliId=model?.efforts.includes(settings.effort)&&model.cliId;
     const canResume=!m.readOnly&&!scoring.isSingle(settings)&&unchanged&&!!cliId&&!revision&&!batches.some(pending)&&driver.canResume(report,{
       info:{scope,binding:m.binding??approval?.binding,jobHash:report.job,count,total},
       policy:approval,config:driver.config({...settings,cliId,serviceRoute}),records:batches
@@ -353,4 +360,4 @@ function preference(home,key,enabled){
 }
 const residentPreference=(home,value)=>preference(home,'resident',value);
 const autoSwitchPreference=(home,value)=>preference(home,'autoSwitch',value);
-module.exports={writable,checkTask,autoSwitchPreference,mergePeerStats,residentPreference,markReviewed,cleanLogs,models,defaults,emptyJob,ensure,init,saveJob,update,metaFor,summary,snapshot,matchProfile,bindOnline,addPapers,removePaper,validateOptions,imageData,csv,papers,checkJob,currentScope,mkdir,json};
+module.exports={writable,checkTask,autoSwitchPreference,mergePeerStats,residentPreference,markReviewed,cleanLogs,catalogPayload,get models(){return catalogPayload().models;},defaults,emptyJob,ensure,init,saveJob,update,metaFor,summary,snapshot,matchProfile,bindOnline,addPapers,removePaper,validateOptions,imageData,csv,papers,checkJob,currentScope,mkdir,json};
