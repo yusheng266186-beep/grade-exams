@@ -22,7 +22,7 @@ class GradingService : Service() {
         val total = intent?.getIntExtra("total", 0) ?: 0
         val count = intent?.getIntExtra("count", 0) ?: 0
         val notification = Notification.Builder(this, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(R.drawable.ic_stat_grading)
             .setContentTitle("自动阅卷").setContentText(intent?.getStringExtra("text"))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setProgress(total, count, total == 0).build()

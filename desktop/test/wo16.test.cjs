@@ -185,3 +185,68 @@ test('WO-16 the renderer defaults to the installed service without restoring una
   assert.equal(vm.runInContext('state.d.lastService.engine',ui),'doubao');
   assert.equal(vm.runInContext('state.dirty',ui),false);
 });
+
+test('WO-20 Android storage preserves both backend tags and reads legacy binary accounts',async t=>{
+  const {storageFor}=require('../../android/host/android-host.cjs');
+  const {userData}=fixture(t,''),file=path.join(userData,'cloud-account.bin');
+  const account='模拟教师',password='example';
+  const old=Buffer.from([0xff,1,3,0,0x88]),legacy=old.toString('base64');
+  const data=new Map([[legacy,JSON.stringify({version:1,origin:'https://www.istudyway.com.cn',account,password})]]);
+  fs.writeFileSync(file,old);
+  let backend;
+  const storage=storageFor(async(op,body)=>{
+    if(op==='vault.available')return true;
+    if(op==='vault.decrypt')return data.get(body.cipher);
+    assert.equal(op,'vault.encrypt');
+    const encoded=backend+'AQIDBA==';
+    data.set(encoded,body.text);
+    return encoded;
+  });
+  const load=()=>accountStore(userData,storage).load();
+  assert.deepEqual(await load(),{account,password});
+  for(backend of ['ks1:','fs1:','ks1:']){
+    await accountStore(userData,storage).save(account,password+backend);
+    assert.equal(fs.readFileSync(file,'utf8'),backend+'AQIDBA==');
+    assert.deepEqual(await load(),{account,password:password+backend});
+  }
+  const vault=fs.readFileSync(path.join(__dirname,'../../android/app/src/main/java/cn/yusheng/autograding/KeystoreVault.kt'),'utf8');
+  assert.match(vault,/generate\(256\)[\s\S]*generate\(128\)/);
+  assert.match(vault,/UnrecoverableKeyException[\s\S]*deleteEntry\(alias\)/);
+  assert.match(vault,/Os\.chmod\(tmp\.absolutePath, 0b110_000_000\)/);
+  assert.match(vault,/ByteArray\(32\).*SecureRandom/);
+  assert.match(vault,/fun available\(\)[\s\S]*encrypt\("probe"\)/);
+  assert.match(vault,/check\(unseal\(key, encoded\) == text\)/);
+  assert.doesNotMatch(vault,/by lazy|e\.message/);
+});
+
+test('WO-20 both account stores surface only known error codes and keep previous ciphertext',async t=>{
+  const {userData}=fixture(t,'');
+  const makeBuddy=require('../codebuddy-accounts.cjs').accountStore;
+  const entry={name:'模拟',apiKey:'ck_private_test',environment:'internal'};
+  let error;
+  const storage={isAsyncEncryptionAvailable:()=>true,
+    encryptStringAsync(){if(error)throw error;return Buffer.from('opaque');},
+    decryptStringAsync(){throw error;}};
+  const cloud=accountStore(userData,storage),buddy=makeBuddy(userData,storage);
+  const save=()=>cloud.save('private-user','private-value');
+  await save();await buddy.change('save',entry);
+  for(const [fault,reason] of [
+    [Object.assign(Error('private-user private-value ck_private_test'),{code:'EACCES'}),'EACCES'],
+    [Error('VAULT_IO'),'VAULT_IO'],
+    [Object.assign(Error('ck_private_test'),{code:'private-value'}),'存储操作失败']
+  ]){
+    error=fault;
+    const safe=e=>/加密存储|无法解锁/.test(e.message)&&e.message.includes(reason)&&!/private|ck_/.test(e.message);
+    await assert.rejects(save(),safe);
+    await assert.rejects(cloud.load(),safe);
+    await assert.rejects(buddy.change('save',entry),safe);
+    const locked=makeBuddy(userData,storage);
+    await assert.rejects(locked.load(),safe);
+    assert.deepEqual(locked.view(),{locked:true,profiles:[],active:null});
+    await assert.rejects(locked.change('save',entry),safe);
+    for(const file of ['cloud-account.bin','codebuddy-accounts.bin'])assert.equal(fs.readFileSync(path.join(userData,file),'utf8'),'opaque');
+  }
+  storage.getSelectedStorageBackend=()=> 'basic_text';
+  await assert.rejects(save(),/VAULT_UNAVAILABLE/);
+  await assert.rejects(buddy.change('save',entry),/VAULT_UNAVAILABLE/);
+});

@@ -17,17 +17,24 @@ class NodeRuntime(private val context: Context, private val bridge: NativeBridge
     @Volatile private var endpoint = ""
     private var token = ""
 
-    private fun install() {
+    private fun install(progress: (Int) -> Unit) {
         val assets = context.assets
         val version = assets.open("app/bundle-version.txt").bufferedReader().use { it.readText() }
         val marker = File(app, "bundle-version.txt")
         if (marker.isFile && marker.readText() == version) return
         app.deleteRecursively()
-        assets.open("app/bundle-files.txt").bufferedReader().useLines { files ->
-            for (name in files) {
-                val dest = File(app, name)
-                dest.parentFile?.mkdirs()
-                assets.open("app/$name").use { input -> dest.outputStream().use { input.copyTo(it) } }
+        val files = assets.open("app/bundle-files.txt").bufferedReader().use { it.readLines() }
+        var percent = 0
+        progress(percent)
+        files.forEachIndexed { index, name ->
+            if (closed) return
+            val dest = File(app, name)
+            dest.parentFile?.mkdirs()
+            assets.open("app/$name").use { input -> dest.outputStream().use { input.copyTo(it) } }
+            val next = (index + 1) * 100 / files.size
+            if (next != percent) {
+                percent = next
+                progress(percent)
             }
         }
         marker.writeText(version)
@@ -38,10 +45,10 @@ class NodeRuntime(private val context: Context, private val bridge: NativeBridge
         logs.addLast(line)
     }
 
-    fun start(ready: (String, String) -> Unit, failed: (String) -> Unit) {
+    fun start(ready: (String, String) -> Unit, failed: (String) -> Unit, progress: (Int) -> Unit) {
         thread(name = "node-runtime") {
             try {
-                install()
+                install(progress)
                 if (closed) return@thread
                 val lib = context.applicationInfo.nativeLibraryDir
                 val bin = "$lib/libnode_bin.so"

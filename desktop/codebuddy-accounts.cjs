@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {identity}=require('../engine/policy.cjs');
+const {storageError}=require('../orchestrator/diagnostic-logs.cjs');
 const qr={mode:'qr',profileId:'qr'};
 function gateway(raw){
   const error='请输入有效的 HTTPS 地址，不含账号、密码、参数或片段。';
@@ -24,13 +25,13 @@ function profile(data,id,old){
 }
 function accountStore(dir,storage){
   const file=path.join(dir,'codebuddy-accounts.bin');
-  let db={version:1,active:qr,switchedAt:null,profiles:[]},locked=false,saving=false;
+  let db={version:1,active:qr,switchedAt:null,profiles:[]},lockError=null,saving=false;
   const unavailable='系统加密存储不可用或账号库无法解锁，请检查系统钥匙串。';
   async function available(){
-    if(storage?.getSelectedStorageBackend?.()==='basic_text'||!await storage?.isAsyncEncryptionAvailable())throw Error(unavailable);
+    if(storage?.getSelectedStorageBackend?.()==='basic_text'||!await storage?.isAsyncEncryptionAvailable())throw Error('VAULT_UNAVAILABLE');
   }
   function find(id){
-    if(locked)throw Error(unavailable);
+    if(lockError)throw lockError;
     if(id==='qr')return null;
     const p=db.profiles.find(x=>x.id===id);
     if(!p)throw Error('该账号已不存在，请重新选择。');
@@ -49,17 +50,17 @@ function accountStore(dir,storage){
         if(!/^[0-9a-f-]{36}$/.test(p.id))throw Error();
         profile(p,p.id);
       }
-      db=next;locked=false;
+      db=next;lockError=null;
       if((find(db.active.profileId)?'api':'qr')!==db.active.mode)throw Error();
-    }catch{locked=true;throw Error(unavailable);}
+    }catch(e){lockError=storageError(unavailable,e);throw lockError;}
   }
   function view(){
-    if(locked)return {locked,profiles:[],active:null};
+    if(lockError)return {locked:true,profiles:[],active:null};
     return {active:{...db.active},switchedAt:db.switchedAt,serviceRoute:route(find(db.active.profileId)),
       profiles:db.profiles.map(({id,name,apiKey,environment,baseUrl})=>({id,name,environment,baseUrl,tail:'****'+apiKey.slice(-4),serviceRoute:route({environment,baseUrl})}))};
   }
   async function change(action,data,beforeCommit){
-    if(locked)throw Error(unavailable);
+    if(lockError)throw lockError;
     if(saving)throw Error('正在保存，请稍候。');
     const id=data.profileId,old=id?find(id):null;
     const next=structuredClone(db);
@@ -88,7 +89,7 @@ function accountStore(dir,storage){
       beforeCommit?.();
       fs.renameSync(tmp,file);
       db=next;
-    }catch{throw Error(unavailable);}
+    }catch(e){throw storageError(unavailable,e);}
     finally{saving=false;fs.rmSync(tmp,{force:true});}
     return view();
   }
@@ -104,7 +105,7 @@ function accountStore(dir,storage){
       ...(p.environment==='custom'?{CODEBUDDY_BASE_URL:p.baseUrl}:{})}};
   }
   function status(usage){
-    if(locked)return [];
+    if(lockError)return [];
     const stats=usage.view(null,db.profiles.map(({id})=>({id}))).codebuddy;
     return [null,...db.profiles].map(p=>{
       const profileId=p?.id??'qr';
@@ -115,7 +116,7 @@ function accountStore(dir,storage){
     });
   }
   function nextProfile(serviceRoute,tried){
-    if(locked)return;
+    if(lockError)return;
     const ids=[...db.profiles.map(p=>p.id),'qr'];
     const start=ids.indexOf(db.active.profileId)+1;
     return [...ids.slice(start),...ids.slice(0,start)].find(id=>!tried.has(id)&&route(find(id))===serviceRoute);

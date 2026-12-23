@@ -52,13 +52,15 @@ const assistantUI=(()=>{
       '　·　已试评 '+x.trials.length+' 份'+(x.pendingCount?'　·　待核对 '+x.pendingCount+' 份':'');
   }
   function fitChat(box){
-    const viewport=window.visualViewport,log=modal.querySelector('.dialog-main');
+    const viewport=env.platform==='android'?window:window.visualViewport,log=modal.querySelector('.dialog-main');
     function follow(){log.scrollTop=log.scrollHeight;}
     function resize(){
       if(!narrow()||!viewport)return;
-      modal.style.setProperty('--chat-height',viewport.height+'px');
-      modal.style.setProperty('--chat-top',viewport.offsetTop+'px');
-      modal.classList.toggle('short-chat',viewport.height<530);
+      if(viewport!==window){
+        modal.style.setProperty('--chat-height',viewport.height+'px');
+        modal.style.setProperty('--chat-top',viewport.offsetTop+'px');
+      }
+      modal.classList.toggle('short-chat',(viewport===window?innerHeight:viewport.height)<530);
     }
     function fold(compact){
       modal.classList.toggle('brain-compact',compact);

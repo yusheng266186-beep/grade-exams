@@ -46,13 +46,16 @@ class NativeBridgeServer(private val dispatch: (String, JSONObject, Reply) -> Un
             .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
         val allowed = post && headers["x-bridge-token"] == token
         val response = JSONObject()
+        var vault = false
         try {
             require(allowed) { "Unauthorized" }
             val bytes = ByteArray(headers.getValue("content-length").toInt())
             java.io.DataInputStream(input).readFully(bytes)
             val request = JSONObject(String(bytes, Charsets.UTF_8))
             val body = request.getJSONObject("body")
-            val value = when (val op = request.getString("op")) {
+            val op = request.getString("op")
+            vault = op.startsWith("vault.")
+            val value = when (op) {
                 "vault.available" -> KeystoreVault.available()
                 "vault.encrypt" -> KeystoreVault.encrypt(body.getString("text"))
                 "vault.decrypt" -> KeystoreVault.decrypt(body.getString("cipher"))
@@ -60,7 +63,7 @@ class NativeBridgeServer(private val dispatch: (String, JSONObject, Reply) -> Un
             }
             response.put("value", value ?: JSONObject.NULL)
         } catch (e: Exception) {
-            response.put("error", e.cause?.message ?: e.message ?: "本机请求失败")
+            response.put("error", if (vault) KeystoreVault.reason(e) else e.cause?.message ?: e.message ?: "本机请求失败")
         }
         val data = response.toString().toByteArray()
         val status = if (allowed) "200 OK" else "401 Unauthorized"

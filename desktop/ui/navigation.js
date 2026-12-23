@@ -79,9 +79,14 @@ const deskNav=(()=>{
     }finally{moving=false;}
   }
   function handleBack(forward=false){
-    if($('#writingDesk').open)return;
-    if(modal.open){if(!forward)close();return;}
+    if($('#writingDesk').open)return true;
+    if(modal.open){if(!forward)close();return true;}
+    if(!forward&&!moving&&!cloudOpen()&&!past.length&&env?.platform==='android'){
+      if(state.page==='home')return false;
+      past.push({...visit(),page:'home',scroll:null});
+    }
     move(forward).catch(err=>toast(err.message));
+    return true;
   }
   document.addEventListener('keydown',e=>{
     if(e.defaultPrevented||e.isComposing||e.shiftKey||e.ctrlKey||cloudOpen())return;

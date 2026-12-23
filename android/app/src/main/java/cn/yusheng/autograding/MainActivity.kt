@@ -10,19 +10,24 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
 import android.webkit.*
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.core.content.FileProvider
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -41,6 +46,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var back: Button
     private lateinit var dim: Button
+    private lateinit var bars: WindowInsetsControllerCompat
+    private var safe = Insets.NONE
+    private var imePx = 0
+    private var exitUntil = 0L
     private var running = false
     private var loaded = false
     private var stopped = false
@@ -78,6 +87,41 @@ class MainActivity : ComponentActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
+    private fun syncInsets() {
+        val nativeBar = bar.visibility == View.VISIBLE
+        val dark = shade.visibility == View.VISIBLE
+        bars.isAppearanceLightStatusBars = !nativeBar && !dark
+        bars.isAppearanceLightNavigationBars = !dark
+        bar.setPadding(safe.left + dp(8), safe.top + dp(6), safe.right + dp(8), dp(6))
+        if (!loaded) return
+        val density = resources.displayMetrics.density
+        val top = if (nativeBar) 0 else safe.top
+        val bottom = if (imePx > 0) 0 else safe.bottom
+        work.evaluateJavascript("""
+            (()=>{
+              const style = document.documentElement.style;
+              style.setProperty('--sat','${top / density}px');
+              style.setProperty('--sab','${bottom / density}px');
+              style.setProperty('--sal','${safe.left / density}px');
+              style.setProperty('--sar','${safe.right / density}px');
+              style.setProperty('--ime-open','${if (imePx > 0) 1 else 0}');
+            })()
+        """.trimIndent(), null)
+    }
+
+    private fun acceptTypes(params: WebChromeClient.FileChooserParams): Array<String> {
+        val types = params.acceptTypes.flatMap { it.split(',') }.mapNotNull { entry ->
+            when (val type = entry.trim().lowercase()) {
+                ".png", ".jpg", ".jpeg", ".webp" -> "image/*"
+                ".pdf" -> "application/pdf"
+                ".docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                ".md", ".txt" -> "text/*"
+                else -> if ('/' in type) type else MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.removePrefix("."))
+            }
+        }.distinct()
+        return types.ifEmpty { listOf("*/*") }.toTypedArray()
+    }
+
     private fun button(text: String, action: () -> Unit) = Button(this).apply {
         this.text = text
         textSize = 14f
@@ -95,17 +139,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = FrameLayout(this)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val pad = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
-            view.setPadding(pad.left, pad.top, pad.right, pad.bottom)
-            insets
-        }
+        KeystoreVault.init(filesDir)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        bars = WindowInsetsControllerCompat(window, window.decorView)
+        val ice = Color.parseColor("#EFF7FA")
+        val root = FrameLayout(this).apply { setBackgroundColor(ice) }
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(8), dp(6), dp(8), dp(6))
             setBackgroundColor(Color.rgb(16, 32, 49))
         }
         back = button("返回工作台") { hideCloud() }
@@ -130,7 +176,8 @@ class MainActivity : ComponentActivity() {
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
-            builtInZoomControls = true
+            setSupportZoom(false)
+            builtInZoomControls = false
             displayZoomControls = false
         }
         // The reference editor and assistant use HTML file inputs and FileReader.
@@ -148,16 +195,30 @@ class MainActivity : ComponentActivity() {
                     } catch (_: android.content.ActivityNotFoundException) {
                         materials.launch(arrayOf("image/*"))
                     }
-                } else materials.launch(arrayOf("*/*"))
+                } else materials.launch(acceptTypes(params))
                 return true
             }
         }
         pages.addView(work)
         val platform = FrameLayout(this).apply { visibility = View.GONE }
-        pages.addView(platform)
-        val splash = TextView(this).apply { text = "正在准备阅卷工作台…"; gravity = Gravity.CENTER }
+        // The first portal layout supplies the actual bounds below the toolbar and above the Dock.
+        pages.addView(platform, 0, 0)
+        val splash = TextView(this).apply {
+            text = "正在准备阅卷工作台…"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setBackgroundColor(ice)
+            setTextColor(Color.rgb(25, 57, 86))
+        }
         pages.addView(splash)
         root.addView(makeShade())
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            imePx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            column.setPadding(0, 0, 0, imePx)
+            syncInsets()
+            WindowInsetsCompat.CONSUMED
+        }
         setContentView(root)
         cloud = CloudWebViewManager(platform, work, { node.post("cloud", it) }, ::toolbar)
         bridge = NativeBridgeServer(::dispatch)
@@ -168,8 +229,9 @@ class MainActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
                 override fun onPageFinished(view: WebView, page: String) {
                     if (page != url) return
-                    splash.visibility = View.GONE
                     loaded = true
+                    syncInsets()
+                    splash.visibility = View.GONE
                     deliverImport()
                 }
             }
@@ -178,13 +240,19 @@ class MainActivity : ComponentActivity() {
             splash.text = message
             splash.visibility = View.VISIBLE
             if (running) grading(JSONObject().put("type", "finished"))
+        } }, { percent -> runOnUiThread {
+            splash.text = "正在准备阅卷工作台（$percent%）"
         } })
         onBackPressedDispatcher.addCallback(this) {
             when {
                 shade.visibility == View.VISIBLE -> Unit
-                back.visibility == View.VISIBLE && bar.visibility == View.VISIBLE -> hideCloud()
-                loaded -> work.evaluateJavascript("window.androidDesk?.('back')", null)
-                else -> finish()
+                back.visibility == View.VISIBLE && bar.visibility == View.VISIBLE -> {
+                    if (cloud.canGoBack()) cloud.goBack() else hideCloud()
+                }
+                loaded -> work.evaluateJavascript("window.androidDesk?.('back')") { handled ->
+                    if (handled == "false") confirmExit() else exitUntil = 0L
+                }
+                else -> confirmExit()
             }
         }
         accept(intent)
@@ -192,11 +260,22 @@ class MainActivity : ComponentActivity() {
             notification.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    private fun confirmExit() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < exitUntil) finish() else {
+            exitUntil = now + 2000
+            Toast.makeText(this, "再按一次退出自动阅卷", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun toolbar(visible: Boolean) {
+        val wasVisible = bar.visibility == View.VISIBLE
         bar.visibility = if (visible || running) View.VISIBLE else View.GONE
         back.visibility = if (visible) View.VISIBLE else View.GONE
         dim.visibility = if (running) View.VISIBLE else View.GONE
         status.text = if (running) progress.text else "智慧教育云"
+        if (wasVisible != (bar.visibility == View.VISIBLE)) syncInsets()
+        if (visible) exitUntil = 0L
     }
 
     private fun hideCloud() { work.evaluateJavascript("window.portalRoute('work')", null) }
@@ -247,6 +326,7 @@ class MainActivity : ComponentActivity() {
     private fun shade(show: Boolean) {
         shade.visibility = if (show) View.VISIBLE else View.GONE
         window.attributes = window.attributes.apply { screenBrightness = if (show) 0.06f else -1f }
+        syncInsets()
     }
 
     private fun grading(b: JSONObject) {
@@ -367,7 +447,15 @@ class MainActivity : ComponentActivity() {
     private fun authorize(url: String) {
         auth?.dismiss()
         val web = WebView(this)
-        web.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false; allowContentAccess = false }
+        web.useDesktopChrome()
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.url.scheme == "weixin") external(request.url)
@@ -378,6 +466,7 @@ class MainActivity : ComponentActivity() {
             .setNeutralButton("浏览器打开", null).setNegativeButton("取消") { dialog, _ -> dialog.cancel() }
             .setOnCancelListener { node.post("authClose"); work.evaluateJavascript("window.androidDesk('back')", null) }
             .setOnDismissListener { web.destroy() }.show().apply {
+                // Override the default dismiss action. ACP keeps waiting until authEnd or explicit cancellation.
                 getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { external(Uri.parse(url)) }
                 window?.setLayout(-1, -1)
             }

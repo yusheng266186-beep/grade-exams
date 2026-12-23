@@ -7,7 +7,7 @@ const routes={
   login:['平台登录','login/pc/login.html#/'],
   tasks:['阅卷任务',center+'markingTask']
 };
-const homeUrl=url=>url.startsWith(base+'home/');
+const homeUrl=url=>url.startsWith(base+'home/')||url.split('?')[0]===base+'login/index.html#/home';
 const centerUrl=url=>url.split(/[?#]/)[0]===base+center.split('#')[0];
 const taskUrl=url=>centerUrl(url)&&/^\/markingTask\/?(?:\?|$)/.test(url.split('#')[1]);
 function trusted(url){
@@ -17,6 +17,7 @@ function trusted(url){
   }catch{return false;}
 }
 function pageKey(url){
+  if(homeUrl(url))return 'home';
   if(url.startsWith(base+'login/'))return 'login';
   if(allowed(url))return 'paper';
   if(pageInfo(url)?.report)return 'report';

@@ -8,6 +8,15 @@ const MAX_BYTES = 100 * 1024 * 1024;
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 let index;
 
+// Never include provider messages, paths or parser input in account dialogs.
+function storageError(message,error){
+  const known=['VAULT_KEY','VAULT_INVALID','VAULT_IO','VAULT_CRYPTO','VAULT_UNAVAILABLE',
+    'EACCES','EPERM','ENOSPC','EROFS','EIO','ETIMEDOUT','ECONNREFUSED','ECONNRESET',
+    'KeyStoreException','UnrecoverableKeyException','InvalidKeyException','NotAllowedError','SecurityError'];
+  const code=[error?.code,error?.message,error?.name].find(value=>known.includes(value));
+  return Error(message+'（'+(code||'存储操作失败')+'）');
+}
+
 const keyName=/^(?:api[-_ ]?key|CODEBUDDY_(?:API_KEY|AUTH_TOKEN)|auth[-_]?token)$/i;
 function maskKeys(text){
   return text.replace(/(?:CODEBUDDY_(?:API_KEY|AUTH_TOKEN)|api[-_ ]?key|auth[-_]?token)\\?["']?\s*[:=：]\s*\\?["']?(?:bearer\s+)?[^\s"',}\]\\]+/gi,'[REDACTED]')
@@ -96,4 +105,4 @@ function writeDiagnostic(dir, summary) {
   } catch { index = null; } // Diagnostics must not block grading.
 }
 
-module.exports = { cleanupDiagnosticLogs, writeDiagnostic, laneSummary, redact, sanitize, maskKeys, keyName };
+module.exports = { cleanupDiagnosticLogs, writeDiagnostic, laneSummary, redact, sanitize, maskKeys, keyName, storageError };

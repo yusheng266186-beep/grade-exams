@@ -8,11 +8,19 @@ const {createCloud}=require('./cloud.cjs');
 const root=path.resolve(__dirname,'../..'),uiRoot=path.join(root,'desktop/ui');
 
 function storageFor(bridge){
+  // v4.0.0 stored the decoded bytes. Preserve the backend tag on new files.
+  const tagged=cipher=>/^(ks1|fs1):/.test(cipher);
   return {
     getSelectedStorageBackend:()=>'keystore',
     isAsyncEncryptionAvailable:()=>bridge('vault.available'),
-    encryptStringAsync:async text=>Buffer.from(await bridge('vault.encrypt',{text}),'base64'),
-    decryptStringAsync:async bytes=>({result:await bridge('vault.decrypt',{cipher:bytes.toString('base64')})})
+    async encryptStringAsync(text){
+      const cipher=await bridge('vault.encrypt',{text});
+      return Buffer.from(cipher,tagged(cipher)?'utf8':'base64');
+    },
+    async decryptStringAsync(bytes){
+      const cipher=bytes.toString(tagged(bytes.subarray(0,4).toString())?'utf8':'base64');
+      return {result:await bridge('vault.decrypt',{cipher})};
+    }
   };
 }
 function nativeClient(url,token){

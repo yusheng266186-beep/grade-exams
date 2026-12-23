@@ -97,7 +97,10 @@ test('Android host serves the shared UI, authenticates desk/SSE and uses native 
   assert.ok(!fs.existsSync(out));
   const events=await request(host+'/api/events?token='+ready.token);
   assert.match(events.headers['content-type'],/text\/event-stream/);
-  t.after(()=>events.destroy());
+  t.after(async()=>{
+    events.destroy();
+    await new Promise(resolve=>setImmediate(resolve)); // Release the SSE heartbeat before mocking timers.
+  });
   const saved=await call('saveCloudAccount',{profileId:'default',account:'模拟教师',password:'example',consent:true});
   assert.ifError(saved.error);
   let frames='';
@@ -320,6 +323,188 @@ if(process.env.GRADE_TEST_WITH_PAGE)test('WO-19 desktop and Android layouts, gra
     await fit('#embedded,.login-layout,#remote-slot');
     await page.click('#remote-slot [data-cmd="portal:reload"]');
     assert.equal(await js('window.lastRoute'),'reload');
+    assert.deepEqual(errors,[]);
+  });
+});
+
+const main=path.resolve(__dirname,'../../android/app/src/main');
+const kotlin=name=>fs.readFileSync(path.join(main,'java/cn/yusheng/autograding',name+'.kt'),'utf8');
+
+test('WO-20 cloud WebViews use desktop Chrome, isolated cookies and density-based bounds',()=>{
+  const cloud=kotlin('CloudWebViewManager'),activity=kotlin('MainActivity');
+  const pattern=new RegExp(cloud.match(/val chrome = Regex\("""(.+?)"""/)[1]);
+  const template=cloud.match(/settings.userAgentString = "(.+)"/)[1];
+  const fallback=cloud.match(/\?: "(Chrome\/.+?)"/)[1];
+  for(const [raw,version] of [['Linux; Android 15; wv Chrome/139.0.7339.40 Mobile Safari','139.0.7339.40'],['Android Mobile','131.0.0.0']]){
+    const ua=template.replace('$chrome',raw.match(pattern)?.[0]||fallback);
+    assert.equal(ua,'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/'+version+' Safari/537.36');
+  }
+  assert.match(cloud,/web\.useDesktopChrome\(\)/);
+  assert.match(activity,/web\.useDesktopChrome\(\)/);
+  assert.match(cloud,/getProfile\(web\)\.cookieManager\.apply \{\s*setAcceptCookie\(true\)\s*setAcceptThirdPartyCookies\(web, true\)/);
+  assert.match(cloud,/frame\.resources\.displayMetrics\.density/);
+  assert.doesNotMatch(cloud,/work\.scale|width=720/);
+  assert.match(cloud,/setSupportZoom\(true\)/);
+  assert.match(activity,/setSupportZoom\(false\)/);
+  assert.match(activity,/cloud\.canGoBack\(\).*cloud\.goBack\(\)/);
+  assert.match(activity,/setDecorFitsSystemWindows\(window, false\)/);
+  assert.match(activity,/column\.setPadding\(0, 0, 0, imePx\)/);
+  for(const key of ['sat','sab','sar','sal','ime-open'])assert.ok(activity.includes("'--"+key+"'"));
+  const css=fs.readFileSync(require.resolve('../ui/mobile.css'),'utf8');
+  const [before,narrow]=css.split('@media (max-width: 820px)');
+  assert.doesNotMatch(before,/--sa[tblr]/);
+  assert.match(narrow,/#bar\{[^}]*margin:calc\(6px \+ var\(--sat, env\(safe-area-inset-top, 0px\)\)\) auto 0/);
+  assert.match(narrow,/#dock\{[^}]*margin:0 auto calc\(6px \+ var\(--sab, env\(safe-area-inset-bottom, 0px\)\)\)/);
+});
+
+test('WO-20 sign-in redirects once from both homes, preserves hidden state and checks expiry read-only',async t=>{
+  const {base,homeUrl,pageKey,routes}=require('../cloud-core.cjs');
+  const mobile=base+'login/index.html#/home?userType=1';
+  for(const url of [base+'home/',mobile,mobile.split('?')[0]]){
+    assert.ok(homeUrl(url));assert.equal(pageKey(url),'home');
+  }
+  for(const url of [base+'login/index.html#/homepage',base+'login/pc/login.html#/',mobile.replace('.cn/','.cn.example.org/')])assert.ok(!homeUrl(url));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wo20-login-'));
+  t.after(()=>fs.rmSync(dir,{force:true,recursive:true}));
+  t.mock.timers.enable({apis:['setInterval','setTimeout']});
+  const calls=[],checks=[];
+  let offline=true;
+  const cloud=require('../../android/host/cloud.cjs').createCloud(dir,{},async(op,b)=>{
+    if(op==='cloud')return calls.push(b);
+    if(b.script.includes('function visibleRows'))return 'empty';
+    checks.push(b.script);
+    if(offline)throw Error('offline');
+    return true;
+  });
+  cloud.register(()=>{},()=>false,()=>{});
+  t.after(()=>cloud.close());
+  let seq=0;
+  const navigate=(url,visit,visible=true)=>cloud.changed({profileId:'default',visible,seq:++seq,tabs:[{url,visit,id:1,active:true}]});
+  for(const [i,url] of [mobile,base+'home/index.html',base+'dajingOnlineReading/index.html#/'].entries()){
+    navigate(base+routes.login[1],i*2);
+    navigate(url,i*2+1);
+    navigate(url,i*2+1,false);
+    assert.ok(cloud.state().connected);
+    t.mock.timers.tick(650);
+    assert.deepEqual(calls.splice(0).map(b=>[b.key,b.url,b.hidden]),[
+      ['flush',undefined,undefined],['open',base+routes.tasks[1],true]
+    ]);
+  }
+  navigate(base+routes.tasks[1],8,false);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  await tick();
+  assert.deepEqual(cloud.state().tasks,[]);
+  t.mock.timers.tick(600000);
+  await tick();
+  assert.ok(cloud.state().connected);
+  offline=false;
+  t.mock.timers.tick(600000);
+  await tick();
+  assert.equal(checks.length,2);
+  assert.match(checks[0],/method:'HEAD'/);
+  assert.equal(cloud.state().expired,true);
+  assert.equal(cloud.state().connected,false);
+  assert.equal(cloud.state().tasks,null);
+  assert.deepEqual(calls,[]);
+});
+
+test('WO-20 Android fills Vue fields through the native setter without submitting or overwriting edits',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wo20-fill-'));
+  t.after(()=>fs.rmSync(dir,{force:true,recursive:true}));
+  const url=require('../cloud-core.cjs').base+'login/pc/login.html#/';
+  let saved,script;
+  const storage={isAsyncEncryptionAvailable:()=>true,encryptStringAsync:value=>{saved=value;return Buffer.from('cipher');},
+    decryptStringAsync:()=>({result:saved})};
+  const cloud=require('../../android/host/cloud.cjs').createCloud(dir,storage,async(op,b)=>{script=b.script;return true;});
+  cloud.register(()=>{},()=>false,()=>{});
+  t.after(()=>cloud.close());
+  await cloud.saveAccount({profileId:'default',account:'示例',password:'offline',consent:true});
+  cloud.changed({profileId:'default',visible:true,seq:1,tabs:[{id:1,visit:1,url,active:true}]});
+  await new Promise(resolve=>setImmediate(resolve));
+  const events=[];
+  class HTMLInputElement{
+    constructor(){Object.defineProperty(this,'value',{get:()=>this.current,set(){throw Error('overridden');}});}
+    set value(value){this.current=value;}
+    getClientRects(){return [{}];}
+    dispatchEvent(e){events.push([this.current,e.type,e.bubbles]);}
+  }
+  const name=new HTMLInputElement(),password=new HTMLInputElement();
+  const box={querySelector:selector=>selector.includes('type=password')?password:selector.includes('账号')?name:null};
+  const document={querySelector:()=>box};
+  const fill=()=>require('node:vm').runInNewContext(script,{HTMLInputElement,location:{href:url},document,Event});
+  assert.equal(fill(),true);
+  assert.deepEqual(events,[['示例','input',true],['示例','change',true],['offline','input',true],['offline','change',true]]);
+  name.current='手动编辑';
+  assert.equal(fill(),false);
+  assert.equal(name.current,'手动编辑');
+});
+
+test('WO-20 Android manifest references valid adaptive layers, notification and full density icons',()=>{
+  const {DOMParser}=require('@xmldom/xmldom'),{PNG}=require('pngjs');
+  const xml=file=>new DOMParser({onError:(_,message)=>assert.fail(message)}).parseFromString(fs.readFileSync(path.join(main,file),'utf8'),'application/xml');
+  const app=xml('AndroidManifest.xml').getElementsByTagName('application')[0];
+  for(const [attr,name] of [['icon','ic_launcher'],['roundIcon','ic_launcher_round']]){
+    assert.equal(app.getAttribute('android:'+attr),'@mipmap/'+name);
+    const icon=xml('res/mipmap-anydpi-v26/'+name+'.xml');
+    for(const layer of ['background','foreground','monochrome']){
+      const ref=icon.getElementsByTagName(layer)[0].getAttribute('android:drawable');
+      assert.equal(ref,'@drawable/ic_launcher_'+layer);
+      const vector=xml('res/'+ref.slice(1)+'.xml');
+      assert.equal(vector.documentElement.getAttribute('android:width'),'108dp');
+      if(layer==='background')continue;
+      const group=vector.getElementsByTagName('group')[0];
+      const axis=(k,v)=>v*group.getAttribute('android:scale'+k)+Number(group.getAttribute('android:translate'+k))-54;
+      for(const p of Array.from(group.getElementsByTagName('path'))){
+        const nums=p.getAttribute('android:pathData').match(/-?[\d.]+/g);
+        for(let i=0;i<nums.length;i+=2)assert.ok(Math.hypot(axis('X',nums[i]),axis('Y',nums[i+1]))<=33);
+      }
+    }
+    for(const [density,size] of Object.entries({mdpi:48,hdpi:72,xhdpi:96,xxhdpi:144,xxxhdpi:192})){
+      const png=PNG.sync.read(fs.readFileSync(path.join(main,'res/mipmap-'+density,name+'.png')));
+      assert.deepEqual([png.width,png.height],[size,size]);
+      if(attr==='roundIcon')for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+        const d=Math.hypot(x+.5-size/2,y+.5-size/2)-size/2;
+        if(Math.abs(d)>.75)assert.equal(png.data[(x+y*size)*4+3],d>0?0:255);
+      }
+    }
+  }
+  assert.match(kotlin('GradingService'),/setSmallIcon\(R.drawable.ic_stat_grading\)/);
+  assert.equal(xml('res/drawable/ic_stat_grading.xml').documentElement.getAttribute('android:width'),'24dp');
+});
+
+if(process.env.GRADE_TEST_WITH_PAGE)test('WO-20 Android insets, system back, keyboard and cloud bounds',async()=>{
+  await require(process.env.GRADE_TEST_WITH_PAGE)(async page=>{
+    const errors=await require('./review-ui.cjs').reviewFixture(page,390,844);
+    await page.waitForSelector('#bar .brand');
+    const js=src=>page.evaluate(src);
+    await js(`env.platform='android';env.components.doubao=false;document.body.classList.remove('mac');
+      const style=document.documentElement.style;
+      style.setProperty('--sat','44px');style.setProperty('--sab','24px');
+      state.active=null;state.page='home';deskNav.clear();render(true)`);
+    assert.deepEqual(await js('[bar.getBoundingClientRect().top,innerHeight-dock.getBoundingClientRect().bottom]'),[50,30]);
+    assert.equal(await js('deskNav.handleBack()'),false);
+    await js("command('go:records')");
+    await js("command('detail:0')");
+    assert.ok(await js("$('.sheet-grid .spread').getBoundingClientRect().top>=44&&$('.dialog-foot button').getBoundingClientRect().bottom<=820"));
+    assert.equal(await js('deskNav.handleBack()'),true);
+    assert.equal(await js('modal.open'),false);
+    assert.equal(await js('deskNav.handleBack()'),true);
+    await page.waitForFunction("state.page==='home'");
+    assert.equal(await js('deskNav.handleBack()'),false);
+    await js("command('assistant')");
+    await page.focus('#assistText');
+    await js("document.documentElement.style.setProperty('--sab','0px')");
+    await page.setViewportSize({width:390,height:460});
+    await page.waitForSelector('.short-chat');
+    assert.ok(await js(`!modal.style.getPropertyValue('--chat-height')&&$('.dialog-foot').getBoundingClientRect().bottom===460&&
+      $('#assistText').getBoundingClientRect().bottom<460`));
+    await page.setViewportSize({width:390,height:740});
+    await js(`close();document.documentElement.style.setProperty('--sat','0px');document.documentElement.style.setProperty('--sab','24px');
+      window.portalRoute=()=>{};integratedCloud.update({visible:true,tabs:[],login:true,loading:true})`);
+    assert.ok(await js(`$('.platform-bar').getBoundingClientRect().top===0&&
+      $('#remote-slot').getBoundingClientRect().bottom<=dock.getBoundingClientRect().top&&
+      $('#embedded').getBoundingClientRect().bottom===dock.getBoundingClientRect().top`));
+    assert.ok(await js(`[document.body,bar,stage,dock,$('#embedded'),$('#remote-slot')].every(e=>e.scrollWidth<=e.clientWidth+1)`));
     assert.deepEqual(errors,[]);
   });
 });

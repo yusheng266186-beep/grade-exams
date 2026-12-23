@@ -17,6 +17,16 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
+internal fun WebView.useDesktopChrome() {
+    val chrome = Regex("""Chrome/\d+(?:\.\d+)*""").find(WebSettings.getDefaultUserAgent(context))?.value
+        ?: "Chrome/131.0.0.0"
+    settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+    CookieManager.getInstance().apply {
+        setAcceptCookie(true)
+        setAcceptThirdPartyCookies(this@useDesktopChrome, true)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 class CloudWebViewManager(
     private val frame: FrameLayout,
@@ -47,6 +57,9 @@ class CloudWebViewManager(
         val host = uri.host ?: return false
         return uri.scheme == "https" && (host == "istudyway.com.cn" || host.endsWith(".istudyway.com.cn"))
     }
+
+    private fun isLogin(url: String) = url.contains("/zhihuiyun/login/") &&
+        !url.substringBefore('?').endsWith("/zhihuiyun/login/index.html#/home")
 
     private class Tab(val profile: String, val id: Int, val web: WebView) {
         var visit = 0
@@ -93,6 +106,11 @@ class CloudWebViewManager(
     private fun create(): Tab {
         val web = WebView(frame.context)
         if (multi) WebViewCompat.setProfile(web, "teacher-$profile")
+        web.useDesktopChrome()
+        if (multi) WebViewCompat.getProfile(web).cookieManager.apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(web, true)
+        }
         val tab = Tab(profile, ++nextId, web)
         tabs.add(tab)
         web.settings.apply {
@@ -115,6 +133,7 @@ class CloudWebViewManager(
             }
 
             private fun navigate(url: String) {
+                if (isLogin(tab.url) && !isLogin(url)) flush()
                 tab.invalidate()
                 tab.visit = ++visitId
                 tab.url = url
@@ -131,29 +150,25 @@ class CloudWebViewManager(
                 if (url != tab.url) { navigate(url); sync(tab.profile) }
             }
 
-            override fun onPageFinished(view: WebView, url: String) {
-                if (tab !in tabs || view.url != url) return
+            override fun onPageFinished(view: WebView, finished: String) {
+                // The SPA can change its fragment before the document finishes loading.
+                val url = view.url ?: return
+                if (tab !in tabs || url.substringBefore('#') != finished.substringBefore('#')) return
                 if (url != tab.url) navigate(url)
                 tab.loading = false
                 if (trusted(url) && !tab.error) {
-                    val signIn = url.contains("/zhihuiyun/login/")
-                    val tasks = url.contains("/dajingOnlineReading/index.html#/markingTask")
-                    val viewport = when {
-                        signIn -> "width=device-width,initial-scale=1,user-scalable=yes"
-                        tasks -> "width=720,user-scalable=yes"
-                        else -> ""
-                    }
+                    val signIn = isLogin(url)
+                    if (!signIn) flush()
                     val style = theme + if (signIn) login + """
                         #login .loginbox{max-width:96vw!important;box-sizing:border-box!important}
                         #login .login_box{align-items:safe center!important}
                     """ else ""
                     view.evaluateJavascript("""
                         (()=>{
-                          const content = ${JSONObject.quote(viewport)};
-                          if (content && matchMedia('(max-device-width: 820px)').matches) {
+                          if ($signIn) {
                             const meta = document.querySelector('meta[name=viewport]') || document.createElement('meta');
                             meta.name = 'viewport';
-                            meta.content = content;
+                            meta.content = 'width=device-width,initial-scale=1,user-scalable=yes';
                             if (!meta.isConnected) document.head.append(meta);
                           }
                           const style = document.createElement('style');
@@ -238,6 +253,10 @@ class CloudWebViewManager(
 
     fun close() { tabs.toList().forEach(::remove) }
 
+    fun canGoBack(): Boolean = shown && active[profile]?.web?.canGoBack() == true
+
+    fun goBack() { active[profile]?.web?.goBack() }
+
     fun command(b: JSONObject, reply: Reply) {
         val owner = b.getString("profileId")
         val key = b.getString("key")
@@ -267,11 +286,13 @@ class CloudWebViewManager(
             }
             "layout" -> {
                 if (shown && b.getInt("seq") == sequences[owner]) {
-                    val scale = work.scale
-                    fun pixels(name: String) = (b.getDouble(name) * scale).roundToInt()
-                    frame.layoutParams = FrameLayout.LayoutParams(pixels("width"), pixels("height")).apply {
-                        leftMargin = pixels("x")
-                        topMargin = pixels("y")
+                    val density = frame.resources.displayMetrics.density
+                    fun pixels(name: String, limit: Int) = (b.getDouble(name) * density).roundToInt().coerceIn(0, limit)
+                    val x = pixels("x", work.width)
+                    val y = pixels("y", work.height)
+                    frame.layoutParams = FrameLayout.LayoutParams(pixels("width", work.width - x), pixels("height", work.height - y)).apply {
+                        leftMargin = x
+                        topMargin = y
                     }
                 }
                 reply.complete(null)

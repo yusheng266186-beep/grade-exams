@@ -2,16 +2,19 @@
 const fs=require('node:fs'),path=require('node:path');
 const {profileStore}=require('../../desktop/cloud-profiles.cjs');
 const {accountStore,isAccountPage}=require('../../desktop/cloud-account.cjs');
-const {base,routes,trusted,pageKey,taskUrl,homeUrl,visibleRows,bringTaskIntoView,dismissFullscreenPrompt}=require('../../desktop/cloud-core.cjs');
+const {base,routes,trusted,pageKey,taskUrl,homeUrl,centerUrl,visibleRows,bringTaskIntoView,dismissFullscreenPrompt,checkTask}=require('../../desktop/cloud-core.cjs');
 const {allowed,onPaper}=require('../../engine/platform.cjs');
 const script=(fn,...args)=>'('+fn+')('+args.map(x=>JSON.stringify(x)).join(',')+')';
 function fillLogin(url,{account,password},replace){
   if(location.href!==url||document.hidden)return false;
   const box=document.querySelector('#login .login_box .loginbox');
-  const fields=[box?.querySelector('input[placeholder="请输入账号"]'),box?.querySelector('input[type=password][placeholder="请输入密码"]')];
+  const fields=[box?.querySelector('input[placeholder*="账号"],input[placeholder*="帐号"],input[autocomplete=username]'),
+    box?.querySelector('input[type=password],input[placeholder*="密码"]')];
   if(fields.some(el=>!el?.getClientRects().length||el.disabled||el.readOnly||!replace&&el.value))return false;
-  fields.forEach((el,i)=>{
-    el.value=i?password:account;
+  const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+  set.call(fields[0],account);
+  set.call(fields[1],password);
+  fields.forEach(el=>{
     el.dispatchEvent(new Event('input',{bubbles:true}));
     el.dispatchEvent(new Event('change',{bubbles:true}));
   });
@@ -19,7 +22,7 @@ function fillLogin(url,{account,password},replace){
 }
 function createCloud(home,storage,bridge){
   const store=profileStore(home),sessions=new Map();
-  let send,busy,onMatch,timer,refreshing=false,revision=0;
+  let send,busy,onMatch,timer,heartbeatTimer,refreshing=false,beating=false,revision=0;
   function current(id=store.current()){
     if(id!==store.current())throw Error('当前教师档案已切换。');
     return session(id);
@@ -41,8 +44,10 @@ function createCloud(home,storage,bridge){
     if(Object.keys(patch).every(k=>JSON.stringify(s.state[k])===JSON.stringify(patch[k])))return;
     Object.assign(s.state,patch);
     if(before!==s.state.connected){
-      if(s.state.connected)fs.writeFileSync(s.flag,'resume');
-      else fs.rmSync(s.flag,{force:true});
+      if(s.state.connected){
+        fs.writeFileSync(s.flag,'resume');
+        if(s===current())void background(route('flush'));
+      }else fs.rmSync(s.flag,{force:true});
       notify();
     }
     if(s===current())send('online',s.state);
@@ -54,6 +59,12 @@ function createCloud(home,storage,bridge){
     send('cloud',{profileId:s.profileId,visible:s.visible,revision:++revision,tabs,active,login:active==='login',
       ready:s.tabs.some(t=>allowed(t.url)),visit:tab?.visit,loading:tab?.loading,error:tab?.error,canBack:tab?.canBack,canForward:tab?.canForward});
   }
+  function reset(s,expired){
+    s.generation++;
+    if(!s.state.connected)fs.rmSync(s.flag,{force:true}); // Failed startup restore.
+    publish(s,{connected:false,expired,paper:null,tasks:null,loading:false});
+  }
+  const landing=(s,url)=>homeUrl(url)||s.afterLogin&&centerUrl(url)&&!taskUrl(url);
   function changed({profileId,tabs,visible,seq}){
     const s=sessions.get(profileId);
     if(!s||seq<=s.seq)return;
@@ -61,20 +72,28 @@ function createCloud(home,storage,bridge){
     const tab=selected(s);
     if(!tabs.some(t=>allowed(t.url))&&s.state.paper)publish(s,{paper:null});
     if(tab&&pageKey(tab.url)==='login'){
-      s.generation++;
-      fs.rmSync(s.flag,{force:true});
-      publish(s,{connected:false,expired:s.state.connected||s.state.expired,paper:null,tasks:null,loading:false});
-    }else if(tab&&!tab.loading&&!tab.error&&homeUrl(tab.url)&&s===current()){
+      s.afterLogin=true;
+      reset(s,s.state.connected||s.state.expired);
+    }else if(tab&&taskUrl(tab.url)&&s.afterLogin){
+      s.afterLogin=false;
+      publish(s,{expired:false});
+    }else if(tab&&!tab.loading&&!tab.error&&(s.afterLogin||!s.state.connected)&&landing(s,tab.url)&&s===current()&&s.landingVisit!==tab.visit){
       publish(s,{connected:true,expired:false});
-      setTimeout(()=>{if(s===current()&&homeUrl(selected(s)?.url||''))open('tasks');},650).unref();
+      // Allow the landing page to finish writing session state before leaving it.
+      s.landingVisit=tab.visit;
+      clearTimeout(s.redirect);
+      s.redirect=setTimeout(()=>{
+        const live=selected(s);
+        if(s===current()&&live?.visit===tab.visit&&!live.error&&landing(s,live.url))open('tasks',!s.visible);
+      },650).unref();
     }
     if(s===current()){sync();void refresh();}
   }
   const route=(key,args={},s=current())=>bridge('cloud',{...args,key,profileId:s.profileId});
   const background=p=>p.catch(e=>send('notice',e.message));
   function open(key='resume',hidden=false){
-    const s=current();
-    if(key==='resume'&&selected(s))return background(route('select',{id:selected(s).id}));
+    const s=current(),tab=selected(s);
+    if(key==='resume'&&tab&&(!s.state.expired||pageKey(tab.url)==='login'))return background(route('select',{id:tab.id}));
     if(!s.state.connected&&!hidden)key='login';
     if(!Object.hasOwn(routes,key))key='tasks';
     return background(route('open',{url:base+routes[key][1],hidden}));
@@ -152,7 +171,7 @@ function createCloud(home,storage,bridge){
     const s=current(),tab=s.tabs.find(t=>taskUrl(t.url));
     if(!tab)throw Error('请先打开阅卷任务。');
     const rows=await documentFor(s,tab).evaluate(visibleRows);
-    if(rows==='expired')publish(s,{connected:false,expired:true,tasks:null,paper:null});
+    if(rows==='expired')reset(s,true);
     if(rows!=='empty'&&(!Array.isArray(rows)||!rows.length))throw Error('请检查登录状态与考试筛选条件。');
     const tasks=rows==='empty'?[]:rows;
     const first=!s.state.tasks;
@@ -160,17 +179,39 @@ function createCloud(home,storage,bridge){
     if(first&&selected(s)?.id===tab.id&&s.visible)await hide();
     return tasks;
   }
+  async function heartbeat(){
+    const s=current();
+    if(beating||refreshing||busy()||!s.state.connected||s.state.loading)return;
+    const ready=s.tabs.filter(t=>!t.loading&&!t.error);
+    if(ready.some(t=>pageKey(t.url)==='login'))return;
+    const papers=ready.filter(t=>allowed(t.url)),task=ready.find(t=>taskUrl(t.url));
+    if(papers.length!==1&&!task)return;
+    beating=true;
+    try{
+      const expired=papers.length===1?(await paper(s)('locate',{checkSession:true,heartbeat:true})).expired:
+        await documentFor(s,task).evaluate(checkTask,task.url);
+      if(expired===true&&!busy()){
+        reset(s,true);
+        send('notice','智慧教育云登录已过期，请手动重新登录。');
+      }
+    }catch{/* Network errors and tab changes do not prove expiry. */}finally{beating=false;}
+  }
   async function refresh(){
-    if(refreshing||busy())return;
+    if(refreshing||beating||busy())return;
     refreshing=true;
     const s=current(),t=selected(s);
     try{
       if(!t||t.loading||t.error||!s.visible&&s.state.connected&&(s.state.tasks||s.state.paper))return;
       const doc=documentFor(s,t);
       if(isAccountPage(t.url)&&s.visible&&s.account.has()&&s.filled!==t.visit){
-        const saved=await s.account.load();
+        const saved=await s.account.load().catch(e=>{
+          if(s===current()&&s.visible&&selected(s)?.visit===t.visit&&s.warned!==t.visit){
+            s.warned=t.visit;
+            send('notice',e.message);
+          }
+        });
         if(saved&&s.visible&&selected(s)?.id===t.id&&s.account.has()&&await doc.evaluate(fillLogin,t.url,saved,!!s.replace)){s.filled=t.visit;s.replace=false;}
-      }else if(taskUrl(t.url))await readList();
+      }else if(taskUrl(t.url)&&!s.state.expired)await readList();
       else if(allowed(t.url)){
         if(s.dismissed!==t.visit&&await doc.evaluate(dismissFullscreenPrompt,t.url))s.dismissed=t.visit;
         const execute=paper(s),located=await execute('locate');
@@ -212,7 +253,11 @@ function createCloud(home,storage,bridge){
   }
   function restore(){const s=current();if(!s.tabs.length&&fs.existsSync(s.flag))open('tasks',true);}
   return {
-    register(emit,isBusy,match){send=emit;busy=isBusy;onMatch=match;current();timer=setInterval(refresh,2000).unref();},
+    register(emit,isBusy,match){
+      send=emit;busy=isBusy;onMatch=match;current();
+      heartbeatTimer=setInterval(heartbeat,10*60*1000).unref();
+      timer=setInterval(refresh,2000).unref();
+    },
     state:()=>current().state,profiles,change,open,hide,portal,sync,changed,restore,readList,lock,
     page(op,arg,id){
       if(!['preview','locate','peerStats'].includes(op))throw Error('请先锁定阅卷页。');
@@ -236,7 +281,11 @@ function createCloud(home,storage,bridge){
     cancelSave:id=>current(id).account.cancelSave(),
     updateProgress(binding,data){const s=current();if(s.state.paper?.binding===binding)publish(s,{paper:{...s.state.paper,...data}});},
     remember(id,teachers){current(id);store.remember(id,teachers);notify();},
-    flush:()=>route('flush'),close(){clearInterval(timer);return background(route('close'));}
+    flush:()=>route('flush'),close(){
+      clearInterval(timer);clearInterval(heartbeatTimer);
+      for(const s of sessions.values())clearTimeout(s.redirect);
+      return background(route('close'));
+    }
   };
 }
 module.exports={createCloud};

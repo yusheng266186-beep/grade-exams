@@ -7,8 +7,11 @@
     if(action==='import'){
       if(!events){pendingImport=true;return;}
       command('importJob').catch(e=>toast(e.message));
-    }else if(document.querySelector('#writingDesk').open)document.querySelector('#writingDesk').close();
-    else for(const fn of listeners)fn({type:'navigateHistory',data:'back'});
+    }else if(action==='back'){
+      const editor=document.querySelector('#writingDesk');
+      if(editor.open){editor.close();return true;}
+      return deskNav.handleBack();
+    }
   };
   const listeners=new Set();
   async function post(route,payload){

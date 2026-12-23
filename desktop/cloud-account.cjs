@@ -3,6 +3,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {randomUUID}=require('node:crypto');
+const {storageError}=require('../orchestrator/diagnostic-logs.cjs');
 const origin='https://www.istudyway.com.cn';
 const loginPaths=['/zhihuiyun/login/index.html','/zhihuiyun/login/pc/login.html'];
 function isAccountPage(url){
@@ -41,20 +42,20 @@ function accountStore(dir,storage){
         timeout=setTimeout(cancel,60000);
       });
       const encrypted=async()=>{
-        if(!await available()||id!==revision)throw Error();
+        if(!await available()||id!==revision)throw Error('VAULT_UNAVAILABLE');
         return storage.encryptStringAsync(JSON.stringify({version:1,origin,account:account.trim(),password}));
       };
       const cipher=await Promise.race([encrypted(),stopped]);
       if(revision!==id)throw Error();
       write(cipher);
-    }catch{throw Error(unavailable);}
+    }catch(e){throw storageError(unavailable,e);}
     finally{clearTimeout(timeout);cancel=null;}
   }
   async function load(){
     if(!has())return null;
     const id=revision;
     try{
-      if(!await available())throw Error();
+      if(!await available())throw Error('VAULT_UNAVAILABLE');
       if(id!==revision)return null;
       const st=fs.lstatSync(file);
       if(!st.isFile()||!st.size||st.size>65536)throw Error();
@@ -68,9 +69,9 @@ function accountStore(dir,storage){
         write(cipher);
       }
       return {account:value.account,password:value.password};
-    }catch{
+    }catch(e){
       if(id!==revision)return null;
-      throw Error('本机保存的账号无法解锁。请手动登录，或在账号与设置中重新保存。');
+      throw storageError('本机保存的账号无法解锁。请手动登录，或在账号与设置中重新保存。',e);
     }
   }
   function forget(){
