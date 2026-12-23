@@ -1213,7 +1213,7 @@ async function command(cmd){
     case 'peer':return peerPanel.action(arg);
     case 'askSheet':return assistantUI.currentSheet();
     case 'assistant':return assistantUI.action(...cmd.split(':').slice(1));
-    case 'portal':return window.portalRoute(arg,{id:Number(cmd.split(':')[2])});
+    case 'portal':return window.portalRoute(arg,arg==='viewportMode'?{mode:cmd.split(':')[2]}:{id:Number(cmd.split(':')[2])});
     case 'ref':return materials.action(...cmd.split(':').slice(1));
     case 'close':return close();
     case 'go':return go(arg);
@@ -1291,7 +1291,17 @@ async function command(cmd){
       state.taskQuery='';state.hist=null;close();render();
       return toast('已清除此教师的登录状态和本机保存的账号密码。');
     }
-    case 'syncTasks':try{await call('cloudList');toast('已同步平台当前页的阅卷任务。');}catch{await call('openCloud',{key:'tasks'});}return;
+    case 'syncTasks':
+      try{
+        const tasks=await call('cloudList');
+        if(env.platform==='android')return toast(tasks===null?'正在读取阅卷任务，加载后会自动同步。':
+          tasks.length?'已同步 '+tasks.length+' 场考试。':'当前筛选下暂无考试，请核对学期和月份。');
+        toast('已同步平台当前页的阅卷任务。');
+      }catch(e){
+        if(env.platform==='android')return toast(e.message);
+        await call('openCloud',{key:'tasks'});
+      }
+      return;
     case 'pick':if(!await call('pickTask',{profileId:state.cloud.profileId,index:Number(arg),calm:calm()}))toast('当前页没有唯一匹配的考试，请在平台核对学期、月份和名称。');return;
     case 'cloud':{const profileId=state.cloud.profileId;await save();close();return call('openCloud',{key:arg,profileId});}
     case 'usePaper':case 'capture':{
@@ -1521,7 +1531,9 @@ async function onDeskEvent({type,data}){
   if(type==='online'){
     const switched=state.cloud?.profileId!==data.profileId;
     const prior=state.cloud?.paper;
+    if(data.syncMessage&&!data.loading&&data.syncMessage!==state.cloud?.syncMessage&&!deskNav.cloudOpen())toast(data.syncMessage);
     state.cloud=data;
+    integratedCloud.online();
     if(switched){
       if(modal.open&&!modal.classList.contains('assistant'))close();
       state.taskQuery='';state.undone=false;
@@ -1529,7 +1541,8 @@ async function onDeskEvent({type,data}){
     teacherUI.sync();
     if(switched||!data.connected){state.hist=null;materials.reset();}
     if(state.page==='home'&&!busy())render();
-    if(!switched&&data.paper && data.paper.binding!==prior?.binding&&!busy()){
+    if(!switched&&data.paper && data.paper.binding!==prior?.binding&&!busy()&&
+       !(deskNav.cloudOpen()&&env.platform==='android')){
       if(d()&&!modal.open&&!$('#writingDesk').open){
         await save();
         if(state.cloud!==data)return;

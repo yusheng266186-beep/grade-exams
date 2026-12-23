@@ -69,7 +69,7 @@ function androidHost(paths,bridge,publish){
       platform:'android',capabilities:{resident:false,folder:false,drop:false,directory:false,tray:false},
       send(type,data){
         publish(type,data);
-        if(['started','progress','finished'].includes(type))update('grading',{type,count:data.count,total:data.total});
+        if(['started','progress','finished'].includes(type))update('grading',{type,mode:data.mode,count:data.count,total:data.total});
       },
       openExternal:url=>bridge('external',{url}),
       trashItem(dir){
@@ -90,6 +90,8 @@ function androidHost(paths,bridge,publish){
   cloud.register(controller.send,controller.businessBusy,controller.matchLegacy);
   async function desk(op,body){
     if(op==='androidDim')return bridge('dim',{on:true});
+    if(op==='cloudPages')return cloud.agentPages();
+    if(op==='cloudNavigate')return cloud.navigate(body);
     if(op==='drop')throw Error('请使用文件选择器。');
     const save={};
     try{
@@ -163,7 +165,9 @@ async function start(env=process.env){
         streams.add(res);
         const timer=setInterval(()=>res.write(': heartbeat\n\n'),20000);
         res.on('close',()=>{clearInterval(timer);streams.delete(res);});
+        // Restore can finish between the initial desk call and EventSource connecting.
         cloud.sync();
+        controller.send('online',cloud.state());
         return;
       }
       if(req.method!=='POST')return json({error:'Not found'},404);

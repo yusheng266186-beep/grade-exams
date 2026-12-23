@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {profileStore}=require('../../desktop/cloud-profiles.cjs');
-const {inspectPage}=require('../../desktop/cloud-navigation.cjs');
+const {inspectPage,pageInfo}=require('../../desktop/cloud-navigation.cjs');
 const {accountStore,isAccountPage}=require('../../desktop/cloud-account.cjs');
 const {base,routes,trusted,pageKey,taskUrl,homeUrl,centerUrl,visibleRows,bringTaskIntoView,dismissFullscreenPrompt,checkTask}=require('../../desktop/cloud-core.cjs');
 const {allowed,onPaper}=require('../../engine/platform.cjs');
@@ -23,7 +23,7 @@ function fillLogin(url,{account,password},replace){
 }
 function createCloud(home,storage,bridge){
   const store=profileStore(home),sessions=new Map();
-  let send,busy,onMatch,timer,heartbeatTimer,refreshing=false,beating=false,revision=0;
+  let send,busy,onMatch,timer,heartbeatTimer,refreshing=false,refreshPending=false,beating=false,revision=0,layoutSeq=0;
   function current(id=store.current()){
     if(id!==store.current())throw Error('当前教师档案已切换。');
     return session(id);
@@ -33,7 +33,7 @@ function createCloud(home,storage,bridge){
       const dir=store.directory(profileId);
       fs.mkdirSync(dir,{recursive:true});
       const account=accountStore(dir,storage);
-      sessions.set(profileId,{profileId,account,flag:path.join(dir,'cloud-session'),tabs:[],visible:false,seq:0,generation:0,
+      sessions.set(profileId,{profileId,account,flag:path.join(dir,'cloud-session'),tabs:[],visible:false,seq:0,generation:0,dismissed:new Set(),
         state:{profileId,connected:false,tasks:null,paper:null,loading:false,expired:false,remembered:account.has()}});
     }
     return sessions.get(profileId);
@@ -54,24 +54,36 @@ function createCloud(home,storage,bridge){
     if(s===current())send('online',s.state);
   }
   const selected=s=>s.tabs.find(t=>t.active);
+  const ready=t=>!t.loading&&!t.error;
+  const papersIn=s=>s.tabs.filter(t=>allowed(t.url));
+  const sameDocument=(a,b)=>a?.id===b.id&&a.visit===b.visit&&a.url===b.url;
+  const tabTitle=url=>routes[pageKey(url)]?.[0]||(allowed(url)?'题块评阅':
+    centerUrl(url)&&url.includes('#/chooseBlock')?'选择题块':'智慧教育云');
   function sync(){
-    const s=current(),tab=selected(s),active=tab&&pageKey(tab.url);
-    const tabs=s.tabs.map(({id,url,active})=>({id,active,title:routes[pageKey(url)]?.[0]||(allowed(url)?'题块评阅':'智慧教育云')}));
+    const s=current(),tab=selected(s),active=tab&&pageKey(tab.url),papers=papersIn(s);
+    const tabs=s.tabs.map(({id,url,active})=>({id,active,title:tabTitle(url)}));
     send('cloud',{profileId:s.profileId,visible:s.visible,revision:++revision,tabs,active,login:active==='login',
-      ready:s.tabs.some(t=>allowed(t.url)),visit:tab?.visit,loading:tab?.loading,error:tab?.error,canBack:tab?.canBack,canForward:tab?.canForward});
+      ready:!s.state.expired&&papers.length===1&&!papers[0].error,viewportMode:s.viewportMode||'fit',
+      visit:tab?.visit,loading:tab?.loading,error:tab?.error,canBack:tab?.canBack,canForward:tab?.canForward});
   }
   function reset(s,expired){
     s.generation++;
     if(!s.state.connected)fs.rmSync(s.flag,{force:true}); // Failed startup restore.
-    publish(s,{connected:false,expired,paper:null,tasks:null,loading:false});
+    clearTimeout(s.syncTimer);
+    publish(s,{connected:false,expired,paper:null,tasks:null,loading:false,syncMessage:''});
   }
   const landing=(s,url)=>homeUrl(url)||s.afterLogin&&centerUrl(url)&&!taskUrl(url);
-  function changed({profileId,tabs,visible,seq}){
+  function changed({profileId,tabs,visible,seq,viewportMode}){
     const s=sessions.get(profileId);
     if(!s||seq<=s.seq)return;
-    Object.assign(s,{tabs,visible,seq});
+    // WebView may report raw Chinese in the fragment. The page's location.href
+    // and the shared inspection helpers use the browser's serialized URL.
+    tabs=tabs.map(t=>trusted(t.url)?{...t,url:new URL(t.url).href}:t);
+    Object.assign(s,{tabs,visible,seq,viewportMode});
     const tab=selected(s);
-    if(!tabs.some(t=>allowed(t.url))&&s.state.paper)publish(s,{paper:null});
+    const papers=papersIn(s);
+    for(const visit of s.dismissed)if(!papers.some(t=>t.visit===visit))s.dismissed.delete(visit);
+    if(s.state.paper&&(papers.length!==1||!sameDocument(papers[0],s.paperTab)||papers[0].error))publish(s,{paper:null});
     if(tab&&pageKey(tab.url)==='login'){
       s.afterLogin=true;
       reset(s,s.state.connected||s.state.expired);
@@ -88,12 +100,17 @@ function createCloud(home,storage,bridge){
         if(s===current()&&live?.visit===tab.visit&&!live.error&&landing(s,live.url))open('tasks',!s.visible);
       },650).unref();
     }
-    if(s===current()){sync();void refresh();}
+    if(s===current()){
+      sync();
+      if(refreshing)refreshPending=true;
+      else void refresh();
+    }
   }
   const route=(key,args={},s=current())=>bridge('cloud',{...args,key,profileId:s.profileId});
   const background=p=>p.catch(e=>send('notice',e.message));
   function open(key='resume',hidden=false){
-    const s=current(),tab=selected(s);
+    const s=current(),papers=papersIn(s);
+    const tab=!s.state.expired&&papers.length===1&&ready(papers[0])?papers[0]:selected(s);
     if(key==='resume'&&tab&&(!s.state.expired||pageKey(tab.url)==='login'))return background(route('select',{id:tab.id}));
     if(!s.state.connected&&!hidden)key='login';
     if(!Object.hasOwn(routes,key))key='tasks';
@@ -109,8 +126,13 @@ function createCloud(home,storage,bridge){
     if(key==='state')return sync();
     if(key==='work')return hide();
     if(key==='layout'){
-      if(s.visible&&args.revision===revision)return route('layout',{...args,seq:s.seq});
-      return;
+      // State notifications can overtake a measurement. Only a newer measurement
+      // supersedes it, including resizes within one render.
+      const {revision,layoutSeq:step=0,width,height}=args;
+      if(!s.visible||!(width>0&&height>0)||revision<s.layoutRevision||
+        revision===s.layoutRevision&&step<s.layoutStep)return;
+      s.layoutRevision=revision;s.layoutStep=step;
+      return route('layout',{...args,seq:++layoutSeq});
     }
     if(busy())return false;
     if(key==='restore'){
@@ -120,6 +142,7 @@ function createCloud(home,storage,bridge){
     }
     if(!s.visible)return;
     if(key==='link'){await hide();send('capture',s.profileId);}
+    else if(key==='viewportMode')return route(key,{mode:args.mode==='zoom'?'zoom':'fit'});
     else if(Object.hasOwn(routes,key))return open(key);
     else if(['back','forward','reload','select','dismiss'].includes(key))return route(key,{id:args.id});
   }
@@ -127,23 +150,74 @@ function createCloud(home,storage,bridge){
     const generation=s.generation;
     function check(){
       const live=s.tabs.find(t=>t.id===tab.id);
-      if(current()!==s||s.generation!==generation||!live||live.visit!==tab.visit||live.url!==tab.url||live.loading||live.error||!trusted(tab.url))
+      if(current()!==s||s.generation!==generation||!sameDocument(live,tab)||!ready(live)||!trusted(tab.url))
         throw Error('页面已切换，请重新核对。');
     }
     async function evaluate(fn,...args){
       check();
-      const result=await bridge('evalAsync',{profileId:s.profileId,id:tab.id,visit:tab.visit,url:tab.url,script:script(fn,...args),timeoutMs:90000});
+      const result=await bridge('evalAsync',{profileId:s.profileId,id:tab.id,visit:tab.visit,url:tab.url,script:script(fn,...args),
+        timeoutMs:fn===visibleRows||fn===dismissFullscreenPrompt?12000:90000});
       check();return result;
     }
     return {check,evaluate};
   }
+  // Expose the portal's tab buttons to the existing inspect_page / click_entry
+  // tool. Match both the label and the tab ID, even for identical paper titles.
+  const tabEntry=t=>({text:tabTitle(t.url),context:'智慧教育云标签页 '+t.id});
   async function inspect(click){
     const s=current(),tab=selected(s);
     if(!tab||tab.loading||tab.error)throw Error('请先打开智慧教育云页面并等待加载完成。');
-    return inspectPage(tab.url,click,documentFor(s,tab).evaluate);
+    const result=await inspectPage(tab.url,click,documentFor(s,tab).evaluate);
+    if(click)return result;
+    const pages=agentPages();
+    for(const [i,p] of pages.entries())if(!p.active&&p.ready)p.entry=tabEntry(s.tabs[i]);
+    return {...result,pages};
+  }
+  function agentPages(){
+    return current().tabs.map(t=>{
+      const info=pageInfo(t.url);
+      return {id:t.id,url:info?.url||'',key:pageKey(t.url),active:!!t.active,
+        ready:!!info&&!info.login&&ready(t),loading:!!t.loading,error:!!t.error};
+    });
+  }
+  async function navigate({action,id,match,contextMatch='',profileId}){
+    if(busy())throw Error('请先等待当前任务或登录结束。');
+    const s=current(profileId),[main,...extras]=s.tabs;
+    const eligible=t=>{
+      const info=t&&pageInfo(t.url);
+      return info&&!info.login;
+    };
+    if(action==='tasks'){
+      if(main&&taskUrl(main.url)&&s.state.connected){
+        await route('select',{id:main.id},s);
+        await route('reload',{},s);
+      }else await open('tasks');
+      return true;
+    }
+    if(action==='clickText'){
+      const pane=s.tabs.find(t=>!t.active&&tabEntry(t).context===contextMatch);
+      if(pane&&tabTitle(pane.url)===match)return navigate({action:'selectPane',id:pane.id,profileId:s.profileId});
+      if(!s.visible)throw Error('请先选择要操作的标签页。');
+      return inspect({match,contextMatch});
+    }
+    if(action==='selectPane'){
+      const tab=s.tabs.find(t=>t.id===id);
+      if(!eligible(tab))throw Error('无法选择该标签页。');
+      await route('select',{id},s);
+      return true;
+    }
+    if(action==='closeExtraPanes'){
+      if(!main||!taskUrl(main.url))throw Error('请先打开主任务页。');
+      if(!extras.every(eligible))throw Error('请先手动核对登录页或非平台标签页。');
+      for(const t of extras)await route('dismiss',{id:t.id},s);
+      await route('select',{id:main.id},s);
+      publish(s,{paper:null});
+      return extras.length;
+    }
+    throw Error('不允许此导航操作。');
   }
   function paper(s){
-    const hits=s.tabs.filter(t=>allowed(t.url));
+    const hits=papersIn(s);
     if(s.state.expired||hits.length!==1)throw Error('请登录并只打开一个目标题的阅卷页。');
     const doc=documentFor(s,hits[0]);
     return async(op,arg={})=>{
@@ -173,24 +247,64 @@ function createCloud(home,storage,bridge){
       return execute(op,{...arg,...fixed});
     }};
   }
-  async function readList(){
-    const s=current(),tab=s.tabs.find(t=>taskUrl(t.url));
-    if(!tab)throw Error('请先打开阅卷任务。');
-    const rows=await documentFor(s,tab).evaluate(visibleRows);
-    if(rows==='expired')reset(s,true);
-    if(rows!=='empty'&&(!Array.isArray(rows)||!rows.length))throw Error('请检查登录状态与考试筛选条件。');
-    const tasks=rows==='empty'?[]:rows;
-    const first=!s.state.tasks;
-    publish(s,{connected:true,expired:false,tasks,loading:false});
-    if(first&&selected(s)?.id===tab.id&&s.visible)await hide();
+  async function scanTasks(s,tabs){
+    const generation=s.generation;
+    const results=await Promise.allSettled(tabs.map(tab=>documentFor(s,tab).evaluate(visibleRows)));
+    if(s!==current()||generation!==s.generation)throw Error('教师或页面已切换，请重新同步。');
+    const rows=new Map();
+    let rendered=false;
+    for(const [i,{value}] of results.entries()){
+      if(!s.tabs.some(t=>sameDocument(t,tabs[i])&&ready(t)))continue;
+      if(value==='expired'){
+        reset(s,true);
+        throw Error('智慧教育云登录已过期，请重新登录。');
+      }
+      if(value==='empty')rendered=true;
+      if(!Array.isArray(value))continue;
+      for(const row of value){
+        const key=JSON.stringify(row.slice(0,3));
+        if(!rows.has(key))rows.set(key,{row,id:tabs[i].id});
+      }
+    }
+    // [] from the extractor means the SPA has not rendered a result yet.
+    if(!rendered&&!rows.size){
+      if(results.every(r=>r.status==='rejected'))throw results[0].reason;
+      if(s.state.tasks===null)publish(s,{tasks:[]});
+      return null;
+    }
+    const tasks=Array.from(rows.values(),x=>x.row);
+    s.taskTabs=Array.from(rows.values(),x=>x.id);
+    clearTimeout(s.syncTimer);
+    publish(s,{connected:true,expired:false,tasks,loading:false,syncMessage:''});
     return tasks;
+  }
+  async function readList(){
+    const s=current(),tabs=s.tabs.filter(t=>taskUrl(t.url));
+    const message='正在同步阅卷任务，页面加载后将自动更新。';
+    publish(s,{loading:true,syncMessage:message});
+    clearTimeout(s.syncTimer);
+    s.syncTimer=setTimeout(()=>{
+      if(s.state.loading)publish(s,{loading:false,syncMessage:'同步超时，请检查网络或刷新阅卷任务页。'});
+    },12000).unref();
+    try{
+      if(!tabs.length||tabs.every(t=>t.error)){
+        await route('open',{url:base+routes.tasks[1],hidden:false});
+        return null;
+      }
+      const loaded=tabs.filter(ready);
+      return loaded.length?await scanTasks(s,loaded):null;
+    }catch(e){
+      clearTimeout(s.syncTimer);
+      publish(s,{loading:false,syncMessage:''});
+      throw Error('同步任务失败。'+e.message);
+    }
   }
   async function heartbeat(){
     const s=current();
-    if(beating||refreshing||busy()||!s.state.connected||s.state.loading)return;
-    const ready=s.tabs.filter(t=>!t.loading&&!t.error);
-    if(ready.some(t=>pageKey(t.url)==='login'))return;
-    const papers=ready.filter(t=>allowed(t.url)),task=ready.find(t=>taskUrl(t.url));
+    if(beating||busy()||!s.state.connected||s.state.loading)return;
+    const tabs=s.tabs.filter(ready);
+    if(tabs.some(t=>pageKey(t.url)==='login'))return;
+    const papers=tabs.filter(t=>allowed(t.url)),task=tabs.find(t=>taskUrl(t.url));
     if(papers.length!==1&&!task)return;
     beating=true;
     try{
@@ -202,35 +316,53 @@ function createCloud(home,storage,bridge){
       }
     }catch{/* Network errors and tab changes do not prove expiry. */}finally{beating=false;}
   }
+  async function fillAccount(s,t){
+    const saved=await s.account.load().catch(e=>{
+      if(s===current()&&s.visible&&selected(s)?.visit===t.visit&&s.warned!==t.visit){
+        s.warned=t.visit;
+        send('notice',e.message);
+      }
+    });
+    if(saved&&s===current()&&s.visible&&selected(s)?.visit===t.visit&&s.account.has()&&
+      await documentFor(s,t).evaluate(fillLogin,t.url,saved,!!s.replace)){
+      s.filled=t.visit;s.replace=false;
+    }
+  }
+  async function scanPapers(s,tabs){
+    await Promise.all(tabs.map(async t=>{
+      if(s.dismissed.has(t.visit))return;
+      if(await documentFor(s,t).evaluate(dismissFullscreenPrompt,t.url).catch(()=>false))s.dismissed.add(t.visit);
+    }));
+    if(s!==current()||busy()||s.state.expired||tabs.length!==1||papersIn(s).length!==1)return;
+    const tab=tabs[0];
+    documentFor(s,tab).check();
+    const execute=paper(s),located=await execute('locate');
+    if(busy()||s.state.paper?.binding===located.binding)return;
+    if(s.state.paper)publish(s,{paper:null});
+    if(!located.ready)return;
+    const {scope,binding,exam,question,block,maxScore,count,total}=await execute('preview');
+    if(binding!==located.binding||busy()||papersIn(s).length!==1)return;
+    const info={scope,binding,exam,question,block,maxScore,count,total};
+    s.paperTab=tab;
+    publish(s,{connected:true,expired:false,paper:info});
+    onMatch?.(s.profileId,info);
+  }
   async function refresh(){
     if(refreshing||beating||busy())return;
-    refreshing=true;
     const s=current(),t=selected(s);
+    const fill=t&&ready(t)&&isAccountPage(t.url)&&s.visible&&s.account.has()&&s.filled!==t.visit;
+    const tabs=s.tabs.filter(ready);
+    const tasks=tabs.filter(t=>taskUrl(t.url)),papers=tabs.filter(t=>allowed(t.url));
+    if(!fill&&(s.state.expired||!tasks.length&&!papers.length))return;
+    refreshing=true;
     try{
-      if(!t||t.loading||t.error||!s.visible&&s.state.connected&&(s.state.tasks||s.state.paper))return;
-      const doc=documentFor(s,t);
-      if(isAccountPage(t.url)&&s.visible&&s.account.has()&&s.filled!==t.visit){
-        const saved=await s.account.load().catch(e=>{
-          if(s===current()&&s.visible&&selected(s)?.visit===t.visit&&s.warned!==t.visit){
-            s.warned=t.visit;
-            send('notice',e.message);
-          }
-        });
-        if(saved&&s.visible&&selected(s)?.id===t.id&&s.account.has()&&await doc.evaluate(fillLogin,t.url,saved,!!s.replace)){s.filled=t.visit;s.replace=false;}
-      }else if(taskUrl(t.url)&&!s.state.expired)await readList();
-      else if(allowed(t.url)){
-        if(s.dismissed!==t.visit&&await doc.evaluate(dismissFullscreenPrompt,t.url))s.dismissed=t.visit;
-        const execute=paper(s),located=await execute('locate');
-        if(located.ready&&located.binding!==s.state.paper?.binding){
-          const {scope,binding,exam,question,block,maxScore,count,total}=await execute('preview');
-          if(binding!==located.binding||busy())return;
-          const info={scope,binding,exam,question,block,maxScore,count,total};
-          publish(s,{connected:true,expired:false,paper:info});
-          onMatch(s.profileId,info);
-          if(s.visible)await hide();
-        }
-      }
-    }catch{/* SPA may still be loading. */}finally{refreshing=false;}
+      // A slow or transitioning task page must not prevent paper discovery.
+      if(fill)await fillAccount(s,t);
+      else await Promise.allSettled([tasks.length&&scanTasks(s,tasks),papers.length&&scanPapers(s,papers)]);
+    }catch{/* The login page can change while the vault is opening. */}finally{
+      refreshing=false;
+      if(refreshPending){refreshPending=false;void refresh();}
+    }
   }
   async function change(action,{profileId,name}){
     if(busy())throw Error('请等待当前任务结束。');
@@ -265,10 +397,7 @@ function createCloud(home,storage,bridge){
       timer=setInterval(refresh,2000).unref();
     },
     state:()=>current().state,profiles,change,open,hide,portal,sync,changed,restore,readList,lock,inspect,
-    async navigate({action,match,contextMatch=''}){
-      if(action!=='clickText'||busy()||!current().visible)throw Error('请先打开空闲的阅卷任务或题块列表。');
-      return inspect({match,contextMatch});
-    },
+    agentPages,navigate,
     page(op,arg,id){
       if(!['preview','locate','peerStats'].includes(op))throw Error('请先锁定阅卷页。');
       return paper(current(id))(op,arg);
@@ -276,7 +405,7 @@ function createCloud(home,storage,bridge){
     async pick(index,calm){
       const s=current(),title=s.state.tasks?.[index]?.[0];
       if(!title||busy())throw Error('请重新选择考试。');
-      const tab=s.tabs.find(t=>taskUrl(t.url));
+      const tab=s.tabs.find(t=>t.id===s.taskTabs?.[index]&&taskUrl(t.url))||s.tabs.find(t=>taskUrl(t.url));
       if(!tab){await open('tasks');return false;}
       await route('select',{id:tab.id});
       return documentFor(s,tab).evaluate(bringTaskIntoView,title,!!calm);
@@ -293,7 +422,7 @@ function createCloud(home,storage,bridge){
     remember(id,teachers){current(id);store.remember(id,teachers);notify();},
     flush:()=>route('flush'),close(){
       clearInterval(timer);clearInterval(heartbeatTimer);
-      for(const s of sessions.values())clearTimeout(s.redirect);
+      for(const s of sessions.values()){clearTimeout(s.redirect);clearTimeout(s.syncTimer);}
       return background(route('close'));
     }
   };

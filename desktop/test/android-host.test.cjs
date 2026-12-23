@@ -88,6 +88,21 @@ test('Android host serves the shared UI, authenticates desk/SSE and uses native 
   }
   const {value:init}=await call('init');
   assert.equal(init.platform,'android');assert.equal(init.components.doubao,false);
+  const native=await request(host+'/api/native',{'X-Bridge-Token':'mock-secret'},{body:{
+    profileId:'default',visible:true,seq:1,tabs:[
+      {id:1,visit:1,active:true,url:taskPage.replace('markingTask','report')},
+      {id:2,visit:2,url:taskPage.replace('markingTask','chooseBlock?sid=private')}
+    ]
+  }});
+  assert.equal(native.statusCode,200);await read(native);
+  const {value:pages}=await call('cloudPages');
+  assert.equal(pages.length,2);
+  assert.doesNotMatch(pages[1].url,/private/);
+  const {value:inspected}=await call('inspectCloud');
+  const entry=inspected.pages[1].entry;
+  assert.equal(entry.text,'选择题块');
+  assert.equal((await call('clickCloudEntry',{match:entry.text,contextMatch:entry.context})).value,true);
+  assert.equal((await call('cloudNavigate',{action:'selectPane',id:1})).value,true);
   assert.equal((await call('androidDim')).value,true);
   assert.deepEqual(dim,{on:true});
   const {value:job}=await call('create',{kind:'local'});
@@ -535,9 +550,304 @@ if(process.env.GRADE_TEST_WITH_PAGE)test('WO-20 Android insets, system back, key
     await js(`close();document.documentElement.style.setProperty('--sat','0px');document.documentElement.style.setProperty('--sab','24px');
       window.portalRoute=()=>{};integratedCloud.update({visible:true,tabs:[],login:true,loading:true})`);
     assert.ok(await js(`$('.platform-bar').getBoundingClientRect().top===0&&
-      $('#remote-slot').getBoundingClientRect().bottom<=dock.getBoundingClientRect().top&&
-      $('#embedded').getBoundingClientRect().bottom===dock.getBoundingClientRect().top`));
+      getComputedStyle(dock).display==='none'&&$('#remote-slot').getBoundingClientRect().bottom===innerHeight-24&&
+      $('#embedded').getBoundingClientRect().bottom===innerHeight&&!$('.cloud-scale')`));
     assert.ok(await js(`[document.body,bar,stage,dock,$('#embedded'),$('#remote-slot')].every(e=>e.scrollWidth<=e.clientWidth+1)`));
     assert.deepEqual(errors,[]);
+  });
+});
+
+const {base,routes,visibleRows}=require('../cloud-core.cjs');
+const taskPage=base+routes.tasks[1];
+const paperPage=base+'readoverhomework/index.html#/?pageName=高三 数学&block=18';
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function androidCloud(t,evaluate){
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'wo22-'));
+  const calls=[],events=[],matches=[];
+  const cloud=require('../../android/host/cloud.cjs').createCloud(home,{},async(op,b)=>{
+    if(op==='evalAsync')return evaluate(b);
+    calls.push(b);
+    return true;
+  });
+  cloud.register((type,data)=>events.push({type,data:structuredClone(data)}),()=>false,(id,p)=>matches.push(p));
+  t.after(async()=>{await cloud.close();fs.rmSync(home,{recursive:true,force:true});});
+  let seq=0;
+  const change=(tabs,visible=true)=>cloud.changed({profileId:'default',visible,tabs,seq:++seq});
+  return {home,cloud,calls,events,matches,change};
+}
+
+test('WO-22 visibleRows merges both card variants with text-only rows and waits for a real empty state',()=>{
+  const node=innerText=>({innerText,getClientRects:()=>[{}],closest:()=>null,querySelectorAll:()=>[]});
+  const heading=node('高三年级\n期末联考校内');
+  heading.querySelectorAll=selector=>selector.includes('.ivu-tag')?[node('校内')]:[];
+  const first=node(heading.innerText+'\n进行中\n考试科目：数学\n考试日期：2026-12-01 -- 2026-12-02\n进入阅卷');
+  first.querySelectorAll=selector=>selector.includes('.zjks-ul-a')?[heading]:[];
+  const second=node('市统考\n待批阅\n考试科目:语文 考试日期:2026年12月3日至2026年12月4日');
+  const marker=node('市统考');
+  marker.parentElement=second;
+  const cards=[first,second];
+  const read=(innerText,selectors=()=>[])=>JSON.parse(JSON.stringify(require('node:vm').runInNewContext(
+    '('+visibleRows+')()',{document:{body:{innerText},querySelectorAll:selectors}})));
+  const fallback='第三场\n考试科目：物理\n考试日期：2026.12.05~2026.12.06\n阅卷中';
+  const text=[...cards.map(c=>c.innerText),fallback,fallback,'暂无数据'].join('\n');
+  assert.deepEqual(read(text,s=>s.includes('.zjks-item')?[first]:s.includes('.yj-item-sn')?[marker]:[]),[
+    ['高三年级期末联考','数学','2026-12-01 -- 2026-12-02','进行中'],
+    ['市统考','语文','2026年12月3日至2026年12月4日','待批阅'],
+    ['第三场','物理','2026.12.05~2026.12.06','阅卷中']
+  ]);
+  assert.deepEqual(read('月考\n未开始\n考试科目：化学 考试日期：2026/10/10-2026/10/11'),[
+    ['月考','化学','2026/10/10-2026/10/11','未开始']]);
+  assert.deepEqual(read('暂无任务',s=>s.includes('.skeleton')?[node('')]:[]),[]);
+  assert.deepEqual(read('正在读取\n暂无数据'),[]);
+  assert.deepEqual(read(''),[]);
+  assert.equal(read('暂无相关数据'),'empty');
+  assert.equal(read('登录已失效\n暂无数据'),'expired');
+});
+
+test('WO-22 empty tasks never dismiss the portal or stop polling hidden and background tabs',async t=>{
+  t.mock.timers.enable({apis:['setInterval']});
+  const tasks=[['月考','数学','2026-12-22','待阅卷']];
+  let rows='empty';
+  const checked=[];
+  const {cloud,change,calls}=androidCloud(t,b=>{
+    checked.push(b.id);
+    if(b.id===3)throw Error('页面已切换');
+    return rows;
+  });
+  const main={id:1,visit:1,active:true,url:taskPage};
+  change([main]);
+  await tick();
+  assert.deepEqual(cloud.state().tasks,[]);
+  assert.deepEqual(await cloud.readList(),[]);
+  assert.ok(!calls.some(b=>b.key==='work'));
+  rows=[];
+  change([{...main,active:false},{id:2,visit:2,active:true,loading:true,url:base+'home/'},
+    {id:3,visit:3,url:taskPage+'?month=10'}],false);
+  await tick();
+  rows=tasks;
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.deepEqual(cloud.state().tasks,tasks);
+  assert.deepEqual(checked.slice(-2),[1,3]);
+  assert.ok(!calls.some(b=>b.key==='work'));
+});
+
+test('WO-22 manual sync opens missing tasks and reports timeouts and failed reads',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const {cloud,calls,change}=androidCloud(t,()=>{throw Error('平台响应超时');});
+  assert.equal(await cloud.readList(),null);
+  assert.equal(calls[0].url,taskPage);
+  assert.equal(calls[0].hidden,false);
+  assert.match(cloud.state().syncMessage,/同步/);
+  t.mock.timers.tick(12000);
+  assert.equal(cloud.state().loading,false);
+  assert.match(cloud.state().syncMessage,/超时/);
+  change([{id:1,visit:1,active:true,url:taskPage}]);
+  await assert.rejects(cloud.readList(),/同步任务失败.*平台响应超时/);
+});
+
+test('WO-22 layout serials follow measurements independently of page state and reject zero bounds',async t=>{
+  const {cloud,calls,change}=androidCloud(t);
+  const tab={id:1,visit:1,active:true,loading:true,url:taskPage};
+  change([tab]);change([tab]);change([tab]);
+  const layout=(revision,layoutSeq,height=600)=>cloud.portal('layout',{profileId:'default',revision,layoutSeq,x:0,y:44,width:360,height});
+  await layout(1,1);
+  await layout(3,3,550);
+  await layout(3,2);
+  await layout(2,4);
+  await layout(4,5,0);
+  await layout(3,6,500);
+  await cloud.portal('viewportMode',{mode:'zoom'});
+  await cloud.portal('viewportMode',{mode:'fit'});
+  change([tab],false);
+  await layout(5,7);
+  assert.deepEqual(calls.filter(b=>b.key==='layout').map(b=>[b.seq,b.height]),[[1,600],[2,550],[3,500]]);
+  assert.deepEqual(calls.filter(b=>b.key==='viewportMode').map(b=>b.mode),['zoom','fit']);
+});
+
+test('WO-22 Android scans every paper for prompts and provides redacted navigation without binding an ambiguous tab',async t=>{
+  const seen=[];
+  const {cloud,calls,change}=androidCloud(t,b=>{
+    if(b.script.includes('function visibleRows'))return 'empty';
+    seen.push(b.id);
+    return true;
+  });
+  const tabs=[{id:1,visit:1,url:taskPage+'?token=private',active:true},
+    {id:2,visit:2,url:paperPage},{id:3,visit:3,url:paperPage+'1'}];
+  change(tabs);
+  await tick();
+  assert.deepEqual(seen,[2,3]);
+  assert.equal(cloud.state().paper,null);
+  const pages=cloud.agentPages();
+  assert.deepEqual(pages.map(p=>[p.id,p.key,p.ready,p.active]),[[1,'tasks',true,true],[2,'paper',true,false],[3,'paper',true,false]]);
+  assert.doesNotMatch(JSON.stringify(pages),/private|pageName|block=/);
+  calls.length=0;
+  assert.ok(await cloud.navigate({action:'selectPane',id:2}));
+  assert.ok(await cloud.navigate({action:'tasks'}));
+  assert.equal(await cloud.navigate({action:'closeExtraPanes'}),2);
+  assert.deepEqual(calls.map(c=>[c.key,c.id]),[['select',2],['select',1],['reload',undefined],['dismiss',2],['dismiss',3],['select',1]]);
+  change([...tabs,{id:4,visit:4,url:base+routes.login[1]}]);
+  await assert.rejects(cloud.navigate({action:'selectPane',id:4}),/无法选择/);
+  await assert.rejects(cloud.navigate({action:'closeExtraPanes'}),/手动核对/);
+});
+
+test('WO-22 encoded Chinese URL keeps the background paper through locate, link, read, submit and fetchImage',async t=>{
+  const site=require('./fixture.cjs').site();
+  site.config.synthetic=true;
+  site.location.href=paperPage;
+  const prefix='('+require('../../engine/platform.cjs').onPaper+')(';
+  const prompts=[],read=[];
+  const {home,cloud,calls,change,events,matches}=androidCloud(t,b=>{
+    if(b.id===1)return [['统考','数学','2026-12-21','阅卷中']];
+    if(b.script.includes('function dismissFullscreenPrompt')){
+      prompts.push(b.url);return true;
+    }
+    const args=JSON.parse('['+b.script.slice(prefix.length,-1)+']');
+    read.push([b.id,b.url,args[0]]);
+    return site.call(...args);
+  });
+  const main={id:1,active:true,visit:1,url:taskPage},paper={id:2,visit:2,url:paperPage};
+  change([main,paper]);
+  for(let i=0;i<100&&!matches.length;i++)await new Promise(resolve=>setTimeout(resolve,3));
+  assert.equal(matches.length,1);
+  assert.equal(cloud.state().paper.question,'18');
+  assert.equal(cloud.state().tasks[0][0],'统考');
+  assert.deepEqual(prompts,[site.location.href]);
+  assert.ok(!calls.some(b=>b.key==='work'));
+  await cloud.portal('link');
+  assert.deepEqual(events.at(-1),{type:'capture',data:'default'});
+  change([main,paper],false);
+  const controller=require('./fixture.cjs').controllerFixture(home,{cloud});
+  t.after(()=>controller.close());
+  const linked=await controller.call('capture',{profileId:'default'});
+  assert.equal(linked.job.question,'18');
+  assert.equal(linked.binding,matches[0].binding);
+  assert.equal(linked.cloudProfileId,'default');
+  const lock=await cloud.lock({...matches[0],job:linked.job,cloudProfileId:linked.cloudProfileId});
+  change([main,{...paper,url:site.location.href}],false);
+  const {checksum}=await lock.page('info');
+  const {rows:[{id,fingerprint,pngs}],lease,expiresAt}=await lock.page('read',{n:1,checksum,timing:require('../../engine/timing.cjs').timing(1)});
+  await lock.page('submit',{lease,start:0,deadline:expiresAt,plan:[{id,fingerprint,score:9}]});
+  assert.equal(site.marks[0].score,9);
+  assert.deepEqual((await lock.page('fetchImage',{id})).pngs,pngs);
+  assert.ok(read.every(([id,url])=>id===2&&url===site.location.href));
+  assert.equal(prompts.length,1);
+  change([main,{...paper,url:paperPage+'1'}],false);
+  await assert.rejects(lock.verify(),/页面已切换/);
+});
+
+test('WO-22 Android viewport, history, document guards and hidden frame retain nonzero geometry',()=>{
+  const cloud=kotlin('CloudWebViewManager'),activity=kotlin('MainActivity');
+  assert.match(activity,/work\.settings\.apply \{[^}]*useWideViewPort = true\s+loadWithOverviewMode = false\s+textZoom = 100/);
+  assert.match(activity,/cloud\.isShown\(\) -> \{\s*if \(cloud\.canGoBack\(\)\) cloud\.goBack\(\) else hideCloud\(\)/);
+  assert.match(activity,/bar\.visibility = if \(running && formal && !visible\)/);
+  assert.match(activity,/pages\.addView\(platform, -1, -1\)/);
+  assert.doesNotMatch(cloud,/frame\.visibility = .*GONE|== sequences\[owner\]/);
+  assert.match(cloud,/work\.bringToFront\(\)/);
+  assert.match(cloud,/seq >= \(lastLayoutSeq\[owner\] \?: 0\)/);
+  assert.match(cloud,/width > 0 && height > 0/);
+  assert.match(cloud,/viewportMode == "zoom"\) 760 else 1120/);
+  assert.match(cloud,/width \/ frame.resources.displayMetrics.density \/ desktopWidth/);
+  assert.match(cloud,/width=device-width,initial-scale=1,user-scalable=yes/);
+  assert.match(cloud,/width=\$desktopWidth,initial-scale=\$scale,user-scalable=yes/);
+  const history=cloud.slice(cloud.indexOf('override fun doUpdateVisitedHistory'),cloud.indexOf('override fun onReceivedError'));
+  assert.equal(history.match(/tab.loading = false/g).length,2);
+  assert.equal(history.match(/applyViewport\(tab\)/g).length,2);
+  assert.doesNotMatch(history,/finished\.substringBefore/);
+  assert.match(cloud,/sameDocumentUrl\(tab.web.url, tab.url\).*sameDocumentUrl\(tab.url, body.getString/);
+  const guards=cloud.slice(cloud.indexOf('const documentUrl ='),cloud.indexOf('if (!sameDocumentUrl(location.href'));
+  const same=require('node:vm').runInNewContext(guards+';sameDocumentUrl');
+  assert.ok(same(paperPage,encodeURI(paperPage)));
+  assert.ok(same(paperPage,encodeURI(paperPage).replace(/%../g,s=>s.toLowerCase())));
+  for(const other of [paperPage.replace('www.','other.'),paperPage+'1',paperPage.replace('#/','#/report'),
+    paperPage.replace('readoverhomework','login'),paperPage.replace('&','%26')])assert.equal(same(paperPage,other),false);
+});
+
+if(process.env.GRADE_TEST_WITH_PAGE)test('WO-22 narrow portal reserves safe areas, switches scale and links without a second dialog',async()=>{
+  await require(process.env.GRADE_TEST_WITH_PAGE)(async page=>{
+    const errors=await require('./review-ui.cjs').reviewFixture(page,360,760);
+    await page.waitForSelector('#bar .brand');
+    const js=src=>page.evaluate(src);
+    await js(`env.platform='android';document.body.classList.remove('mac');
+      state.active=null;state.cloud={profileId:'default',connected:true};state.page='home';render(true);
+      document.documentElement.style.setProperty('--sat','33px');
+      document.documentElement.style.setProperty('--sab','21px');
+      window.sent=[];window.portalRoute=(key,b)=>sent.push({key,b});
+      window.portalData={profileId:'default',visible:true,ready:true,revision:2,active:'paper',canBack:true,canForward:true,
+        tabs:[{id:1,title:'阅卷任务'},{id:2,title:'题块评阅',active:true}]};
+      integratedCloud.update(portalData)`);
+    assert.match(await page.innerText('.cloud-confirm'),/正在读取/);
+    await js(`onDeskEvent({type:'online',data:{...state.cloud,paper:{binding:'new',question:'18',maxScore:10,total:50,count:8}}})`);
+    assert.equal(await js('modal.open'),false);
+    assert.match(await page.innerText('.cloud-confirm'),/已识别第 18 题\s*满分 10 分 · 剩余 42 份\s*一键关联并开评/);
+    for(const width of [320,360,390,820]){
+      await page.setViewportSize({width,height:width===820?390:740});
+      assert.ok(await js(`getComputedStyle(dock).display==='none'&&$('.portal-tabs').hidden&&
+        $('.platform-bar').getBoundingClientRect().top===33&&$('.platform-bar').offsetHeight===44&&
+        $('#remote-slot').offsetWidth===innerWidth&&$('#remote-slot').offsetHeight>150&&
+        $('#remote-slot').getBoundingClientRect().bottom<=$('.cloud-confirm').getBoundingClientRect().top&&
+        $('.cloud-confirm').getBoundingClientRect().bottom===innerHeight-21&&
+        ['#embedded','.platform-bar','.cloud-confirm'].every(s=>$(s).scrollWidth<=$(s).clientWidth+1)`));
+    }
+    await page.click('.cloud-pages');
+    await page.click('.portal-tabs [data-cmd="portal:select:1"]');
+    assert.equal(await js('sent.find(x=>x.key==="select").b.id'),1);
+    await page.click('.cloud-scale');
+    assert.equal(await js('sent.find(x=>x.key==="viewportMode").b.mode'),'zoom');
+    await js(`integratedCloud.update({...portalData,viewportMode:'zoom',canBack:false,canForward:false})`);
+    assert.equal(await page.innerText('.cloud-scale'),'整页');
+    assert.equal(await page.locator('#embedded [data-cmd="portal:back"],#embedded [data-cmd="portal:forward"]').count(),0);
+    await page.click('.cloud-confirm button');
+    assert.ok(await js('sent.some(x=>x.key==="link")'));
+    await page.setViewportSize({width:1280,height:800});
+    await page.waitForSelector('.platform-bar .brand');
+    assert.ok(await js(`!$('.cloud-confirm')&&!$('.cloud-scale')&&dock.offsetHeight>0&&
+      !$('.portal-tabs').hidden&&$('#embedded').getBoundingClientRect().bottom===dock.getBoundingClientRect().top`));
+    await page.setViewportSize({width:360,height:740});
+    await js('integratedCloud.update({...portalData,visible:false})');
+    assert.ok(await js('dock.offsetHeight>0&&!stage.inert'));
+    assert.deepEqual(errors,[]);
+  });
+});
+
+if(process.env.GRADE_TEST_WITH_PAGE)test('WO-22 card extraction in rendered HTML ignores hidden clones and visible skeletons',async()=>{
+  await require(process.env.GRADE_TEST_WITH_PAGE)(async page=>{
+    await page.setContent(`<ul class="zjks-ul"><li><div class="zjks-ul-a">高一上学期<br>期中考试<span class="ivu-tag">校内</span></div>
+      <span>进行中</span><p>考试科目：语文</p><p>考试日期：2026-5-2 -- 2026-5-4</p><button>进入阅卷</button></li>
+      <li hidden>隐藏考试 考试科目：数学 考试日期：2026-01-02</li></ul>
+      <div class="yj-item-s"><div class="yj-item-sn">高二期末</div><span>未完成</span>
+      <p>考试科目：数学<span class="ivu-tag">校考</span></p><p>考试日期：2026年05月02日至2026年05月04日</p></div>
+      <section class="zjks-ul">最近考试<li>月考<p>考试科目：物理</p>考试日期：2026-05-12</li></section>
+      <article style="opacity:0">旧卡片<p>考试科目：数学</p>考试日期：2026-05-01</article>`);
+    assert.deepEqual(await page.evaluate(visibleRows),[
+      ['高一上学期期中考试','语文','2026-5-2 -- 2026-5-4','进行中'],
+      ['高二期末','数学','2026年05月02日至2026年05月04日','未完成'],
+      ['月考','物理','2026-05-12','查看任务']
+    ]);
+    const locate=require('../cloud-core.cjs').bringTaskIntoView;
+    assert.ok(await page.evaluate('('+locate+')("高一上学期期中考试",true)'));
+    await page.setContent('<div class="ivu-spin">…</div><p>暂无任务</p>');
+    assert.deepEqual(await page.evaluate(visibleRows),[]);
+    await page.evaluate(()=>document.querySelector('.ivu-spin').hidden=true);
+    assert.equal(await page.evaluate(visibleRows),'empty');
+  });
+});
+
+if(process.env.GRADE_TEST_WITH_PAGE)test('WO-22 WebView injection switches a device-width page between 1120, 760 and login',async()=>{
+  const source=kotlin('CloudWebViewManager');
+  const injection=source.match(/private fun applyViewport[\s\S]+?view.evaluateJavascript\("""([\s\S]+?)"""\.trimIndent/)[1]
+    .replace('${JSONObject.quote(style)}',"'body{margin:0}'");
+  await require(process.env.GRADE_TEST_WITH_PAGE)(async page=>{
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride',{width:360,height:680,deviceScaleFactor:3,mobile:true});
+    await page.setContent('<meta name="viewport" content="width=device-width,initial-scale=1"><div style="width:1120px">模拟任务页</div>');
+    for(const width of [1120,760,1120,360]){
+      const content='width='+(width===360?'device-width':width)+',initial-scale='+360/width+',user-scalable=yes';
+      await page.evaluate(injection.replace('$viewport',content));
+      await page.waitForFunction(w=>Math.abs(visualViewport.width-w)<1,width,{timeout:2500});
+      assert.equal(await page.locator('meta[name=viewport]').count(),1);
+      assert.equal(await page.locator('#grading-cloud-theme').count(),1);
+      assert.ok(Math.abs(await page.evaluate(()=>visualViewport.scale)-360/width)<0.001);
+    }
   });
 });

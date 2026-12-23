@@ -1,15 +1,41 @@
 'use strict';
 // The app draws navigation, titles, status and help. Only the bounded content area belongs to the provider.
 const integratedCloud=(()=>{
-  let observer,cloudView;
+  let observer,cloudView,layoutSeq=0;
   const panel=document.querySelector('#embedded');
+  const narrow=matchMedia('(max-width: 820px)');
+  narrow.addEventListener('change',()=>{if(cloudView?.visible)update(cloudView);});
   function adjust(){
     const target=panel.querySelector('#remote-slot');
     if(panel.hidden||!target||!cloudView)return;
     const {left:x,top:y,width,height}=target.getBoundingClientRect();
-    window.portalRoute('layout',{profileId:cloudView.profileId,x,y,width,height,revision:cloudView.revision});
+    if(width>0&&height>0)window.portalRoute('layout',{profileId:cloudView.profileId,x,y,width,height,
+      revision:cloudView.revision,layoutSeq:++layoutSeq});
   }
   window.addEventListener('resize',adjust);
+  function mobileBar(data,label){
+    const zoom=data.viewportMode==='zoom';
+    const mode=env.platform==='android'&&!data.login?
+      btn('portal:viewportMode:'+(zoom?'fit':'zoom'),zoom?'整页':'放大','','small cloud-scale',false,zoom?'适应整页':'放大浏览'):'';
+    const title=`<strong class="grow ellipsis">${enc(label)}</strong>`;
+    const pages=data.tabs.length<2?title:`<button class="quiet cloud-pages" aria-expanded="false"
+      aria-controls="cloud-tabs" aria-label="${enc(label)}，切换标签页">${title}${I('chevron-down')}</button>`;
+    return btn('portal:work','返回','arrow-left','quiet cloud-return')+pages+mode+
+      btn('portal:reload','','refresh-cw','quiet',false,'刷新')+teacherUI.button()+
+      (data.canBack?btn('portal:back','','chevron-left','quiet',false,'平台上一页'):'')+
+      (data.canForward?btn('portal:forward','','chevron-right','quiet',false,'平台下一页'):'');
+  }
+  function online(){
+    const footer=panel.querySelector('.cloud-confirm');
+    if(!footer)return;
+    const cloud=state.cloud?.profileId===cloudView.profileId?state.cloud:null;
+    const p=cloud?.paper,link=cloudView.ready||p;
+    footer.hidden=!link&&!cloud?.syncMessage;
+    const text=p?`<b>已识别第 ${enc(p.question)} 题</b><span>满分 ${enc(p.maxScore)} 分 · 剩余 ${Math.max(0,p.total-p.count)} 份</span>`:
+      link?'已打开题块，正在读取进度…':enc(cloud?.syncMessage);
+    footer.innerHTML=`<div class="grow" role="status">${text}</div>`+
+      (link?btn('portal:link','一键关联并开评','','primary',busy()):'');
+  }
   function update(data){
     observer?.disconnect();
     cloudView=data;
@@ -38,18 +64,18 @@ const integratedCloud=(()=>{
       return;
     }
     const label=data.login?'登录':data.active==='paper'?'题块评阅':'阅卷任务';
-    const tabs=data.tabs.length<2?'':`<div class="portal-tabs">${data.tabs.map((t,i)=>`<div class="row">${btn('portal:select:'+t.id,t.title,'',t.active?'small chosen':'small quiet')}
+    const tabs=data.tabs.length<2?'':`<div class="portal-tabs" id="cloud-tabs" ${narrow.matches?'hidden':''}>${data.tabs.map((t,i)=>`<div class="row">${btn('portal:select:'+t.id,t.title,'',t.active?'small chosen':'small quiet')}
       ${i?btn('portal:dismiss:'+t.id,'','x','small icon quiet',false,'关闭'+t.title):''}</div>`).join('')}</div>`;
     const slot=`<div id="remote-slot">${data.error?blank('circle-alert','连接中断','检查网络后可重新加载。',btn('portal:reload',env.platform==='android'?'重新加载':'重试','refresh-cw')):data.loading?'<span class="status busy">正在连接智慧教育云</span>':''}</div>`;
     const control=teacherUI.button()+windowTools()+btn('portal:work','返回'+deskNav.label(state.page),'arrow-left','quiet');
-    panel.innerHTML=`<header class="platform-bar">
+    const toolbar=narrow.matches?mobileBar(data,data.tabs.find(t=>t.active)?.title||label):`
       <div class="brand"><img src="assets/mark.svg" alt="">自动阅卷</div>
       <div class="grow location ellipsis">智慧教育云　/　${enc(label)}</div>
       ${data.canBack?btn('portal:back','平台上一页','chevron-left','small quiet'):''}
       ${data.canForward?btn('portal:forward','平台下一页','chevron-right','small quiet'):''}
       ${btn('portal:reload','刷新','refresh-cw','small quiet')}
-      ${data.ready?btn('portal:link','关联题目','scan-line','primary'):''}${control}
-      </header>${tabs}
+      ${data.ready?btn('portal:link','关联题目','scan-line','primary'):''}${control}`;
+    panel.innerHTML=`<header class="platform-bar">${toolbar}</header>${tabs}
       ${data.login?`<div class="login-layout">
         <div class="login-intro">${school().replace('data-cmd="about"','disabled')}
           <h1>登录智慧教育云</h1>
@@ -63,7 +89,16 @@ const integratedCloud=(()=>{
           </section>
           <div class="row">${I('lock-keyhole')}<span>验证由 www.istudyway.com.cn 完成。验证码不会保存。</span></div>
         </div><div class="login-panel">${slot}</div></div>`:
-      `<div class="platform-page">${slot}</div>`}`;
+      `<div class="platform-page">${slot}</div>`}
+      ${narrow.matches?'<footer class="cloud-confirm" hidden></footer>':''}`;
+    online();
+    const toggle=panel.querySelector('.cloud-pages');
+    if(toggle)toggle.onclick=()=>{
+      const list=panel.querySelector('.portal-tabs');
+      list.hidden=!list.hidden;
+      toggle.setAttribute('aria-expanded',String(!list.hidden));
+      adjust();
+    };
     observer=new ResizeObserver(adjust);
     observer.observe(panel.querySelector('#remote-slot'));
     adjust();
@@ -73,5 +108,5 @@ const integratedCloud=(()=>{
     const tab=cloudView?.tabs.find(t=>t.active);
     return tab&&cloudView.visit?{profileId:cloudView.profileId,id:tab.id,visit:cloudView.visit,title:tab.title}:null;
   }
-  return {update,bookmark};
+  return {update,bookmark,online};
 })();

@@ -44,13 +44,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var bar: LinearLayout
     private lateinit var progress: TextView
     private lateinit var status: TextView
-    private lateinit var back: Button
-    private lateinit var dim: Button
     private lateinit var bars: WindowInsetsControllerCompat
     private var safe = Insets.NONE
     private var imePx = 0
     private var exitUntil = 0L
     private var running = false
+    private var formal = false
     private var loaded = false
     private var stopped = false
     private var auth: AlertDialog? = null
@@ -154,8 +153,6 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
             setBackgroundColor(Color.rgb(16, 32, 49))
         }
-        back = button("返回工作台") { hideCloud() }
-        dim = button("暗屏省电") { shade(true) }
         status = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 15f
@@ -163,9 +160,8 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.rgb(224, 239, 251))
             setPadding(dp(6), 0, dp(6), 0)
         }
-        bar.addView(back)
         bar.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(dim)
+        bar.addView(button("暗屏省电") { shade(true) })
         column.addView(bar, -1, -2)
         val pages = FrameLayout(this)
         column.addView(pages, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -176,6 +172,9 @@ class MainActivity : ComponentActivity() {
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+            useWideViewPort = true
+            loadWithOverviewMode = false
+            textZoom = 100
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
@@ -200,9 +199,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         pages.addView(work)
-        val platform = FrameLayout(this).apply { visibility = View.GONE }
-        // The first portal layout supplies the actual bounds below the toolbar and above the Dock.
-        pages.addView(platform, 0, 0)
+        // A restored session needs a measured viewport before the first portal layout.
+        val platform = FrameLayout(this).apply { visibility = View.INVISIBLE }
+        pages.addView(platform, -1, -1)
         val splash = TextView(this).apply {
             text = "正在准备阅卷工作台…"
             textSize = 17f
@@ -246,7 +245,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) {
             when {
                 shade.visibility == View.VISIBLE -> Unit
-                back.visibility == View.VISIBLE && bar.visibility == View.VISIBLE -> {
+                cloud.isShown() -> {
                     if (cloud.canGoBack()) cloud.goBack() else hideCloud()
                 }
                 loaded -> work.evaluateJavascript("window.androidDesk?.('back')") { handled ->
@@ -270,10 +269,8 @@ class MainActivity : ComponentActivity() {
 
     private fun toolbar(visible: Boolean) {
         val wasVisible = bar.visibility == View.VISIBLE
-        bar.visibility = if (visible || running) View.VISIBLE else View.GONE
-        back.visibility = if (visible) View.VISIBLE else View.GONE
-        dim.visibility = if (running) View.VISIBLE else View.GONE
-        status.text = if (running) progress.text else "智慧教育云"
+        bar.visibility = if (running && formal && !visible) View.VISIBLE else View.GONE
+        status.text = progress.text
         if (wasVisible != (bar.visibility == View.VISIBLE)) syncInsets()
         if (visible) exitUntil = 0L
     }
@@ -332,11 +329,12 @@ class MainActivity : ComponentActivity() {
     private fun grading(b: JSONObject) {
         val type = b.getString("type")
         running = type != "finished"
+        if (type == "started") formal = b.optString("mode") in listOf("once", "full")
         val count = b.optInt("count")
         val total = b.optInt("total")
         progress.text = if (total > 0) "已阅 $count / $total 份" else "正在阅卷"
         if (!running) shade(false)
-        toolbar(back.visibility == View.VISIBLE && bar.visibility == View.VISIBLE)
+        toolbar(cloud.isShown())
         val service = Intent(this, GradingService::class.java)
         if (!running) {
             stopService(service)

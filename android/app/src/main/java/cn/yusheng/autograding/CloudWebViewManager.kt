@@ -39,6 +39,8 @@ class CloudWebViewManager(
     private val active = mutableMapOf<String, Tab>()
     private var profile = ""
     private val sequences = mutableMapOf<String, Int>()
+    private val lastLayoutSeq = mutableMapOf<String, Int>()
+    private var viewportMode = "fit"
     private var nextId = 0
     private var visitId = 0
     private var shown = false
@@ -60,6 +62,45 @@ class CloudWebViewManager(
 
     private fun isLogin(url: String) = url.contains("/zhihuiyun/login/") &&
         !url.substringBefore('?').endsWith("/zhihuiyun/login/index.html#/home")
+
+    // Encode literal spaces and non-ASCII text, without decoding reserved delimiters
+    // or dropping parameters that identify a different exam, teacher or block.
+    private val urlEscapes = Regex("""[^\x21-\x7e]+|%[0-9a-fA-F]{2}""")
+    private fun documentUrl(url: String) = urlEscapes.replace(url) {
+        if (it.value.startsWith('%')) it.value.uppercase() else Uri.encode(it.value)
+    }
+    private fun sameDocumentUrl(a: String?, b: String) = a != null && (a == b || documentUrl(a) == documentUrl(b))
+
+    private fun applyViewport(tab: Tab) {
+        if (tab !in tabs || tab.error || !trusted(tab.url)) return
+        val view = tab.web
+        val width = view.width.takeIf { it > 0 } ?: work.width
+        if (width <= 0) return
+        val signIn = isLogin(tab.url)
+        val desktopWidth = if (viewportMode == "zoom") 760 else 1120
+        val scale = width / frame.resources.displayMetrics.density / desktopWidth
+        val viewport = if (signIn) "width=device-width,initial-scale=1,user-scalable=yes"
+            else "width=$desktopWidth,initial-scale=$scale,user-scalable=yes"
+        val style = theme + if (signIn) login + """
+            #login .loginbox{max-width:96vw!important;box-sizing:border-box!important}
+            #login .login_box{align-items:safe center!important}
+        """ else ""
+        view.evaluateJavascript("""
+            (()=>{
+              if (!document.head) return;
+              const meta = document.querySelector('meta[name=viewport]') || document.createElement('meta');
+              meta.name = 'viewport';
+              const viewport = '$viewport';
+              if (meta.content !== viewport) meta.content = viewport;
+              if (!meta.isConnected) document.head.append(meta);
+              const style = document.getElementById('grading-cloud-theme') || document.createElement('style');
+              style.id = 'grading-cloud-theme';
+              const css = ${JSONObject.quote(style)};
+              if (style.textContent !== css) style.textContent = css;
+              if (!style.isConnected) document.head.append(style);
+            })()
+        """.trimIndent(), null)
+    }
 
     private class Tab(val profile: String, val id: Int, val web: WebView) {
         var visit = 0
@@ -83,11 +124,18 @@ class CloudWebViewManager(
         }
     }
 
+    private fun positionFrame() {
+        val present = shown && active[profile]?.error == false && profile in lastLayoutSeq
+        if (present == (frame.visibility == View.VISIBLE)) return
+        if (present) frame.bringToFront() else work.bringToFront()
+        frame.visibility = if (present) View.VISIBLE else View.INVISIBLE
+    }
+
     private fun sync(owner: String = profile) {
         if (owner == profile) {
             for (tab in tabs) tab.web.visibility =
-                if (shown && tab === active[profile] && !tab.error) View.VISIBLE else View.INVISIBLE
-            frame.visibility = if (shown && active[profile]?.error == false) View.VISIBLE else View.GONE
+                if (tab === active[profile] && !tab.error) View.VISIBLE else View.INVISIBLE
+            positionFrame()
             loadingBar.visibility = if (active[profile]?.loading == true) View.VISIBLE else View.GONE
             visibility(shown)
         }
@@ -100,7 +148,7 @@ class CloudWebViewManager(
         val seq = (sequences[owner] ?: 0) + 1
         sequences[owner] = seq
         changed(JSONObject().put("profileId", owner).put("tabs", list)
-            .put("visible", owner == profile && shown).put("seq", seq))
+            .put("visible", owner == profile && shown).put("seq", seq).put("viewportMode", viewportMode))
     }
 
     private fun create(): Tab {
@@ -120,11 +168,15 @@ class CloudWebViewManager(
             allowContentAccess = false
             useWideViewPort = true
             loadWithOverviewMode = true
+            textZoom = 100
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
+        }
+        web.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) applyViewport(tab)
         }
         web.addJavascriptInterface(tab, "PaperResult")
         web.webViewClient = object : WebViewClient() {
@@ -147,36 +199,21 @@ class CloudWebViewManager(
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                if (url != tab.url) { navigate(url); sync(tab.profile) }
+                if (tab !in tabs) return
+                val samePage = sameDocumentUrl(url.substringBefore('#'), tab.url.substringBefore('#'))
+                if (!sameDocumentUrl(url, tab.url)) navigate(url) else tab.url = url
+                if (samePage) tab.loading = false
+                applyViewport(tab)
+                sync(tab.profile)
             }
 
             override fun onPageFinished(view: WebView, finished: String) {
-                // The SPA can change its fragment before the document finishes loading.
-                val url = view.url ?: return
-                if (tab !in tabs || url.substringBefore('#') != finished.substringBefore('#')) return
-                if (url != tab.url) navigate(url)
+                if (tab !in tabs) return
+                val url = view.url ?: finished
+                if (!sameDocumentUrl(url, tab.url)) navigate(url) else tab.url = url
                 tab.loading = false
-                if (trusted(url) && !tab.error) {
-                    val signIn = isLogin(url)
-                    if (!signIn) flush()
-                    val style = theme + if (signIn) login + """
-                        #login .loginbox{max-width:96vw!important;box-sizing:border-box!important}
-                        #login .login_box{align-items:safe center!important}
-                    """ else ""
-                    view.evaluateJavascript("""
-                        (()=>{
-                          if ($signIn) {
-                            const meta = document.querySelector('meta[name=viewport]') || document.createElement('meta');
-                            meta.name = 'viewport';
-                            meta.content = 'width=device-width,initial-scale=1,user-scalable=yes';
-                            if (!meta.isConnected) document.head.append(meta);
-                          }
-                          const style = document.createElement('style');
-                          style.textContent = ${JSONObject.quote(style)};
-                          document.head.append(style);
-                        })()
-                    """.trimIndent(), null)
-                }
+                if (trusted(url) && !tab.error && !isLogin(url)) flush()
+                applyViewport(tab)
                 sync(tab.profile)
             }
 
@@ -216,14 +253,17 @@ class CloudWebViewManager(
     fun evalAsync(body: JSONObject, reply: Reply) {
         val tab = tabs.first { it.id == body.getInt("id") && it.profile == body.getString("profileId") }
         check(tab.profile == profile && !tab.loading && !tab.error && tab.visit == body.getInt("visit")
-            && trusted(tab.url) && tab.web.url == tab.url && tab.url == body.getString("url")) { "页面已切换" }
+            && trusted(tab.url) && sameDocumentUrl(tab.web.url, tab.url) && sameDocumentUrl(tab.url, body.getString("url"))) { "页面已切换" }
         val key = UUID.randomUUID().toString()
         tab.pending[key] = reply
         val code = """
             (async()=>{
               const done = result => PaperResult.finish('$key', JSON.stringify(result));
               try {
-                if(location.href !== ${JSONObject.quote(tab.url)}) throw Error('页面已切换');
+                const documentUrl = url => url.replace(/[^\x21-\x7e]+|%[0-9a-fA-F]{2}/g,
+                  part => part.startsWith('%') ? part.toUpperCase() : encodeURIComponent(part));
+                const sameDocumentUrl = (a,b) => documentUrl(a) === documentUrl(b);
+                if (!sameDocumentUrl(location.href, ${JSONObject.quote(tab.url)})) throw Error('页面已切换');
                 done({value:await (${body.getString("script")})});
               } catch(e) { done({error:String(e.message || e)}); }
             })()
@@ -253,6 +293,8 @@ class CloudWebViewManager(
 
     fun close() { tabs.toList().forEach(::remove) }
 
+    fun isShown(): Boolean = shown
+
     fun canGoBack(): Boolean = shown && active[profile]?.web?.canGoBack() == true
 
     fun goBack() { active[profile]?.web?.goBack() }
@@ -273,6 +315,27 @@ class CloudWebViewManager(
             } else reply.complete(multi)
             return
         }
+        if (key == "layout") {
+            val seq = b.optInt("seq", 0)
+            if (shown && owner == profile && seq >= (lastLayoutSeq[owner] ?: 0)) {
+                val density = frame.resources.displayMetrics.density
+                fun pixels(name: String, limit: Int) = (b.getDouble(name) * density).roundToInt().coerceIn(0, limit)
+                val x = pixels("x", work.width)
+                val y = pixels("y", work.height)
+                val width = pixels("width", work.width - x)
+                val height = pixels("height", work.height - y)
+                if (width > 0 && height > 0) {
+                    lastLayoutSeq[owner] = seq
+                    frame.layoutParams = FrameLayout.LayoutParams(width, height).apply {
+                        leftMargin = x
+                        topMargin = y
+                    }
+                    positionFrame()
+                }
+            }
+            reply.complete(null)
+            return
+        }
         check(owner == profile)
         val tab = active[profile]
         when (key) {
@@ -282,21 +345,11 @@ class CloudWebViewManager(
                 val main = tabs.firstOrNull { it.profile == profile } ?: create()
                 active[profile] = main
                 shown = !b.optBoolean("hidden")
-                if (main.url != url || main.error) main.web.loadUrl(url)
+                if (!sameDocumentUrl(main.url, url) || main.error) main.web.loadUrl(url)
             }
-            "layout" -> {
-                if (shown && b.getInt("seq") == sequences[owner]) {
-                    val density = frame.resources.displayMetrics.density
-                    fun pixels(name: String, limit: Int) = (b.getDouble(name) * density).roundToInt().coerceIn(0, limit)
-                    val x = pixels("x", work.width)
-                    val y = pixels("y", work.height)
-                    frame.layoutParams = FrameLayout.LayoutParams(pixels("width", work.width - x), pixels("height", work.height - y)).apply {
-                        leftMargin = x
-                        topMargin = y
-                    }
-                }
-                reply.complete(null)
-                return
+            "viewportMode" -> {
+                viewportMode = if (b.optString("mode") == "zoom") "zoom" else "fit"
+                tabs.forEach(::applyViewport)
             }
             "select" -> { active[profile] = tabs.first { it.profile == profile && it.id == b.getInt("id") }; shown = true }
             "dismiss" -> tabs.firstOrNull { it.profile == profile && it.id == b.getInt("id") }?.let(::remove)
