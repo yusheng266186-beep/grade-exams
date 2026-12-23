@@ -35,8 +35,8 @@ const accountsUI=(()=>{
     const connection=usage?.connection;
     const label=locked?'账号库未解锁':!env.components[engine]?'组件缺失':
       connection?(connection.ok?'上次连接成功':'上次鉴权失败'):'连接待验证';
-    const row=(k,x)=>`<div><span>${k}</span><b>${enc(cb?cost(x):x?x.modelCalls+' 次调用 / '+x.starts+' 次启动':'—')}</b></div>`;
-    const detail=(k,x)=>`<small>${k}积分 · ${status[x?.creditStatus]||'未返回'}　Token · ${amount(x,'tokens')}${x?.tokenStatus==='known'?'（完整）':''}</small>`;
+    const row=(k,x)=>`<div data-period="${k}"><span>${k}</span><b>${enc(cb?cost(x):x?x.modelCalls+' 次调用 / '+x.starts+' 次启动':'—')}</b></div>`;
+    const detail=(k,x)=>`<small data-period="${k}"><span>${k}</span>积分 · ${status[x?.creditStatus]||'未返回'}　Token · ${amount(x,'tokens')}${x?.tokenStatus==='known'?'（完整）':''}</small>`;
     return `<section class="usage-card ${cb?'buddy':''}">
       <div class="spread"><h3>${names[engine]}</h3>${chip(label,connection?.ok&&!locked?'good':'')}</div>
       ${locked?'<p class="warn">无法读取加密账号，请解锁系统钥匙串后重启。</p>':`

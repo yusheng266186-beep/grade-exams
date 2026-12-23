@@ -129,19 +129,23 @@ const guide=(()=>{
       (idx===guidePages.length-1?btn(back,'完成','check','primary'):btn('guide:'+(idx+1),'下一步','arrow-right','primary'));
     if(modal.open&&modal.classList.contains('guide')){
       const previous=Number(modal.querySelector('aside [aria-current]').dataset.cmd.split(':')[1]);
-      const scroll=modal.querySelector('aside').scrollTop;
+      const {scrollLeft,scrollTop}=modal.querySelector('aside');
       const lastFocus=modal.contains(document.activeElement)?document.activeElement.dataset.cmd:null;
       modal.querySelector('.dialog-main').innerHTML=content;
       modal.querySelector('.dialog-foot').innerHTML=footer;
       modal.querySelector('.dialog-main').scrollTop=0;
-      modal.querySelector('aside').scrollTop=scroll;
+      modal.querySelector('aside').scrollTo({left:scrollLeft,top:scrollTop,behavior:'instant'});
       const current=modal.querySelector('aside [aria-current]');
       current.scrollIntoView({block:'nearest'});
       if(lastFocus?.startsWith('guide:'))current.focus({preventScroll:true});
       viewMotion.arrive(modal.querySelector('section'),Math.sign(idx-previous));
       const at=i=>'scaleX('+((i+1)/guidePages.length)+')';
       viewMotion.move(modal.querySelector('.guide-progress span'),{transform:at(previous)},{transform:at(idx)},230);
-    }else dialog('使用指南',content,footer,'guide');
+    }else{
+      dialog('使用指南',content,footer,'guide');
+      if(idx&&matchMedia('(max-width: 820px)').matches)
+        modal.querySelector('aside [aria-current]').scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    }
     localStorage.setItem(key,'seen');
   }
   function first(){

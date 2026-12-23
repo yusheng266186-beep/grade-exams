@@ -121,7 +121,9 @@ const assistantUI=(()=>{
     const select=(key,title,list,label=k=>k)=>'<select aria-label="'+title+'" data-brain="'+key+'" '+(reply||!cfg?'disabled':'')+'>'+
       list.map(k=>'<option value="'+enc(k)+'" '+(cfg?.[key]===k?'selected':'')+'>'+enc(label(k))+'</option>').join('')+'</select>';
     const el=$('#brainControls');
-    el.innerHTML=cfg?select('engine','服务',services().filter(k=>env.models[k]?.length),k=>narrow()?names[k].replace(' CLI',''):names[k])+
+    const engines=services().filter(k=>env.models[k]?.length);
+    el.classList.toggle('single-service',engines.length===1);
+    el.innerHTML=cfg?select('engine','服务',engines,k=>narrow()?names[k].replace(' CLI',''):names[k])+
       select('model','模型',env.models[cfg.engine])+select('effort','思考档位',advice.efforts(cfg.engine,cfg.model,env.modelCatalog)):'<small>离线模式 · 仍可使用本机指令</small>';
     el.onchange=async e=>{
       const next=advice.selection(cfg,e.target.dataset.brain,e.target.value,env.models,env.modelCatalog);
@@ -585,7 +587,7 @@ const assistantUI=(()=>{
     img.onclick=()=>img.classList.toggle('actual');
     viewer.querySelector('button').onclick=()=>viewer.close();
     viewer.onclose=()=>viewer.remove();
-    document.body.append(viewer);viewer.showModal();
+    document.body.append(viewer);showDialog(viewer);
   }
   function readFile(file){
     return new Promise((resolve,reject)=>{

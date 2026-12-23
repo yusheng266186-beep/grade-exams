@@ -9,24 +9,38 @@
   html,body:has(>#dock:not([hidden])) #stage{scrollbar-gutter:auto}
   body:has(>#dock:not([hidden])) #stage{padding:12px var(--page-gutter) 20px}
   body :is(button,button.small,.tabs button,.run-grid .runs button){min-height:44px;touch-action:manipulation}
+  :is(#bar,#stage,#dock,dialog) :is(button,summary,select,input:not([type=checkbox],[type=file]),label:has(>input[type=checkbox])){
+    min-height:44px;touch-action:manipulation
+  }
+  :is(#stage,dialog) button{min-width:44px}
+  body select option{min-height:44px}
+  body button.inside,.quantity button.inside{width:44px;height:44px;right:0}
+  .quantity>.inside[data-step="-1"]{left:0}
+  .quantity>input[type=number]:not([type=checkbox]):enabled{padding-inline:44px}
+  .password-box input:not([type=checkbox]){padding-right:44px}
+  .search-box .match-count{right:44px}
+  .search-box input[type=search]:not(:placeholder-shown){padding-right:84px}
   body button:not(.inside,.expand){padding-inline:10px;gap:5px}
   body button:is(.icon,.expand){width:44px;min-width:44px}
   body :is(input:not([type=checkbox],[type=file]),select,textarea):not(.xterm-helper-textarea){font-size:16px}
   .head h1,h1{font-size:25px}
   h2,.titleline h2,#writingDesk .dialog-head h2{font-size:18px}
-  #bar,.platform-bar{gap:6px;padding:4px 6px;overflow-x:auto;scrollbar-width:none}
-  #bar{width:calc(100% - 16px);height:auto;margin:calc(6px + var(--sat, env(safe-area-inset-top, 0px))) auto 0;top:0}
-  #bar .brand{padding:0;min-width:40px}
+  .platform-bar{gap:6px;padding:4px 6px;overflow-x:auto;scrollbar-width:none}
+  #bar{width:calc(100% - 16px);height:auto;margin:calc(6px + var(--sat, env(safe-area-inset-top, 0px))) auto 0;top:0;gap:4px;padding:4px 6px}
+  body:is(.mac,.fullscreen) #bar{padding-left:6px}
+  body.mac #bar:before{display:none}
+  #bar .brand{padding:0;min-width:44px}
+  #bar button.location{display:flex;min-width:44px;max-width:none;padding-inline:4px;gap:2px}
   #bar .brand span,#bar .trail,.platform-bar .brand,.welcome-art,.guide-lead>img{display:none}
-  #bar .bar-tools{gap:4px;flex:1;justify-content:flex-end}
+  #bar .bar-tools{gap:4px;justify-content:flex-end}
   #bar .bar-tools button{padding-inline:7px;flex:none}
-  #bar .bar-tools [data-cmd="settings"],#bar .bar-tools [data-cmd="jobs"]{font-size:0;gap:0;width:44px}
+  #bar .bar-tools :is([data-cmd="settings"],[data-cmd="jobs"],.exit-fullscreen){font-size:0;gap:0;width:44px}
   #bar .bar-tools .assist-launch{width:44px}
-  #bar .bar-tools .task-shortcut{min-width:0;flex:0 1 auto}
+  #bar .bar-tools .task-shortcut{padding:4px;min-width:66px;align-content:center;line-height:1.25}
   #bar .task-shortcut span:first-child{font-size:0}
   #bar .task-shortcut span:first-child::before{content:attr(data-compact);font-size:12px}
-  #bar:has(.task-shortcut:not([hidden])) .teacher-switch{max-width:min(108px,calc(100vw - 291px))}
-  #bar .teacher-switch:disabled svg{display:none}
+  #bar .bar-tools .teacher-switch{min-width:44px;max-width:clamp(86px,calc(100vw - 250px),132px);gap:4px;padding-inline:5px}
+  #bar :is(.teacher-switch,.location):disabled svg{display:none}
   #bar .bar-tools svg{width:20px;height:20px}
   #dock{width:calc(100% - 12px);padding:4px;margin:0 auto calc(6px + var(--sab, env(safe-area-inset-bottom, 0px)));gap:0}
   #dock button{width:20%;min-width:0;min-height:56px;padding:4px 0;font-size:11px;gap:4px;flex-direction:column}
@@ -35,6 +49,11 @@
   .welcome,.welcome-route,.split,.desk-grid .joblist,.task-list,.rule-row,.qr-login,.ref-cols{grid-template-columns:minmax(0,1fr)}
   .welcome{padding:18px;min-height:auto;border-radius:20px}
   .welcome-copy{padding:0 0 18px}
+  .welcome .school,.online-head .school{margin:0;padding:0;gap:8px}
+  .welcome .school img,.online-head .school img{width:44px;height:44px;margin:0}
+  .welcome .school>span{font-size:17px}
+  .welcome .school small{letter-spacing:.05em;font-size:10px}
+  .archive-home{justify-content:space-between}
   .welcome h1{font-size:clamp(36px,10vw,50px);margin:20px 0 12px}
   .welcome p{margin-bottom:16px}
   .welcome-route{gap:12px;padding:16px 0}
@@ -42,6 +61,33 @@
   .welcome footer,.head,.titleline,.spread,.school-line,.archive-home,.task-toolbar,.card-foot,.archive-notice{flex-wrap:wrap;gap:8px}
   .welcome footer .status{white-space:normal}
   .head .actions,.titleline .actions,.task-filter{flex:1 1 100%;justify-content:flex-start;max-width:100%}
+  .online-head{flex-direction:column;align-items:stretch;gap:12px}
+  .school-line{flex-direction:column;align-items:flex-start;margin-bottom:8px;gap:12px}
+  .school-line h1{border-left:0;padding-left:0;font-size:25px}
+  .online-head .row,.linked .row{flex-wrap:wrap;gap:6px 9px}
+  .online-head .sub{flex:1 1 max-content}
+  .online-head .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .online-head .primary{grid-column:1/-1;font-size:15px}
+  .linked{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:10px;padding:14px}
+  .linked .tile-icon{width:40px;height:40px}
+  .linked h3{flex-basis:100%;font-size:17px}
+  .linked :is(.chip,.sub,h3){white-space:normal;overflow-wrap:anywhere}
+  .linked .progress{margin-bottom:0}
+  .linked>button{grid-column:1/-1}
+  .task-filter{order:1;gap:8px;flex-wrap:wrap}
+  .task-filter .search-box{flex:1 1 175px}
+  .task-list{grid-auto-rows:auto}
+  .task-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:6px 8px}
+  .task-heading .grow{display:contents}
+  .task-heading .tile-icon{grid-row:span 2}
+  .task-heading .chip{grid-area:1/3}
+  .task-heading small{grid-column:2/-1;font-size:12px}
+  .task-heading h3{font-size:15px;margin:0}
+  #stage:has(.run-grid,.rubric-grid)>.head>div:first-child{display:block}
+  #stage:has(.run-grid,.rubric-grid)>.head .sub{border-left:0;padding-left:0;margin-top:4px;font-size:13px}
+  .head .actions button{flex:auto}
+  .archive-notice,.teacher-warning{overflow-wrap:anywhere;padding:12px}
+  .archive-notice button,.teacher-warning button{width:100%;white-space:normal}
   .job,.task-tile,.stat{padding:12px}
   .job{gap:8px}
   .job .label,.job small{white-space:normal;overflow-wrap:anywhere}
@@ -49,10 +95,18 @@
   .service-config>:nth-child(2){grid-column:1/-1;grid-row:2}
   .ref-bar{flex-wrap:wrap;gap:8px}
   .ref-bar>.grow{flex:1 1 170px;overflow-wrap:anywhere}
+  .ref-bar>button{flex:1 1 100%}
   .ref-bar .actions{flex:1 1 auto}
   .ref-bar .actions button{flex:auto}
   .sticky,.records-tools{position:static}
-  .pilot-bar,.run-controls .range-grid.limited{grid-template-columns:minmax(0,1fr)}
+  .pilot-bar,.run-controls .range-grid,.rule-form .grid:not(.three){grid-template-columns:minmax(0,1fr)}
+  .rule-editor .example{padding:12px}
+  .rule-value{grid-column:1/-1}
+  .grid>.field{justify-content:flex-end}
+  .run-grid .model-help{flex-wrap:wrap}
+  .run-controls .plan-title{min-width:0}
+  .run-controls .plan-title button{flex:none}
+  .grid select,.service-config select{white-space:normal;overflow-wrap:anywhere;padding-inline:8px;line-height:1.4}
   .runs,.split .card-foot>.actions,.topic-content>.actions{display:flex;flex-wrap:wrap;gap:8px}
   .runs button,.card-foot>.actions button,.topic-content>.actions button{flex:1 1 120px}
   .criteria-list,.ref-bar+.rubric-grid .criteria-list{max-height:none;overflow:visible}
@@ -64,29 +118,103 @@
   .question-fields{min-height:420px}
   .table-wrap,.records-tools .tabs{max-width:100%;overflow:auto}
   .run-grid:has(.usage-cards)>.run-service{grid-column:auto;grid-row:auto}
+  .account-settings{gap:10px}
+  .account-settings .guide-link{padding:10px}
+  .account-settings .guide-link>div{flex:1 1 145px;text-wrap:balance}
+  .account-settings .login-memory{flex-wrap:wrap}
+  .account-settings .login-memory .grow{flex-basis:170px}
+  .teacher-row{flex-direction:column;align-items:stretch;padding:10px}
+  .teacher-row .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .teacher-row .ellipsis{white-space:normal;overflow-wrap:anywhere}
+  .usage-card,.run-service .usage-card{padding:10px;gap:4px;grid-template-columns:minmax(0,1fr)}
+  .usage-card .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .usage-card .actions button{white-space:normal}
+  .usage-card .actions button:last-child:nth-child(odd){grid-column:1/-1}
+  /* Keep the charge and token status for each period together on narrow screens. */
+  .usage-grid{display:contents}
+  .usage-grid>div{display:grid;grid-template-columns:3.5em minmax(0,1fr);border-top:1px solid var(--line);padding-top:4px}
+  .usage-grid~small[data-period]{margin-left:calc(3.5em + 6px);font-size:12.5px}
+  .usage-grid~small[data-period] span{display:none}
+  .usage-card [data-period="本次"]{order:1}
+  .usage-card [data-period="今日"]{order:2}
+  .usage-card [data-period="本作业"]{order:3}
+  .usage-grid~:not([data-period]){order:4}
+  .peer-card .titleline button{min-width:0;flex:auto;white-space:normal}
+  .peer-card .peer-toggle{white-space:normal}
+  .peer-overview{padding:0}
+  .peer-overview>div{padding:10px;overflow-wrap:anywhere}
+  .peer-overview>div:nth-child(odd){border-left:0}
+  .peer-overview>div:nth-child(n+3){border-top:1px solid var(--line)}
+  .peer-overview strong{font-size:15px}
+  .peer-table{scrollbar-gutter:auto}
+  .peer-table table{width:100%;table-layout:fixed;white-space:normal;font-size:12px}
+  .peer-table :is(td,th){padding:7px 3px;overflow-wrap:anywhere}
+  .peer-table th{text-wrap:balance}
+  .peer-table:not(.peer-roster) th:is(:nth-child(3),:last-child){width:23%}
+  .peer-table .chip{padding:1px 5px}
+  .peer-meter{flex-direction:column;gap:4px}
+  .peer-meter progress{width:100%}
   .records-tools .search-box{flex:1 1 100%}
-  dialog.drawer,dialog.large,dialog.guide,dialog.sheet-reader,#writingDesk{
+  .pair,.grade-approval .pair{grid-template-columns:minmax(0,1fr);gap:2px}
+  .pair>span{font-size:12px}
+  .pair>b{min-width:0}
+  dialog[open]{
+    width:calc(100vw - 24px);max-width:none;
+    max-height:calc(100dvh - 32px - var(--sat, 0px) - var(--sab, 0px));
+    inset-block:var(--sat, 0px) var(--sab, 0px);overflow-wrap:anywhere
+  }
+  dialog:is(.drawer,.large,.guide,.sheet-reader,.materials,.grade-approval,.rule-editor,.qr-window,.model-choices),#writingDesk{
+    --dialog-top:var(--sat, env(safe-area-inset-top, 0px));
+    --dialog-bottom:var(--sab, env(safe-area-inset-bottom, 0px));
+    inset:0;
     width:100%;height:100dvh;max-height:100dvh;max-width:100vw;margin:0;border:0;border-radius:0;
     padding-inline:var(--sal, env(safe-area-inset-left, 0px)) var(--sar, env(safe-area-inset-right, 0px))
   }
-  .dialog-head,.dialog-foot,.dialog-main,#writingDesk .writing-body{padding:12px}
-  dialog:is(.drawer,.large,.guide,.sheet-reader) .dialog-head,#writingDesk .dialog-head{
-    padding-top:calc(12px + var(--sat, env(safe-area-inset-top, 0px)))
+  dialog[open] .dialog-head{padding:calc(8px + var(--dialog-top, 0px)) 12px 8px;gap:8px}
+  dialog .dialog-head button{flex:none}
+  .dialog-head[tabindex="-1"]:focus{outline:none}
+  dialog .dialog-main,dialog.materials .dialog-main,#writingDesk .writing-body{padding:12px}
+  dialog .dialog-main{min-width:0}
+  dialog:has(.dialog-foot) .dialog-main{flex:auto}
+  dialog .dialog-main:last-child{padding-bottom:calc(12px + var(--dialog-bottom, 0px))}
+  dialog[open] .dialog-foot,#writingDesk .dialog-foot{
+    flex-wrap:wrap;gap:8px;padding:10px 12px calc(10px + var(--dialog-bottom, 0px))
   }
-  dialog.guide .dialog-head{padding-top:var(--sat, env(safe-area-inset-top, 0px))}
-  .guide .dialog-head button{top:calc(8px + var(--sat, env(safe-area-inset-top, 0px)));right:calc(8px + var(--sar, 0px))}
-  #writingDesk .dialog-foot{flex-wrap:wrap}
+  .dialog-foot>span.grow:empty{display:none}
+  .dialog-foot>button{flex:auto;white-space:normal;max-width:100%}
+  #writingDesk .dialog-head{flex-wrap:wrap}
+  .dialog-foot>small.grow,.materials .dialog-foot>.sub,#ref-next-hint{flex:1 1 100%}
+  .materials .dialog-foot:has(#ref-next-hint) button{flex:1 1 0}
+  .materials .model-list{column-count:1}
+  .model-list li{grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow-wrap:anywhere}
+  .ref-slot textarea[data-text]:not(.xterm-helper-textarea){padding-right:54px;min-height:80px}
+  .ref-slot .ref-range{gap:8px}
+  .ref-models{align-items:stretch;gap:10px}
+  .ref-models>button{grid-column:1/-1}
+  .materials .ref-models select[data-choose]{flex:1;white-space:normal;overflow-wrap:anywhere;font-size:14px}
+  .ref-drop>span small,.ref-mode small{white-space:normal}
+  .grade-approval .dialog-foot [data-cmd="go:run"]{flex-basis:100%}
+  .rule-editor .dialog-foot:has([data-cmd="futureRule"]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  dialog.guide .dialog-head{padding:var(--dialog-top) 0 0}
+  .guide .dialog-head button{top:calc(8px + var(--dialog-top));right:calc(8px + var(--sar, 0px))}
   .guide-wrap{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr);height:100%}
-  .guide .dialog-main{flex:1}
-  .guide-wrap aside{flex-direction:row;overflow-x:auto;margin-right:60px;padding:8px}
+  dialog.guide .dialog-main{padding:0}
+  .guide-wrap aside{
+    display:grid;grid-auto-flow:column;grid-auto-columns:calc(50% - 2px);
+    overflow-x:auto;scrollbar-width:none;margin-right:60px;padding:8px 14px 8px 8px;
+    scroll-behavior:smooth;scroll-snap-type:x mandatory;scroll-padding-inline:8px 14px;overscroll-behavior-x:contain
+  }
+  .guide-wrap aside button{justify-content:center;scroll-snap-align:start;white-space:normal}
   .guide-wrap section{padding:16px}
+  .guide-lead{padding-right:0;gap:8px}
+  .guide-lead h1{font-size:24px;text-wrap:balance}
   .guide-brand,.sheet-grid>section:first-child>small{display:none}
   .qr-login{gap:10px}
   .qr-card{justify-self:center}
-  dialog .dialog-foot,#writingDesk .dialog-foot{padding-bottom:calc(12px + var(--sab, env(safe-area-inset-bottom, 0px)))}
+  .qr-login .inline-link{display:inline-flex;align-items:center}
   dialog.sheet-reader .dialog-head{padding:calc(2px + var(--sat, env(safe-area-inset-top, 0px))) 6px 2px}
   .sheet-reader #dialogTitle{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:154px}
-  .sheet-reader .dialog-main{padding:0 4px;grid-template-columns:minmax(0,1fr)}
+  .sheet-reader .dialog-main{padding:0 4px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
   .sheet-reader #toast{position:absolute;top:calc(50px + var(--sat, 0px));z-index:3}
   .sheet-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:4px}
   .sheet-grid>section:first-child{gap:2px}
@@ -104,26 +232,31 @@
   .notes-open .sheet-grid{grid-template-rows:minmax(0,4fr) minmax(0,6fr)}
   .sheet-reader:not(.notes-open) :is(#sheetNotes,.dialog-foot .actions:last-child){display:none}
   #sheetNotes{padding:10px;border-radius:12px}
-  .sheet-reader .dialog-foot{padding:3px 6px calc(4px + var(--sab, env(safe-area-inset-bottom, 0px)));gap:4px}
+  dialog.sheet-reader .dialog-foot{padding:3px 6px calc(4px + var(--dialog-bottom));gap:4px}
   .sheet-reader .dialog-foot .actions{width:100%;justify-content:center;flex-wrap:nowrap;gap:5px}
   .sheet-reader .dialog-foot button{flex:1;padding-inline:4px}
   .sheet-reader .dialog-foot .actions:last-child{order:-1}
   .sheet-reader .dialog-foot .actions:last-child button svg{display:none}
+  .sheet-reader .dialog-foot .actions:last-child button{flex:auto;white-space:normal}
   #sheetCount{min-width:74px;text-align:center;font-variant-numeric:tabular-nums}
   .edit-panel{grid-template-columns:minmax(0,1fr);padding:10px}
   .edit-panel .desktop-scores{display:none}
-  .touch-scores{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:4px}
+  .touch-scores{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:4px}
   .touch-scores .choices{grid-row:1;grid-column:1/-1;gap:5px}
   .touch-scores .choices button{flex:auto}
   .touch-scores>button{min-height:48px;color:var(--navy);background:#deedf8;font-size:18px}
 
-  /* Only the filter and command rows scroll horizontally. */
-  :is(.score-panel .choices,.records-tools .tabs,.filter-tools .choices,.blind-start .actions,#recordActions .actions,#stage:has(#recordTable)>.head .actions),.assist-quick{
+  /* Keep grading actions visible. Only the filter strips and chat suggestions scroll. */
+  .blind-start .actions{flex:1 1 100%;gap:6px}
+  .blind-start .actions button{flex:auto}
+  #recordActions .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #recordActions .actions button{white-space:normal;margin:0}
+  :is(.score-panel .choices,.records-tools .tabs,.filter-tools .choices),.assist-quick{
     display:flex;flex-wrap:nowrap;min-width:0;max-width:100%;overflow-x:auto;gap:6px;padding-block:4px;
     scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain
   }
-  :is(.score-panel .choices,.records-tools .tabs,.filter-tools .choices,.blind-start .actions,#recordActions .actions,#stage:has(#recordTable)>.head .actions) button,.assist-quick button{flex:none;border-radius:999px}
-  :is(.records-tools,.score-panel,.filter-tools,.blind-start,#recordActions,#stage:has(#recordTable)>.head,.assist-quick) ::-webkit-scrollbar,
+  :is(.score-panel .choices,.records-tools .tabs,.filter-tools .choices) button,.assist-quick button{flex:none;border-radius:999px}
+  :is(.records-tools,.score-panel,.filter-tools,.assist-quick) ::-webkit-scrollbar,
   .assist-quick::-webkit-scrollbar{display:none}
   .score-panel .distribute{scrollbar-width:none}
   .score-panel .distribute button{min-width:44px}
@@ -184,14 +317,19 @@
   .cloud-confirm b{display:block;font-size:14px;color:#153b5a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cloud-confirm .primary{flex:none;font-size:14px;background:#17638a;color:white}
   .login-layout{width:100%;grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr);gap:5px}
-  .login-intro>:not(.login-memory),.login-memory small,.login-memory .tile-icon{display:none}
+  .login-intro>:not(.login-memory),.login-intro .login-memory small,.login-memory .tile-icon{display:none}
   .login-intro .login-memory{width:100%;margin:0;padding:5px 10px}
   .login-panel{height:100%}
   #remote-slot .blank{padding:12px;max-height:100%;overflow:auto}
 }
 
-@media (max-width:365px){
+@media (max-width:480px){
+  #bar:has(.location) .teacher-switch{max-width:clamp(44px,calc(100vw - 280px),70px)}
+  #bar:has(.location) .teacher-switch svg,body.fullscreen #bar .brand{display:none}
+  body.fullscreen #bar .teacher-switch{max-width:65px}
   #bar:has(.task-shortcut:not([hidden])) .teacher-switch:disabled{display:none}
+}
+@media (max-width:365px){
   .sheet-reader .dialog-foot .actions:last-child button{font-size:11px}
   #modal.assistant .assist-actions button{padding-inline:4px}
 }

@@ -100,7 +100,6 @@ dialog.brain-image{width:min(1000px,96vw);max-height:94dvh}
   .assist-quick button{flex:none}
   .assist-actions button{padding-inline:7px}
   .assist-privacy{font-size:11px}
-  #brainControls{grid-template-columns:1fr 1.5fr .8fr}
 }
 
 #brainFold{display:none}
@@ -112,21 +111,30 @@ dialog.brain-image{width:min(1000px,96vw);max-height:94dvh}
   #brainFold{display:inline-flex}
   .assistant .dialog-main{padding:0 10px 10px;scrollbar-gutter:auto;scroll-padding-top:10px}
   .assist-topic{position:static;margin:0 0 10px;padding:7px 0}
-  .assist-topic .spread{flex-wrap:nowrap}
-  #brainTopic{min-width:0;font-size:13px}
-  #brainControls{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,.85fr);margin-bottom:4px}
-  #modal #brainControls select[data-brain]{appearance:auto;display:block;background-image:none;padding:5px;font-size:13px;min-height:40px}
+  .assist-topic .spread{flex-wrap:wrap;gap:0 10px}
+  .assist-topic label{margin-left:auto}
+  .reader-pick{flex-wrap:wrap;gap:8px}
+  .reader-pick label{flex-basis:120px}
+  .reader-pick button{flex:auto}
+  #brainTopic{flex:1 1 max-content;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.6}
+  #brainControls{grid-template-columns:minmax(0,7fr) minmax(80px,3fr);margin-bottom:6px}
+  #brainControls.single-service [data-brain=engine]{display:none}
+  #brainControls:not(.single-service) [data-brain=model]{grid-area:2/1/3/-1}
+  #modal #brainControls select[data-brain]{appearance:auto;background-image:none;padding:5px 8px;font-size:14px;min-height:44px}
   #brainAuto{width:20px;height:20px}
   .brain-compact .assist-topic{display:none}
   .brain-compact #assistLog{padding-top:10px}
   #assistLog{gap:9px}
   .assist-msg{padding:10px 12px}
+  .brain-text :not(.katex-display)>.katex{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto}
+  .brain-confirm .actions button{flex:auto}
   .brain-steps summary{width:fit-content;max-width:100%;padding:10px 15px;background:#deeffa;border-radius:22px;white-space:nowrap}
   #modal.assistant .dialog-foot{max-height:none;gap:4px;padding:4px 8px calc(6px + var(--sab, env(safe-area-inset-bottom, 0px)));background:#edf5fa}
   #assistFiles{max-height:52px}
   .assist-entry{padding:6px}
   #assistText,#assistText:focus{height:44px;min-height:44px;max-height:120px;padding-inline:5px;line-height:1.55;margin-bottom:4px}
-  .assist-actions,.assist-actions .actions{flex-wrap:nowrap;gap:4px}
+  .assist-actions,.assist-actions .actions{gap:4px}
+  .assist-actions .actions:last-child{margin-left:auto}
   #modal.assistant .assist-actions button{padding:3px 7px;font-size:12px}
   .assist-actions .actions:first-child button{flex-direction:column;gap:1px}
   .assist-actions .actions:first-child svg{width:18px;height:18px}

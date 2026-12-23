@@ -123,7 +123,7 @@ const assistantReader=(()=>{
       get('#readerRange').oninput=reset;
       kind.onchange=()=>{number.value='1';reset();if(!['upload','history'].includes(kind.value))read();};
       content.onchange=update;file.onchange=()=>{if(file.files.length)read(Array.from(file.files));};
-      reader.showModal();reset();
+      showDialog(reader);reset();
       if(plan.group&&!options.includes(plan.group))status('没有找到该来源的记录，请选择其他来源。',true);
       else if(!plan.group&&plan.number&&options.filter(k=>counts[k]).length>1)status('本题有多种来源。请先确认读取试评还是已阅答卷，再点「读取材料」。');
       else if(initial!=='upload'&&(initial!=='history'||plan.number))read(undefined,plan.page);
@@ -149,7 +149,7 @@ const assistantReader=(()=>{
       reader.querySelector('[data-no]').onclick=cancel;
       reader.querySelector('[data-yes]').onclick=()=>finish(true);
       reader.addEventListener('cancel',e=>{e.preventDefault();cancel();});
-      reader.showModal();
+      showDialog(reader);
     });
   }
   return {choose,confirm,describe,close:()=>cancel?.()};

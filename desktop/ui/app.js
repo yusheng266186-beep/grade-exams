@@ -72,10 +72,19 @@ function typeset(root){
     trust:false,maxSize:10,maxExpand:300,strict:'error',throwOnError:true,errorCallback:()=>{}
   });
 }
+function showDialog(element){
+  // On mobile, start at the heading without opening the keyboard. Tab reaches the first control.
+  if(matchMedia('(max-width: 820px)').matches){
+    const header=element.querySelector('.dialog-head');
+    header.tabIndex=-1;
+    header.autofocus=true;
+  }
+  element.showModal();
+}
 function dialog(title,html,foot='',cls='',cleanup){
   close();modal.className=cls;
   modal.innerHTML=`<div class="dialog-head"><h2 id="dialogTitle">${enc(title)}</h2>${btn('close','','x','icon quiet',false,'关闭')}</div><div class="dialog-main">${html}</div>${foot?'<div class="dialog-foot">'+foot+'</div>':''}`;
-  dialogCleanup=cleanup;modal.showModal();modal.querySelector('.dialog-main').scrollTop=0;
+  dialogCleanup=cleanup;showDialog(modal);modal.querySelector('.dialog-main').scrollTop=0;
   viewMotion.enableZoom();
 }
 modal.addEventListener('cancel',e=>{e.preventDefault();close()});
