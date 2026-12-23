@@ -1,6 +1,6 @@
 # 自动阅卷 · 教师使用指南
 
-v4.0.0（macOS / Windows / Android）　·　[安装与账号](../desktop/README.md)　·　[下载最新版](https://github.com/yusheng266186-beep/grade-exams/releases/latest)
+v4.1.0（macOS / Windows / Android）　·　[安装与账号](../desktop/README.md)　·　[下载最新版](https://github.com/yusheng266186-beep/grade-exams/releases/latest)
 
 首次启动会自动展示指南。以后可在「账号与设置 → 使用指南」重新打开。以下截图均使用合成考试和示例数据。
 

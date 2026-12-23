@@ -9,7 +9,7 @@ android {
         applicationId = "cn.yusheng.autograding"
         minSdk = 28
         targetSdk = 35
-        versionName = providers.gradleProperty("appVersion").orElse("4.0.0").get()
+        versionName = providers.gradleProperty("appVersion").orElse("4.1.0").get()
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orElse("1").get().toInt()
         ndk { abiFilters += "arm64-v8a" }
     }
