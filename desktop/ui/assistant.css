@@ -21,13 +21,13 @@
 .assist-quick button{flex:auto}
 .assist-entry{background:#ffffffd6;border:1px solid #b9d0e1;border-radius:17px;box-shadow:inset 0 2px 5px #2b557b0c;padding:11px 12px;transition:box-shadow .2s,border-color .2s}
 .assist-entry:focus-within{border-color:#679bbf;box-shadow:0 0 0 3px #81b7da2b}
-#assistText,#assistText:focus{width:100%;margin:0;resize:none;box-shadow:none;background:transparent;outline:none;border:0;height:64px;min-height:0;padding:0 3px;line-height:1.7}
+#assistText,#assistText:focus{width:100%;margin:0 0 8px;resize:none;box-shadow:none;background:transparent;outline:none;border:0;height:56px;min-height:56px;max-height:180px;padding:0 3px;line-height:1.7}
 .assist-actions{justify-content:space-between}
 .assist-actions label{font-size:13px;cursor:pointer}
 .assist-privacy{line-height:1.55}
 @keyframes assist-rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 @media(max-width:1180px){#bar .assist-launch span{display:none}#bar .bar-tools button{padding-inline:10px}}
-@media(max-height:760px){.assistant .dialog-foot,.assistant .dialog-head{padding:11px 18px;gap:8px}#assistText,#assistText:focus{height:47px}.assist-topic{padding-block:7px}}
+@media(max-height:760px){.assistant .dialog-foot,.assistant .dialog-head{padding:11px 18px;gap:8px}.assist-topic{padding-block:7px}}
 @media(prefers-reduced-motion:reduce){.assist-msg:last-child{animation:none}}
 .calm .assist-msg:last-child{animation:none}
 .assist-choose{display:flex;align-items:center;gap:9px}
@@ -66,6 +66,26 @@
 #assistFiles .ellipsis{flex:1;min-width:0}
 .assist-msg{min-width:0;overflow-wrap:anywhere}
 .assist-msg .katex-display{overflow:auto}
+.brain-text{line-height:1.75}
+.brain-text>:not(:first-child){margin-top:.65em}
+.brain-text :is(h1,h2,h3,h4){line-height:1.45;color:var(--navy)}
+.brain-text h1{font-size:1.24em}
+.brain-text h2{font-size:1.15em}
+.brain-text h3{font-size:1.07em}
+.brain-text h4{font-size:1em}
+.brain-text :is(ul,ol){padding-inline-start:1.65em}
+.brain-text li+li{margin-top:.25em}
+.brain-text code{font: .9em/1.6 ui-monospace,monospace;background:#e8f2fb;border-radius:5px;padding:2px 4px}
+.brain-text pre,.brain-table{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:10px;overscroll-behavior-x:contain}
+.brain-text pre{white-space:pre;background:#eff5fa;padding:10px 13px;tab-size:4}
+.brain-text pre code{padding:0;background:none}
+.brain-table :is(th,td){padding:7px 10px;max-width:none;white-space:nowrap;overflow:visible}
+.brain-images{display:flex;flex-wrap:wrap;gap:6px;margin-block:6px}
+.brain-thumb{cursor:zoom-in;padding:2px;overflow:hidden;border-radius:10px;background:white}
+.brain-thumb img{display:block;width:108px;height:106px;object-fit:contain}
+dialog.brain-image{width:min(1000px,96vw);max-height:94dvh}
+.brain-image img{display:block;max-width:100%;margin:auto;cursor:zoom-in}
+.brain-image img.actual{max-width:none;cursor:zoom-out}
 .brain-steps{font-size:13px;color:var(--navy);margin-bottom:7px}
 .brain-steps summary{cursor:pointer;font-weight:600}
 .brain-steps>div{background:#e8f3fa;margin-top:5px;border-radius:10px;padding:6px 10px}
@@ -105,12 +125,12 @@
   #modal.assistant .dialog-foot{max-height:none;gap:4px;padding:4px 8px calc(6px + var(--sab, env(safe-area-inset-bottom, 0px)));background:#edf5fa}
   #assistFiles{max-height:52px}
   .assist-entry{padding:6px}
-  #assistText,#assistText:focus{height:52px;padding-inline:5px;line-height:1.55}
+  #assistText,#assistText:focus{height:44px;min-height:44px;max-height:120px;padding-inline:5px;line-height:1.55;margin-bottom:4px}
   .assist-actions,.assist-actions .actions{flex-wrap:nowrap;gap:4px}
   #modal.assistant .assist-actions button{padding:3px 7px;font-size:12px}
   .assist-actions .actions:first-child button{flex-direction:column;gap:1px}
   .assist-actions .actions:first-child svg{width:18px;height:18px}
   .assist-privacy{font-size:11px;line-height:1.4;overflow-wrap:anywhere}
   #modal.assistant.short-chat .assist-quick{display:none}
-  .short-chat #assistText,.short-chat #assistText:focus{height:38px}
+  .short-chat #assistText,.short-chat #assistText:focus{max-height:84px;margin-bottom:0}
 }

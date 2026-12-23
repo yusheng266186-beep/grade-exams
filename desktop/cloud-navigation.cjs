@@ -76,9 +76,8 @@ function visiblePage(expected,click){
   return matches[0];
 }
 
-async function readPage(c,click){
-  const raw=c.getURL(),info=pageInfo(raw);
-  if(c.isLoadingMainFrame())throw Error('页面加载中，请稍后再试。');
+async function inspectPage(raw,click,evaluate){
+  const info=pageInfo(raw);
   if(!info||info.login)throw Error('请打开已登录的智慧教育云页面。');
   if(click){
     if(!info.navigation)throw Error('只能在阅卷任务或题块列表选择入口。');
@@ -87,12 +86,21 @@ async function readPage(c,click){
   }
   // Report tables can include staff contact details. Identify the route only.
   if(info.report)return {url:info.url,title:'评阅监控',lines:[],buttons:[]};
-  const code='('+visiblePage.toString()+')('+JSON.stringify(raw)+','+JSON.stringify(click||null)+')';
-  let result;
-  try{result=await c.executeJavaScriptInIsolatedWorld(1001,[{code}]);}
-  catch{throw Error('无法读取当前页面，请检查页面是否已切换。');}
-  if(!result||(!click&&(c.isDestroyed()||c.getURL()!==raw)))throw Error('页面已切换，请重新读取。');
+  const result=await evaluate(visiblePage,raw,click||null);
+  if(!result)throw Error('页面已切换，请重新读取。');
   if(result.error)throw Error(result.error);
   return {...result,url:info.url};
 }
-module.exports={pageInfo,readPage};
+async function readPage(c,click){
+  const raw=c.getURL();
+  if(c.isLoadingMainFrame())throw Error('页面加载中，请稍后再试。');
+  return inspectPage(raw,click,async(fn,...args)=>{
+    const code='('+fn.toString()+')('+args.map(x=>JSON.stringify(x)).join(',')+')';
+    let result;
+    try{result=await c.executeJavaScriptInIsolatedWorld(1001,[{code}]);}
+    catch{throw Error('无法读取当前页面，请检查页面是否已切换。');}
+    if(!click&&(c.isDestroyed()||c.getURL()!==raw))throw Error('页面已切换，请重新读取。');
+    return result;
+  });
+}
+module.exports={pageInfo,readPage,inspectPage};

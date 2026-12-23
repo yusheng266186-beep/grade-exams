@@ -636,7 +636,7 @@ function render(animate=false,dir=1){
       if(!/^(go:|folder:|paper:|guide:|export:|exportJob$|promoteJob$|peer:toggle$)/.test(el.dataset.cmd||''))el.disabled=true;
     }
   }
-  controls.refresh(stage);showClock();accountsUI.sync();
+  controls.refresh(stage);showClock();accountsUI.sync();assistantUI.meter();
   viewMotion.restorePosition(scroll);
   if(animate){
     stage.focus({preventScroll:true});viewMotion.arrive(stage,dir);
@@ -1054,7 +1054,7 @@ function readSheets(start,blind,history=false){
     <small>← → 翻卷　空格 显隐评分　E 核定分数　+ / − 缩放</small>
     <button id="sheetSummary" data-cmd="foldNotes" aria-controls="sheetNotes"></button></section><section id="sheetNotes" tabindex="0" aria-label="评分依据"></section></div>`,
     actions(btn('sheet:prev','上一份','chevron-left','small'),'<span id="sheetCount" aria-live="polite"></span>',btn('sheet:next','下一份','chevron-right','small'))+
-    actions(btn('seen','标为已看过','','small'),btn('askSheet','问助手','notebook-pen','small'),btn('sheet:toggle','显示评分','eye','small'),
+    actions(btn('seen','标为已看过','','small'),btn('askSheet','问助手','notebook-pen','small',false,'问大脑，带入这份答卷原图与评语'),btn('sheet:toggle','显示评分','eye','small'),
       history?btn('backHist','返回清单','arrow-left','small'):btn('close','完成','check','primary small')),'sheet-reader',()=>{
       modal.removeEventListener('keydown',shortcuts);sheetReader=null;serial++;
       modal.replaceChildren();
@@ -1456,19 +1456,23 @@ new ResizeObserver(()=>{
   document.documentElement.style.setProperty('--dock-space',(dock.offsetHeight+parseFloat(getComputedStyle(dock).marginBottom))+'px');
   if(!dock.hidden)renderDock();
 }).observe(dock);
-let brainRefresh=0;
+let brainRefresh=0,brainFocus;
 async function onDeskEvent({type,data}){
   if(type==='brain')return assistantUI.event(data);
   if(type==='jobUpdated'){
     const request=++brainRefresh;
-    const [list,snapshot]=await Promise.all([call('list'),call('get',{id:data.id})]);
+    // A tool may save the new job before the renderer has finished selecting it.
+    if(data.select)brainFocus=data.id;
+    const id=brainFocus||data.id;
+    const [list,snapshot]=await Promise.all([call('list'),call('get',{id})]);
     if(request!==brainRefresh)return;
     env.list=list;
-    if(!state.dirty&&(data.select||data.id===d()?.id)){
-      if(data.id!==d()?.id)Object.assign(state,{page:'source',hist:null,tab:'formal',...cleanFilters()});
+    if(!state.dirty&&(brainFocus||id===d()?.id)){
+      if(id!==d()?.id)Object.assign(state,{page:'source',hist:null,tab:'formal',...cleanFilters()});
       state.d=snapshot;changeId++;
-      sheetReader?.sync();assistantUI.meter();
+      sheetReader?.sync();
     }
+    brainFocus=null;
     render();return;
   }
   if(type==='modelsUpdated')return updateModels(data);
@@ -1519,7 +1523,7 @@ async function onDeskEvent({type,data}){
     const prior=state.cloud?.paper;
     state.cloud=data;
     if(switched){
-      if(modal.open)close();
+      if(modal.open&&!modal.classList.contains('assistant'))close();
       state.taskQuery='';state.undone=false;
     }
     teacherUI.sync();

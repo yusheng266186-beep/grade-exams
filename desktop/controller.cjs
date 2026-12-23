@@ -34,7 +34,8 @@ function createController(host){
   const usage=require('../orchestrator/usage-ledger.cjs').ledger(home,()=>send('notice','用量账本读写失败，统计可能不完整。'));
   const snapshot=dir=>ws.snapshot(dir,accounts.view().serviceRoute,catalogFile);
   const catalogPayload=()=>ws.catalogPayload(catalogFile,accounts.view().serviceRoute,components);
-  const brain=require('./brain.cjs').createBrain({paths,platform,catalogPayload,accounts,env,usage,safe,send,call,
+  const brain=require('./brain.cjs').createBrain({paths,platform,catalogPayload,accounts,env,usage,safe,send,
+    call:(op,...args)=>host.exportFile&&['export','exportJob'].includes(op)?host.exportFile(op,...args):call(op,...args),
     stopProbe:id=>{if(active?.id===id&&['check','probe'].includes(active.mode))stop();}
   });
   function panel(jobId){
@@ -281,7 +282,7 @@ function createController(host){
     run(dir,stop.mode,true,approval(meta,stop.mode),undefined,paper,{tried,expectedProgress:checkpoint});
     send('usageChanged');
   }
-  function run(dir,mode,ok,review,proposal,paper,{tried=new Set(),expectedProgress,fromBrain=false}={}){
+  function run(dir,mode,ok,review,proposal,paper,{tried=new Set(),expectedProgress,fromBrain=false,waitForScore=false}={}){
     ws.ensure(!active&&!login&&!preparation&&!chat&&operations.includes(mode),'请先结束进行中的任务。');
     const data=ws.metaFor(dir);
     if(data.needsVerification!==undefined)ws.checkTask(dir,mode);
@@ -300,7 +301,8 @@ function createController(host){
     const blocker=power.start();
     const task=active={proc,id:data.id,mode,logs:[],paper};
     let complete;
-    const diagnostic=fromBrain&&['probe','check'].includes(mode)?new Promise(resolve=>{complete=resolve;}):undefined;
+    const completion=fromBrain&&(['probe','check'].includes(mode)||waitForScore&&mode==='teacher')?
+      new Promise(resolve=>{complete=resolve;}):undefined;
     send('started',{id:data.id,mode});
     const log=line=>{
       const text=redact(accounts.mask(line)).replace(/\bsid=\S+/g,'').replaceAll(dir,'作业目录').trim().slice(0,800);
@@ -368,7 +370,7 @@ function createController(host){
     const ack=identity({job:data.job,cfg:data.settings,mode,proposal});
     task.binding=data.binding;
     proc.send({type:'start',cli,data:{dir,mode,ack,proposal,expectedProgress,approveChanges:fromBrain}});
-    return diagnostic;
+    return completion;
   }
   function stop(){
     if(active)active.stopped=true;
@@ -466,7 +468,32 @@ function createController(host){
       case 'brainUpload':return brain.upload(b);
       case 'brainSend':return brain.start(b);
       case 'brainCancel':return brain.cancel();
-      case 'brainReset':return brain.reset();
+      case 'brainHistory':return brain.history(b.id);
+      case 'brainReset':return brain.reset(b.id);
+      case 'runStatus':return activeStatus();
+      case 'runLogs':{
+        const id=b.id||active?.id||lastFinished?.id||list().map(j=>ws.metaFor(resolveDir(j.id)))
+          .filter(m=>m.lastRun).sort((a,b)=>b.lastRun.at-a.lastRun.at)[0]?.id;
+        if(!id)return {running:false,logs:[]};
+        const running=id===active?.id,folder=dir||resolveDir(id);
+        const {logs=[],...result}=(running?activeStatus():ws.metaFor(folder).lastRun)||{};
+        const limit=Math.max(1,Math.min(160,Math.floor(b.limit??40)));
+        const diagnostics=[],logDir=path.join(folder,'records','commander_logs');
+        if(fs.lstatSync(logDir,{throwIfNoEntry:false})?.isDirectory()){
+          const names=fs.readdirSync(logDir,{withFileTypes:true}).filter(f=>f.isFile()&&f.name.endsWith('.log')).map(f=>f.name).sort();
+          for(const name of names.slice(-limit)){
+            try{
+              const file=path.join(logDir,name);
+              if(fs.statSync(file).size<128*1024)diagnostics.push(redact(accounts.mask(fs.readFileSync(file,'utf8'))).slice(0,1200));
+            }catch{/* A running task may have rotated this log. */}
+          }
+        }
+        return {id,running,result,logs:logs.slice(-limit).map(line=>redact(accounts.mask(line))),diagnostics};
+      }
+      case 'calibration':{
+        const cal=ws.json(path.join(dir,'calibration','calibration-summary.json'));
+        return cal?.samples.map(({platformIndex,score})=>({platformIndex,score}))||[];
+      }
       case 'brainConfirm':return brain.confirm(b);
       case 'assist':return chatRequest(dir,b);
       case 'cancelAssist':cancelChat();return;
@@ -494,9 +521,13 @@ function createController(host){
         return saveAs(b.kind==='trial'?'试评记录.csv':'阅卷成绩.csv',ws.csv(dir,b.kind==='trial'));
       }
       case 'cloudProfiles':return cloud.profiles();
+      case 'inspectCloud':return cloud.inspect();
+      case 'clickCloudEntry':
+        ws.ensure(!changing&&(!b.profileId||b.profileId===cloud.state().profileId),'教师档案已切换，请重新选择。');
+        return cloud.navigate({action:'clickText',match:b.match,contextMatch:b.contextMatch||''});
       case 'openCloud':
         ws.ensure(!changing&&(!b.profileId||b.profileId===cloud.state().profileId),'当前教师或页面已变化，请重新打开。');
-        cloud.open(b.key);return;
+        return cloud.open(b.key);
       case 'online':return cloud.state();
       case 'pickTask':
         ws.ensure(!changing&&(!b.profileId||b.profileId===cloud.state().profileId),'教师档案已切换，请重新选择考试。');
@@ -558,7 +589,10 @@ function createController(host){
           if(answer.response!==1)return;
           return snapshot(archive.importJob(file,root,{preview}).dir);
         }
-        case 'autoSwitch':return ws.autoSwitchPreference(home,b.enabled);
+        case 'autoSwitch':{
+          const enabled=ws.autoSwitchPreference(home,b.enabled);
+          send('usageChanged');return enabled;
+        }
         case 'switchCodebuddy':
           ws.ensure(!businessBusy()&&Object.keys(b).length===1&&typeof b.profileId==='string','请结束当前操作后选择已保存的账号。');
           await changeAccount('switch',{profileId:b.profileId});
@@ -661,7 +695,7 @@ function createController(host){
           }
           const paper=meta.kind==='istudyway'&&!['check','probe','calibrate'].includes(b.mode)?await lockPaper(dir,meta):null;
           brainSignal?.throwIfAborted();
-          return run(dir,b.mode,b.ok,b.review,proposal,paper,{fromBrain:!!brainSignal});
+          return run(dir,b.mode,b.ok,b.review,proposal,paper,{fromBrain:!!brainSignal,waitForScore:b.waitForScore});
         }
         default:throw Error('不支持的操作。');
       }
@@ -679,7 +713,7 @@ function createController(host){
     get running(){return !!active;},
     get preparing(){return !!preparation;},
     get canShowCloud(){return !login&&!preparation;},
-    close(){brain.reset();cancelChat();endLogin();usage.flush();},
+    close(){brain.close();cancelChat();endLogin();usage.flush();},
     flush:usage.flush
   };
 }

@@ -1,5 +1,5 @@
 'use strict';
-// Teacher reference material lives only in this renderer. Student sheets always use the cloud reader.
+// Teacher reference material stays in memory. Only pass the current job's materials to a chat turn.
 const materials=(()=>{
   let editor=null,pending=null,current=null,lastSet=null;
   const sides=['question','answer'];
@@ -303,5 +303,11 @@ const materials=(()=>{
     const text=key==='question'?J().prompt:J().answer;
     return {...blankSide(),text:text||''};
   }
-  return {action,banner,reviewBar,captured,reset,forAssistant};
+  function linked(){
+    if(!current||current.id!==d()?.id)return;
+    return {id:current.id,sides:sides.filter(k=>ready(current[k])).map(kind=>({
+      kind,text:current[kind].text,images:current[kind].images
+    }))};
+  }
+  return {action,banner,reviewBar,captured,reset,forAssistant,linked};
 })();

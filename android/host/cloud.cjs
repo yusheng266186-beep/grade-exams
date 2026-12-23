@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {profileStore}=require('../../desktop/cloud-profiles.cjs');
+const {inspectPage}=require('../../desktop/cloud-navigation.cjs');
 const {accountStore,isAccountPage}=require('../../desktop/cloud-account.cjs');
 const {base,routes,trusted,pageKey,taskUrl,homeUrl,centerUrl,visibleRows,bringTaskIntoView,dismissFullscreenPrompt,checkTask}=require('../../desktop/cloud-core.cjs');
 const {allowed,onPaper}=require('../../engine/platform.cjs');
@@ -136,6 +137,11 @@ function createCloud(home,storage,bridge){
     }
     return {check,evaluate};
   }
+  async function inspect(click){
+    const s=current(),tab=selected(s);
+    if(!tab||tab.loading||tab.error)throw Error('请先打开智慧教育云页面并等待加载完成。');
+    return inspectPage(tab.url,click,documentFor(s,tab).evaluate);
+  }
   function paper(s){
     const hits=s.tabs.filter(t=>allowed(t.url));
     if(s.state.expired||hits.length!==1)throw Error('请登录并只打开一个目标题的阅卷页。');
@@ -258,7 +264,11 @@ function createCloud(home,storage,bridge){
       heartbeatTimer=setInterval(heartbeat,10*60*1000).unref();
       timer=setInterval(refresh,2000).unref();
     },
-    state:()=>current().state,profiles,change,open,hide,portal,sync,changed,restore,readList,lock,
+    state:()=>current().state,profiles,change,open,hide,portal,sync,changed,restore,readList,lock,inspect,
+    async navigate({action,match,contextMatch=''}){
+      if(action!=='clickText'||busy()||!current().visible)throw Error('请先打开空闲的阅卷任务或题块列表。');
+      return inspect({match,contextMatch});
+    },
     page(op,arg,id){
       if(!['preview','locate','peerStats'].includes(op))throw Error('请先锁定阅卷页。');
       return paper(current(id))(op,arg);

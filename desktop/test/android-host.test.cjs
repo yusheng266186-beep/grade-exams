@@ -167,6 +167,39 @@ test('Android paper lock keeps the teacher, tab and visit fixed through a submit
   assert.equal(ops.length,3);
 });
 
+test('WO-21 Android inspects the selected cloud visit and uses shared visiblePage for entry clicks',async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'android-nav-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const {createCloud}=require('../../android/host/cloud.cjs');
+  const center='https://www.istudyway.com.cn/zhihuiyun/dajingOnlineReading/index.html#/';
+  const scripts=[],button={text:'进入题块',context:'期末 数学 进入题块',index:0};
+  const cloud=createCloud(home,{},async(op,b)=>{
+    if(op!=='evalAsync')return;
+    scripts.push(b);
+    assert.match(b.script,/function visiblePage/);
+    return b.script.endsWith(',null)')?{lines:['期末'],buttons:[button]}:button;
+  });
+  cloud.register(()=>{},()=>false,()=>{});
+  t.after(()=>cloud.close());
+  const select=(visit,url)=>cloud.changed({profileId:'default',visible:true,seq:visit,
+    tabs:[{id:2,active:true,visit,url}]});
+  select(1,center+'chooseBlock?sid=private');
+  const overview=await cloud.inspect();
+  assert.equal(overview.url,center+'chooseBlock');
+  assert.deepEqual(overview.buttons,[button]);
+  const args={action:'clickText',match:'进入题块',contextMatch:'期末'};
+  const picked=await cloud.navigate(args);
+  assert.equal(picked.text,button.text);
+  assert.match(scripts[1].script,/"match":"进入题块","contextMatch":"期末"/);
+  assert.equal(scripts[1].visit,1);
+  select(2,center+'report?sid=private');
+  assert.deepEqual((await cloud.inspect()).lines,[]);
+  await assert.rejects(cloud.navigate(args),/只能/);
+  select(3,center+'login');
+  await assert.rejects(cloud.inspect(),/登录/);
+  assert.equal(scripts.length,2);
+});
+
 test('Touch reader pans, pinches around the midpoint and resumes one-finger panning',()=>{
   const handlers={},moves=[];
   const pane={addEventListener:(type,fn)=>handlers[type]=fn,setPointerCapture(){},querySelectorAll:()=>[],

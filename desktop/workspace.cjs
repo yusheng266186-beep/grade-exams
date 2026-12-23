@@ -287,9 +287,10 @@ function snapshot(dir,serviceRoute=publicInfo().serviceRoute||'internal',cacheFi
 function markReviewed(dir,id,value){
   const s=snapshot(dir);
   writable(s);
-  ensure(typeof value==='boolean' && [...s.rows,...s.external].some(r=>r.id===id),'请先选择正式答卷。');
+  const selected=Array.isArray(id)?id:[id],formal=new Set([...s.rows,...s.external].map(r=>r.id));
+  ensure(typeof value==='boolean' && selected.length&&selected.every(k=>formal.has(k)),'请先选择正式答卷。');
   const ids=new Set(s.reviewedIds);
-  if(value)ids.add(id);else ids.delete(id);
+  for(const k of selected)if(value)ids.add(k);else ids.delete(k);
   return update(dir,{reviewedIds:[...ids]}).reviewedIds;
 }
 function cleanLogs(dirs){

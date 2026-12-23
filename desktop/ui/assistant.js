@@ -1,4 +1,51 @@
 'use strict';
+// Only the fixed tags below become HTML. Protect code and math before splitting table cells or emphasis.
+function brainMarkdown(source){
+  const tokens=[];
+  const keep=html=>'\0'+(tokens.push(html)-1)+'\0';
+  const text=enc(source).replace(/\0/g,'').replace(/\r\n?/g,'\n')
+    .replace(/^ *\x60{3}[^\n]*\n([\s\S]*?)(?:^ *\x60{3} *$|(?![\s\S]))/gm,(_,code)=>keep('<pre><code>'+code+'</code></pre>'))
+    .replace(/\x60([^\x60\n]+)\x60|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]+\$|\\\|/g,
+      (v,code)=>keep(code!==undefined?'<code>'+code+'</code>':v==='\\|'?'|':v));
+  const inline=s=>s.replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>')
+    .replace(/(^|[\s(（])_([^_\n]+)_(?=$|[\s)），。])/g,'$1<em>$2</em>');
+  const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(v=>v.trim());
+  const lines=text.split('\n'),out=[];
+  let list='',paragraph=[];
+  function flush(){
+    if(paragraph.length)out.push('<p>'+paragraph.join('\n')+'</p>');
+    paragraph=[];
+    if(list)out.push('</'+list+'>');
+    list='';
+  }
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i],title=/^ *(#{1,4})\s+(.+)/.exec(line),item=/^\s*(?:([-+*])|\d+[.)])\s+(.+)/.exec(line);
+    if(!line.trim()){flush();continue;}
+    const token=/^\0(\d+)\0$/.exec(line);
+    if(token&&tokens[token[1]].startsWith('<pre>')){flush();out.push(line);continue;}
+    if(title){
+      flush();const h='h'+title[1].length;
+      out.push('<'+h+'>'+inline(title[2])+'</'+h+'>');continue;
+    }
+    if(item){
+      const tag=item[1]?'ul':'ol';
+      if(list!==tag){flush();list=tag;out.push('<'+tag+'>');}
+      out.push('<li>'+inline(item[2])+'</li>');continue;
+    }
+    if(line.includes('|')&&lines[i+1]?.includes('|')&&cells(lines[i+1]).every(c=>/^:?-+:?$/.test(c))){
+      flush();
+      const row=(str,tag)=>'<tr>'+cells(str).map(c=>'<'+tag+'>'+inline(c)+'</'+tag+'>').join('')+'</tr>';
+      out.push('<div class="brain-table"><table><thead>'+row(line,'th')+'</thead><tbody>');
+      i++;
+      while(lines[i+1]?.includes('|'))out.push(row(lines[++i],'td'));
+      out.push('</tbody></table></div>');continue;
+    }
+    if(list)flush();
+    paragraph.push(inline(line));
+  }
+  flush();
+  return out.join('').replace(/\0(\d+)\0/g,(_,i)=>tokens[i]);
+}
 const assistantUI=(()=>{
   const narrow=()=>matchMedia('(max-width: 820px)').matches;
   const core=assistantCore,lib=assistantLibrary;
@@ -8,8 +55,14 @@ const assistantUI=(()=>{
   const modesAllowed=['calibrate','void','trial','once','full','audit','teacher','revision','recalculate','verify','check','probe'];
   const tabs={pending:'pending',issues:'issue',results:'trial',records:'formal',difference:'difference',review:'review'};
   const common=['paper','status','recommend','reference','recovery','more'];
+  const intents={
+    solutions:['深化一题多解','请读取本题材料，补充等价解法、合理跳步和前置错步的给分边界，核对各分项和满分。'],
+    gaps:['分析高分差卷','请统计本题分数分布，找出初评分差最大的答卷。逐页看原图和评语，说明争议点与复核建议。'],
+    speed:['测最优并发','请实测本题带图并发，给出安全并发数和每批份数建议。']
+  };
   const welcome=['file','tasks','jobs','login','service','more'];
-  const room={items:[],draft:'',sources:[]};
+  const newRoom=id=>({id,items:[],draft:'',sources:[]});
+  let room=newRoom();
   let session=null,serial=0,config={},reply,frame;
   const visible=s=>s&&s===session&&modal.open&&modal.classList.contains('assistant');
   const taskName=()=>!d()?'还没有选择作业':(J().exam||'未命名作业')+(J().question?' · 第 '+J().question+' 题':'');
@@ -22,6 +75,46 @@ const assistantUI=(()=>{
     return advice.selection(preferred,'engine',engine,env.models,env.modelCatalog);
   }
   const version=()=>JSON.stringify([d()?.id,d()?.updated,d()?.count,d()?.pendingCount,d()?.pilot?.id,changeId,state.active,state.activeId]);
+  function quick(){
+    const keys=!d()?welcome:busy()||!setup()?common:['solutions','gaps','speed','status','paper','more'];
+    return keys.map(k=>btn('assistant:quick:'+k,intents[k]?.[0]||choice(k),'','small',!!reply)).join('');
+  }
+  function resizeInput(){
+    const box=$('#assistText');
+    if(!box)return;
+    const before=box.offsetHeight;
+    box.style.height='0px';
+    box.style.height=box.scrollHeight+'px';
+    if(!box.value&&before>box.offsetHeight&&!calm())box.animate([{height:before+'px'},{height:box.offsetHeight+'px'}],{duration:150,easing:'ease-out'});
+  }
+  function restore(id,messages){
+    const images=new Map(room.items.filter(q=>q.images?.length).map(q=>[q.turnId,q.images]));
+    if(room.id!==id)room=newRoom(id);
+    const user=m=>({key:++serial,me:true,text:m.text,tag:m.attachments?.join(' · '),turnId:m.turnId,images:images.get(m.turnId)});
+    const bot=m=>({key:++serial,text:m.text,tools:Object.fromEntries((m.steps||[]).map((v,i)=>[v.toolId??i,v])),cards:[]});
+    room.items=(messages||[]).map(m=>m.role==='user'?user(m):bot(m));
+    if(!config.busy)reply=null;
+    else if(config.current&&config.current.id===id){
+      if(reply?.turnId!==config.turnId){
+        reply={...bot(config.current),turnId:config.turnId,cards:config.confirmations||[],user:user(config.current.user)};
+      }
+      room.items.push(reply.user,reply);
+    }
+  }
+  async function switchRoom(s,id){
+    const revision=++s.revision;
+    s.loading=true;
+    try{
+      const [messages,cfg]=await Promise.all([call('brainHistory',{id}),call('brainState')]);
+      if(!visible(s)||s.revision!==revision||d()?.id!==id)return;
+      config=cfg||{};
+      restore(id,messages);
+      s.room=room;s.sources=room.sources;
+      $('#assistText').value=room.draft;resizeInput();
+      $('.assist-quick').innerHTML=quick();
+      if(room.items.length)draw();else intro();
+    }finally{if(s.revision===revision)s.loading=false;}
+  }
   function syncModels(){
     if(!visible(session))return;
     const cfg=setup();
@@ -43,6 +136,14 @@ const assistantUI=(()=>{
   }
   function meter(){
     if(!session||!visible(session))return;
+    if(session.busy!==busy()){
+      session.busy=busy();
+      $('.assist-quick').innerHTML=quick();
+    }
+    if(session.id!==d()?.id){
+      session.id=d()?.id;
+      switchRoom(session,session.id).catch(e=>toast(e.message));
+    }
     $('#brainTopic').textContent=taskName();
     const x=d(),a=state.activity;
     const el=$('#assistMeter');
@@ -90,12 +191,16 @@ const assistantUI=(()=>{
     };
   }
   async function open(){
-    config=await call('brainState')||{};
+    const id=d()?.id;
+    const [cfg,messages]=await Promise.all([call('brainState'),call('brainHistory',{id})]);
+    if(d()?.id!==id)return open();
+    config=cfg||{};
+    restore(id,messages);
     const mobile=env.platform==='android';
-    const foot=`<div class="assist-quick">${(d()?common:welcome).map(k=>btn('assistant:quick:'+k,choice(k),'','small')).join('')}</div>
+    const foot=`<div class="assist-quick">${quick()}</div>
       <div id="assistFiles" hidden></div><div class="assist-entry">
       <textarea id="assistText" spellcheck="false" aria-label="消息" placeholder="拖入试题、答案或手写解析，告诉我怎么批…"></textarea>
-      <input type="file" hidden multiple id="brainFile" accept="image/png,image/jpeg,image/webp,.pdf,.docx">
+      <input type="file" hidden multiple id="brainFile" accept="image/png,image/jpeg,image/webp,.pdf,.docx,.txt,.md">
       <input type="file" hidden id="brainCamera" accept="image/*" capture="environment">
       <div class="assist-actions"><div class="actions">${btn('assistant:upload',mobile?'选文件/相册':'附件',mobile?'folder-open':'paperclip','small')+
         (mobile?btn('assistant:camera','拍照发题/答案','camera','small'):'')}</div>
@@ -105,12 +210,12 @@ const assistantUI=(()=>{
     dialog('AI 阅卷大脑',`<div class="assist-topic" id="brainSettings"><div id="brainControls"></div>
       <div class="spread"><span class="ellipsis" id="brainTopic"></span><label class="row"><input type="checkbox" id="brainAuto">全自动执行</label></div>
       <small id="assistMeter" role="status"></small></div><div id="assistLog" role="log" aria-label="对话"></div>`,foot,'drawer assistant',()=>{
-      cleanup?.();assistantReader.close();session=null;modal.ondrop=modal.ondragover=null;
+      cleanup?.();assistantReader.close();session=null;modal.ondrop=modal.ondragover=modal.onpaste=null;
     });
-    const s=session={room,sources:room.sources};
+    const s=session={room,id,busy:busy(),revision:0,sources:room.sources};
     const box=$('#assistText');box.value=room.draft;
     if(mobile)box.placeholder='输入问题，或拍照添加试题和答案…';
-    box.oninput=()=>{room.draft=box.value};
+    box.oninput=()=>{room.draft=box.value;resizeInput();};
     box.onkeydown=e=>{
       if(e.key!=='Enter'||e.shiftKey||e.isComposing||e.keyCode===229)return;
       e.preventDefault();if(!reply)action(setup()&&!e.ctrlKey&&!e.metaKey?'ask':'send');
@@ -123,22 +228,29 @@ const assistantUI=(()=>{
     function attachFiles(files){
       if(reply||s.processing)return;
       for(const file of files){
-        if(!/\.(?:png|jpe?g|webp|pdf|docx)$/i.test(file.name)||file.size>42000000){toast('请选择 40 MB 以内的图片、PDF 或 DOCX。');continue;}
+        if(!/\.(?:png|jpe?g|webp|pdf|docx|txt|md)$/i.test(file.name)||file.size>40*1024*1024){toast('请选择 40 MB 以内的图片、PDF、DOCX、TXT 或 MD。');continue;}
         const source={file,title:file.name,pages:[]};
         room.sources.push(source);
-        if(file.type.startsWith('image/'))preview(source).catch(()=>{});
+        if(/\.(?:png|jpe?g|webp)$/i.test(file.name))source.preview=preview(source).catch(()=>{});
       }
       draw();box.focus();
     }
     $('#brainCamera').onchange=$('#brainFile').onchange=e=>{attachFiles(e.target.files);e.target.value='';};
     modal.ondragover=e=>e.preventDefault();
     modal.ondrop=e=>{e.preventDefault();e.stopPropagation();attachFiles(e.dataTransfer.files);};
+    modal.onpaste=e=>{
+      const data=e.clipboardData;
+      const files=data?.files?.length?Array.from(data.files):Array.from(data?.items||[],item=>item.getAsFile());
+      const images=files.filter(file=>file&&/^image\/(png|jpe?g|webp)$/i.test(file.type));
+      if(!images.length)return;
+      e.preventDefault();
+      attachFiles(images.map((file,i)=>/\.(png|jpe?g|webp)$/i.test(file.name)?file:
+        new File([file],'截图-'+(room.sources.length+i+1)+'.'+file.type.split('/')[1],{type:file.type})));
+    };
     modal.querySelector('.dialog-head').lastElementChild.insertAdjacentHTML('beforebegin',
       '<button id="brainFold" class="small" aria-controls="brainSettings" aria-expanded="true">收起设置</button>'+btn('assistant:clear','新建对话','','quiet small'));
     cleanup=fitChat(box);
-    if(config.busy&&!reply){
-      reply=add('',[],{tools:{},turnId:config.turnId,cards:config.confirmations});
-    }
+    resizeInput();
     if(!room.items.length)intro();else draw();
     if(!narrow())box.focus({preventScroll:true});
   }
@@ -150,7 +262,10 @@ const assistantUI=(()=>{
     pick_cloud_task:'定位云任务',capture_cloud_paper:'关联题目',list_accounts:'查询额度',switch_codebuddy_account:'切换账号',
     parse_material_files:'解析材料',update_rubric:'更新评分细则',update_settings:'更新批阅设置',query_papers:'查询答卷',
     get_paper_image_paths:'读取原图',get_peer_stats:'对比同组均分',run_probe_concurrency:'测试并发',start_job_mode:'启动任务',
-    set_teacher_score:'教师定分',control_running_task:'控制批阅任务'};
+    set_teacher_score:'教师定分',control_running_task:'控制批阅任务',select_or_create_job:'切换作业',cloud_manage:'查看云端页面与入口',
+    get_cloud_history:'核对平台成绩',get_score_distribution:'统计分数分布',mark_paper_reviewed:'标记人工复核',
+    get_run_logs:'读取运行日志',refresh_models:'刷新模型目录',manage_codebuddy_accounts:'管理 CodeBuddy 账号',
+    read_job_materials:'读取题目与样卷',batch_teacher_scores:'批量教师定分',export_workspace_file:'导出作业文件'};
   function steps(q){
     const list=Object.values(q.tools||{});
     if(!list.length&&!q.thought)return '';
@@ -172,8 +287,7 @@ const assistantUI=(()=>{
       (c.answer?enc(c.answer):actions(btn('assistant:allow:'+c.confirmId,'允许执行','','small primary'),btn('assistant:deny:'+c.confirmId,'取消','','small')))+'</section>').join('');
   }
   function answer(q){
-    const html=enc(q.text).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/^[-*] /gm,'• ');
-    return steps(q)+'<p class="brain-text">'+html+'</p>'+cards(q)+(q===reply?'<small class="brain-live">'+(q.cards.some(c=>!c.answer)?'等待确认':'正在处理…')+'</small>':'');
+    return steps(q)+'<div class="brain-text">'+brainMarkdown(q.text)+'</div>'+cards(q)+(q===reply?'<small class="brain-live">'+(q.cards.some(c=>!c.answer)?'等待确认':'正在处理…')+'</small>':'');
   }
   function paint(q){
     const el=$('#brain-'+q.key);
@@ -188,12 +302,13 @@ const assistantUI=(()=>{
     const pending=!!reply;
     $('#assistFiles').hidden=!room.sources.length;
     $('#assistFiles').innerHTML=room.sources.map((v,i)=>'<div>'+
-      (v.thumbnail?'<img alt="" src="'+v.thumbnail+'">':'')+'<span class="ellipsis">'+enc(v.file?v.title:assistantReader.describe(v))+'</span>'+btn('assistant:detach:'+i,'','x','quiet icon small',pending,'移除此项')+'</div>').join('');
+      (v.thumbnail?'<img alt="" src="'+enc(v.thumbnail)+'">':'')+'<span class="ellipsis">'+enc(v.file?v.title:assistantReader.describe(v))+'</span>'+btn('assistant:detach:'+i,'','x','quiet icon small',pending,'移除此项')+'</div>').join('');
     $('#assistLog').innerHTML=room.items.map(q=>{
       if(q.tools)return '<article class="assist-msg" id="brain-'+q.key+'"></article>';
       const list=q.changes?.length?'<div class="assist-diff">'+q.changes.map(([k,a,b])=>'<div><span>'+enc(k)+'</span><del>'+enc(a)+'</del><strong>→　'+enc(b)+'</strong></div>').join('')+'</div>':'';
       const buttons=q.steps?.map((k,i)=>btn('assistant:act:'+q.key+':'+i,q.titles?.[i]||choice(k),'','small'+(i===0?' primary':''),pending||q.done)).join('')||'';
-      return `<article class="assist-msg ${q.me?'mine':''}">${q.tag?'<small>'+enc(q.tag)+'</small>':''}<p>${enc(q.text)}</p>${list}${q.directory?mapHtml():''}${buttons?'<div class="actions">'+buttons+'</div>':''}</article>`;
+      const images=q.images?.map((v,i)=>'<button class="brain-thumb" aria-label="放大第 '+(i+1)+' 张图片" data-cmd="assistant:zoom:'+q.key+':'+i+'"><img src="'+enc(v.thumbnail||v.src)+'" alt="附件预览"></button>').join('')||'';
+      return `<article class="assist-msg ${q.me?'mine':''}">${q.tag?'<small>'+enc(q.tag)+'</small>':''}${images?'<div class="brain-images">'+images+'</div>':''}<p>${enc(q.text)}</p>${list}${q.directory?mapHtml():''}${buttons?'<div class="actions">'+buttons+'</div>':''}</article>`;
     }).join('');
     room.items.filter(q=>q.tools).forEach(paint);
     const el=modal.querySelector('.dialog-main');el.scrollTop=el.scrollHeight;
@@ -207,7 +322,7 @@ const assistantUI=(()=>{
     if(e.type==='chunk')q.text+=e.text;
     if(e.type==='thought')q.thought=(q.thought||'')+e.text;
     if(e.type==='tool'){q.tools[e.toolId]=e;if(q.expanded===undefined)q.expanded=!narrow();}
-    if(e.type==='confirm'){q.cards.push(e);if(!visible(session))toast('阅卷大脑正在等待你的确认。');}
+    if(e.type==='confirm'){q.cards.push(e);if(!visible(session)||!room.items.includes(q))toast('阅卷大脑正在等待你的确认。');}
     if(['done','error'].includes(e.type)){
       for(const card of q.cards)card.answer||='已取消';
       if(e.message||e.cancelled)q.text+='\n'+(e.message||'已停止。');
@@ -223,7 +338,7 @@ const assistantUI=(()=>{
   function add(text,steps=[],extra={}){
     const item={key:++serial,text,steps,stamp:version(),...extra};
     const {items}=session.room;
-    items.push(item);if(items.length>40)items.shift();
+    items.push(item);if(items.length>60)items.shift();
     draw();return item;
   }
   function progress(){
@@ -287,7 +402,7 @@ const assistantUI=(()=>{
     if(!input.value.trim()){
       input.value=s.room.draft=v.notes?'请逐页看原卷，对照所附评分，指出分歧和需要老师核实的地方。':v.teacher||['question','answer'].includes(v.kind)?'请读出题目要点和给分要求，标注对应页码。':'请逐页解读这份原卷，列出关键内容和看不清的地方。';
     }
-    draw();input.focus({preventScroll:true});
+    resizeInput();draw();input.focus({preventScroll:true});
   }
   function information(key,plan){
     const x=d();
@@ -449,13 +564,28 @@ const assistantUI=(()=>{
     close();if(k==='restoreService')await go('run');return command(routes[k]);
   }
   async function preview(source){
-    const bitmap=await createImageBitmap(source.file,{resizeWidth:80});
+    const bitmap=await createImageBitmap(source.file,{resizeWidth:240});
     const canvas=document.createElement('canvas');
     canvas.width=bitmap.width;canvas.height=bitmap.height;
     canvas.getContext('2d').drawImage(bitmap,0,0);
     bitmap.close();
     source.thumbnail=canvas.toDataURL('image/jpeg');
     if(room.sources.includes(source))draw();
+  }
+  async function zoomImage(key,index){
+    const image=room.items.find(q=>q.key===Number(key))?.images?.[index];
+    if(!image)return;
+    const src=image.file?await readFile(image.file):image.src;
+    if(!visible(session))return;
+    const viewer=document.createElement('dialog');
+    viewer.className='brain-image';
+    viewer.innerHTML='<div class="dialog-head"><h2>附件原图</h2><button class="small">关闭</button></div><div class="dialog-main"><img alt="附件原图"></div>';
+    const img=viewer.querySelector('img');
+    img.src=src;
+    img.onclick=()=>img.classList.toggle('actual');
+    viewer.querySelector('button').onclick=()=>viewer.close();
+    viewer.onclose=()=>viewer.remove();
+    document.body.append(viewer);viewer.showModal();
   }
   function readFile(file){
     return new Promise((resolve,reject)=>{
@@ -479,28 +609,42 @@ const assistantUI=(()=>{
       box.value=room.draft=question;
       return add('可在本机输入「查进度」或「每批 2 份，并发 4」。',['more']);
     }
-    if(/(?:密码|验证码|password|(?:access|refresh)[_-]?token|cookie)\s*[:：=是为]\s*\S+/i.test(question))return add('请删掉密钥或验证码，只在官方登录窗口输入。');
-    const target=setup();
+    const target=setup(),id=s.id;
     if(!target)return add('请先选择可用的服务。',['service']);
     await save(false,true);
     config=await call('brainConfig',target);
-    const attachments=[],text=[question];
+    const attachments=[],images=[],text=[question];
     async function upload(name,src){
-      const {fileId}=await call('brainUpload',{name,base64:src.split(',')[1]});
+      const {fileId}=await call('brainUpload',{id,name,base64:src.split(',')[1]});
       attachments.push(fileId);
     }
     for(const v of s.sources){
-      if(v.file)await upload(v.title,await readFile(v.file));
+      if(v.file){
+        const src=await readFile(v.file);
+        await upload(v.title,src);
+        if(v.preview){
+          await v.preview;
+          images.push({file:v.file,thumbnail:v.thumbnail||src});
+        }
+      }
       else{
         text.push(assistantReader.describe(v),v.text,v.notes);
-        for(const p of v.pages)await upload(v.title+'-'+p.page+(p.src.startsWith('data:image/png')?'.png':'.jpg'),p.src);
+        for(const p of v.pages){
+          const ext=p.src.startsWith('data:image/png')?'.png':p.src.startsWith('data:image/webp')?'.webp':'.jpg';
+          await upload(v.title+'-'+p.page+ext,p.src);
+          images.push(p);
+        }
       }
     }
-    if(!visible(s))return;
-    add(question,[],{me:true,tag:s.sources.map(v=>v.title).join(' · ')});
-    box.value=room.draft='';s.sources.length=0;
-    reply=add('',[],{tools:{},cards:[]});draw();
-    try{await use('brainSend',{message:text.filter(Boolean).join('\n'),attachments});}
+    if(!visible(s)||id!==d()?.id)return;
+    const user=add(question,[],{me:true,images,tag:s.sources.map(v=>v.title).join(' · ')});
+    box.value=room.draft='';resizeInput();s.sources.length=0;
+    reply=add('',[],{tools:{},cards:[],user});draw();
+    try{
+      const started=await call('brainSend',{id,message:text.filter(Boolean).join('\n'),attachments,materials:materials.linked()});
+      user.turnId=started?.turnId;
+      if(reply?.user===user)reply.turnId=user.turnId;
+    }
     catch(e){reply=null;draw();throw e;}
   }
   async function action(op,arg,index){
@@ -510,6 +654,7 @@ const assistantUI=(()=>{
       return open();
     }
     const s=session;if(!s||!visible(s))return;
+    if(op==='zoom')return zoomImage(arg,index);
     if(op==='cancel')return call('brainCancel');
     if(op==='allow'||op==='deny'){
       const card=reply?.cards.find(c=>c.confirmId===arg);
@@ -519,7 +664,7 @@ const assistantUI=(()=>{
       catch(e){card.answer='';draw();throw e;}
       return;
     }
-    if(s.processing||reply&&op!=='clear')return;
+    if(s.processing||s.loading||reply&&op!=='clear')return;
     s.processing=true;
     try{
       if(op==='camera')return $('#brainCamera').click();
@@ -528,24 +673,33 @@ const assistantUI=(()=>{
       if(op==='detach'){s.sources.splice(Number(arg),1);return draw();}
       if(op==='read')return await attach(s,{group:arg,number:Number(index)});
       if(op==='clear'){
-        await call('brainReset');reply=null;
+        await use('brainReset');reply=null;
         s.sources.length=0;s.room.items=[];s.room.draft=$('#assistText').value='';return intro();
       }
-      if(op==='quick'){add(choice(arg),[],{me:true});return await localAction(arg);}
+      if(op==='quick'){
+        if(intents[arg]){
+          const input=$('#assistText');
+          input.value=room.draft=[input.value.trim(),intents[arg][1]].filter(Boolean).join('\n');
+          input.focus();return;
+        }
+        add(choice(arg),[],{me:true});return await localAction(arg);
+      }
       if(op==='act')return await execute(s.room.items.find(q=>q.key===Number(arg)),Number(index));
       if(op==='send'||op==='ask')return await process(s,op==='ask');
     }catch(e){if(!visible(s))throw e;add(teacherText.problem(e.message),busy()?['status']:['run','jobs']);}
-    finally{s.processing=false;syncModels();}
+    finally{s.processing=false;if(visible(s))resizeInput();syncModels();}
   }
   async function currentSheet(){
     const r=sheetReader?.current();
     if(!r||!d())return;
-    for(const group of ['trial','formal','pending','audit']){
-      const i=lib.rows(d(),group).findIndex(v=>v===r||v.id===r.id&&v.batch===r.batch&&v.index===r.index);
-      if(i<0)continue;
-      close();await open();return action('read',group,i+1);
-    }
-    throw Error('答卷清单有变，请重新选择。');
+    const pages=Array.from(modal.querySelectorAll('#sheetImage img'),(img,i)=>({src:img.src,page:i+1}));
+    if(!pages.length)throw Error('请等原图加载完成，或先核对本机是否已保存原图。');
+    const id=d().id;
+    close();await open();
+    if(d()?.id!==id)return;
+    room.sources.push({kind:'paper',title:r.label||'当前答卷',pages,thumbnail:pages[0].src,notes:lib.evidence(r,true)});
+    if(!room.draft)$('#assistText').value=room.draft='请逐页看原图，结合各次评分和评语，指出给分依据、评分分歧和需要核实的地方。';
+    resizeInput();draw();
   }
   return {action,meter,currentSheet,syncModels,event};
 })();

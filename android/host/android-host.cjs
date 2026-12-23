@@ -49,7 +49,8 @@ function androidHost(paths,bridge,publish){
   const cloud=createCloud(paths.userData,storage,bridge);
   let updates=Promise.resolve();
   const update=(op,body)=>{updates=updates.then(()=>notify(op,body));};
-  const host={paths,storage,cloud,
+  // MCP requests run after brainSend has returned. Give each SAF export its own commit scope.
+  const host={paths,storage,cloud,exportFile:desk,
     dialogs:{
       async showOpenDialog(options){
         const opened=await bridge('open',options);
