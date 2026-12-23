@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Release v4.1.0" src="https://img.shields.io/badge/Release-v4.1.0-326891?style=flat-square"></a>
+  <a href="https://github.com/yusheng266186-beep/grade-exams/releases/latest"><img alt="Release v4.2.0" src="https://img.shields.io/badge/Release-v4.2.0-326891?style=flat-square"></a>
   <a href="docs/cli.md"><img alt="Core Engine Pure Node.js · 0 Deps" src="https://img.shields.io/badge/Core_Engine-Pure_Node.js_%C2%B7_0_Deps-31765B?style=flat-square"></a>
   <a href="#下载安装"><img alt="Platform macOS | Windows | Android" src="https://img.shields.io/badge/Platform-macOS_%7C_Windows_%7C_Android-536580?style=flat-square"></a>
   <a href="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yusheng266186-beep/grade-exams/actions/workflows/ci.yml/badge.svg"></a>
@@ -38,7 +38,7 @@
 | Windows 10 / 11 · x64 | [Windows x64 · Setup.exe](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 运行安装向导，从开始菜单或桌面打开 |
 | Android 9+ · ARM64 | [Android arm64 · .apk](https://github.com/yusheng266186-beep/grade-exams/releases/latest) | 下载单 APK 直接安装，完全独立运行（内置 Node.js 24 与 CodeBuddy CLI） |
 
-三端均为单安装包独立运行，无需预装 Node、Python 或依赖其他设备。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录评分服务（桌面端内置豆包 CLI 与 CodeBuddy CLI，Android 端内置纯 JS 版 CodeBuddy CLI）。v4.1.0 的构建配置锁定以下组件。
+三端均为单安装包独立运行，无需预装 Node、Python 或依赖其他设备。线上阅卷需联网登录智慧教育云，并在「账号与设置」登录评分服务（桌面端内置豆包 CLI 与 CodeBuddy CLI，Android 端内置纯 JS 版 CodeBuddy CLI）。v4.2.0 的构建配置锁定以下组件。
 
 | Electron | Node.js | Doubao CLI | CodeBuddy CLI |
 | --- | --- | --- | --- |
@@ -47,21 +47,21 @@
 <details>
 <summary>安装前核对 SHA-256</summary>
 
-在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v4.1.0 为例。
+在下载目录运行对应命令，逐位对照同一版本发布页的 SHA-256。以下以 v4.2.0 为例。
 
 ```sh
 # macOS
-shasum -a 256 "grade-exams-v4.1.0-macos-arm64.dmg"
+shasum -a 256 "grade-exams-v4.2.0-macos-arm64.dmg"
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v4.1.0-windows-x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\grade-exams-v4.2.0-windows-x64-setup.exe"
 ```
 
 ```sh
 # Android APK
-shasum -a 256 "grade-exams-v4.1.0-android-arm64.apk"
+shasum -a 256 "grade-exams-v4.2.0-android-arm64.apk"
 ```
 
 </details>
@@ -371,7 +371,7 @@ flowchart TB
 
 ## 命令行、受控本机控台与 AI Agent
 
-根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与三端 v4.1.0 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
+根包版本保留 `3.0.0`，核心使用纯 Node.js ≥ 20，零外部 npm 依赖。当前源码与三端 v4.2.0 共享持续演进的引擎。[旧版 Windows 便携包](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v3.0.0) 保留当时的功能。
 
 以下命令用于在线模式。先打开专窗并登录原题，再生成作业模板。按[示例](examples/job.example.json)编辑后执行第三行校验，三步均不提交成绩。
 
@@ -388,7 +388,7 @@ node grade.cjs "../jobs/q18" --validate
 > [!WARNING]
 > 只允许可信的本机程序连接控台。它能读取原卷、修改作业并发起正式提交。业务调用仍受试评和确认校验约束。登录与凭据管理留在桌面端。
 
-## 从 v3.0.0 到 v4.1.0
+## 从 v3.0.0 到 v4.2.0
 
 <details>
 <summary>展开版本编年史 · 从命令行盲查到多教师跨机接续</summary>
@@ -411,7 +411,8 @@ node grade.cjs "../jobs/q18" --validate
 | v3.5.1 | 支持老师定分后调高比例补查，新增双 CLI 模型目录、免扣费刷新与按模型校验思考强度 |
 | v3.5.2 | 支持跨服务抽查、新配置试评后续批、异构批次重算和抽查后重评。老师定分自动保留 |
 | [v4.0.0](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v4.0.0) | 三端同源架构新增 Android ARM64 独立版（内嵌 Node 24 与纯 JS CodeBuddy CLI + 手机单手看卷/定分/暗屏防误触优化），推出原生 CLI ACP v1 + 18 项 MCP 工具驱动的 AI 阅卷大脑，并补齐 Windows 运行库 |
-| **v4.1.0** | Android 端修复智慧教育云桌面 UA 识别、双后端本地加密存储（KeyStore 自愈 + 沙盒密钥降级）、全套自适应应用图标与全面屏 Edge-to-Edge 沉浸式适配；AI 阅卷大脑解锁 29 项全工作流 MCP 工具、多模态双轨识图、持久化上下文续接、剪贴板粘贴截图与完整 Markdown 渲染 |
+| [v4.1.0](https://github.com/yusheng266186-beep/grade-exams/releases/tag/v4.1.0) | Android 端修复智慧教育云桌面 UA 识别、双后端本地加密存储（KeyStore 自愈 + 沙盒密钥降级）、全套自适应应用图标与全面屏 Edge-to-Edge 沉浸式适配；AI 阅卷大脑解锁 29 项全工作流 MCP 工具、多模态双轨识图、持久化上下文续接、剪贴板粘贴截图与完整 Markdown 渲染 |
+| **v4.2.0** | 根治 Android 端智慧教育云场次识别与后台评阅链路（双模式桌面视口缩放、中文 URL 归一化、SPA 加载解锁、多标签后台扫描、隐藏非零保活、单行全屏云壳与题块一键关联浮条）；全面重构手机端 5 个主页面与全部弹窗排版并补齐 360px/390px/412px 全场景几何回归守护 |
 
 </details>
 
@@ -423,10 +424,10 @@ node grade.cjs "../jobs/q18" --validate
 
 ## 本地开发、测试矩阵与源码复现
 
-| 验证入口 | v4.1.0 覆盖范围 |
+| 验证入口 | v4.2.0 覆盖范围 |
 | --- | --- |
 | `npm test` | 根目录 26 组套件，覆盖阅卷、跨服务抽查、混合批次续批和定分保护、双 CLI 查询、合分与恢复逻辑 |
-| `npm test --prefix desktop` | 10 个测试文件，覆盖共享控制器、原生 CLI 大脑与 MCP 工具、Android 宿主桥、移动端触控与快捷定分、模型刷新、材料、试评、模拟提交、分区与归档 |
+| `npm test --prefix desktop` | 11 个测试文件，覆盖共享控制器、原生 CLI 大脑与 MCP 工具、Android 宿主桥与云链路、全页面手机端 360px/390px/412px 几何排版回归、模型刷新、材料、试评、模拟提交、分区与归档 |
 | [CI](.github/workflows/ci.yml) | Ubuntu、macOS、Windows × Node.js 20 / 24。两档运行语法检查和根测试，24 另跑桌面套件 |
 
 在仓库根目录用 Node.js 24（与桌面端内置版本一致）执行。安装依赖需要网络，离线测试使用合成答卷和模拟平台，无需真实账号。

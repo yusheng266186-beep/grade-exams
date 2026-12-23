@@ -193,7 +193,7 @@ async function catalog(dir){
   assert.deepEqual(await fetchLiveModels('codebuddy'),models);
   const requests=fs.readFileSync(record,'utf8').trim().split('\n').map(line=>JSON.parse(line));
   assert.deepEqual(requests.map(m=>m.method),['initialize','session/new']);
-  assert.deepEqual(requests[0].params,{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'grade-exams',version:'4.1.0'}});
+  assert.deepEqual(requests[0].params,{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'grade-exams',version:'4.2.0'}});
   assert.deepEqual(requests[1].params.mcpServers,[]);
   assert.ok(!fs.existsSync(requests[1].params.cwd));
   if(process.platform!=='win32'){
